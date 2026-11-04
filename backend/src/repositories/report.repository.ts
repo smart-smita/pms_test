@@ -826,7 +826,11 @@ export class ReportRepository {
         ), 0) AS collected_value,
         COALESCE(p.budget_amount, (SELECT SUM(budget_amount) FROM tasks WHERE project_id = p.project_id), 0) AS planned_cost,
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_labour_cost,
-        COALESCE((SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id), 0) AS actual_material_cost,
+        COALESCE(
+          (SELECT SUM(qty_out * rate) FROM stock_ledger WHERE project_id = p.project_id AND txn_type IN ('issue', 'consumption')),
+          (SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id),
+          0
+        ) AS actual_material_cost,
         COALESCE((SELECT SUM(total_cost) FROM equipment_usage_logs WHERE project_id = p.project_id), 0) AS actual_equipment_cost,
         COALESCE((SELECT SUM(payable_amount) FROM vendor_invoices WHERE project_id = p.project_id), 0) AS actual_vendor_cost
       FROM projects p

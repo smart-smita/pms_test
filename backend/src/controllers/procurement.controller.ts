@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { ProcurementService } from '../services/procurement.service';
 import { StockService } from '../services/stock.service';
 import { sendSuccess, sendError } from '../utils/apiResponse';
+import { generatePurchaseOrderPDF } from '../utils/poPdfGenerator';
+import { generateGrnPDF } from '../utils/grnPdfGenerator';
+import { dbPool } from '../config/db';
+import { RowDataPacket } from 'mysql2';
 
 export class ProcurementController {
   private svc = new ProcurementService();
@@ -106,6 +110,26 @@ export class ProcurementController {
     }
   };
 
+  downloadPoPdf = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const po = await this.svc.getPurchaseOrderById(id);
+      if (!po) return sendError(res, 'Purchase order not found', [], 404);
+
+      const [rows] = await dbPool.query<RowDataPacket[]>(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = 'company_profile'`
+      );
+      const company: Record<string, string> = {};
+      for (const r of rows) {
+        company[r.setting_key] = r.setting_value;
+      }
+
+      generatePurchaseOrderPDF(po, company, res);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
   createPurchaseOrder = async (req: Request, res: Response) => {
     try {
       const userId = (req as any).user?.employee_id || 1;
@@ -170,6 +194,26 @@ export class ProcurementController {
       return sendSuccess(res, 'GRN details', data);
     } catch (e: any) {
       return sendError(res, e.message, [], 404);
+    }
+  };
+
+  downloadGrnPdf = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const grn = await this.svc.getGrnById(id);
+      if (!grn) return sendError(res, 'Goods receipt note not found', [], 404);
+
+      const [rows] = await dbPool.query<RowDataPacket[]>(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = 'company_profile'`
+      );
+      const company: Record<string, string> = {};
+      for (const r of rows) {
+        company[r.setting_key] = r.setting_value;
+      }
+
+      generateGrnPDF(grn, company, res);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
     }
   };
 

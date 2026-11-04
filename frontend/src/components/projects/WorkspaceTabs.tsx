@@ -2,7 +2,7 @@ import { useWorkCategory } from '../../context/WorkCategoryContext';
 import React, { useRef, useEffect, useState } from 'react';
 import { 
   Home, Layers, CheckSquare, Package, MapPin, Clock, 
-  Users, BarChart2, FileText, ChevronLeft, ChevronRight
+  Users, BarChart2, FileText, ChevronLeft, ChevronRight, Building2
 } from 'lucide-react';
 
 export interface WorkspaceTabItem {
@@ -18,7 +18,7 @@ interface WorkspaceTabsProps {
   hasSelectedProject: boolean;
 }
 
-// All 10 tabs directly visible in the scrollable tabs header
+// All tabs directly visible in the scrollable tabs header
 export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'list', label: 'Project List', icon: Home },
   { id: 'manage-work', label: 'Manage Project Work', icon: Layers },
@@ -29,6 +29,7 @@ export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'attendance', label: 'GPS Attendance', icon: MapPin },
   { id: 'labour-work', label: 'Labour / Employee Work', icon: Users },
   { id: 'gantt', label: 'Gantt Chart', icon: BarChart2 },
+  { id: 'allotments', label: 'Customers & Units', icon: Building2 },
   { id: 'invoices', label: 'Monthly Invoices', icon: FileText },
 ];
 

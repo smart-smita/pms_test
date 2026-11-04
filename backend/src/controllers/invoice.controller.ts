@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { InvoiceService } from '../services/invoice.service';
 import { sendSuccess, sendError } from '../utils/apiResponse';
 import { generateInvoicePDF } from '../utils/pdfGenerator';
+import { renderDemandTaxInvoiceDoc } from '../utils/customerBillingPdf';
+import { dbPool } from '../config/db';
+import { RowDataPacket } from 'mysql2';
+import PDFDocument from 'pdfkit';
 
 export class InvoiceController {
   private svc = new InvoiceService();
@@ -166,6 +170,31 @@ export class InvoiceController {
       
       // Will pipe PDF directly to res
       await generateInvoicePDF(invoice, res);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
+  downloadDemandNotePDF = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const invoice = await this.svc.getInvoiceById(id);
+      if (!invoice) return sendError(res, 'Invoice not found', [], 404);
+
+      const [rows] = await dbPool.query<RowDataPacket[]>(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = 'company_profile'`
+      );
+      const company: Record<string, string> = {};
+      for (const r of rows) { company[r.setting_key] = r.setting_value; }
+
+      const schedules = await this.svc.getSchedulesByProject(Number(invoice.project_id));
+
+      const doc = new PDFDocument({ size: 'A4', margin: 40 });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="DemandNote-${invoice.invoice_number || 'ODN'}.pdf"`);
+      doc.pipe(res);
+      renderDemandTaxInvoiceDoc(doc, invoice, schedules, company);
+      doc.end();
     } catch (e: any) {
       return sendError(res, e.message, [], 500);
     }

@@ -2985,6 +2985,96 @@ textarea.form-control:disabled {
   }
 }
 
+/* ── Supplier Invoices Responsive Toolbar & Cards ───────────────────────── */
+.supplier-invoices-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  background: var(--bg-card);
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.supplier-filters-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  flex: 1;
+}
+
+.supplier-filter-search {
+  position: relative;
+  min-width: 220px;
+  flex: 1 1 220px;
+}
+
+.supplier-filter-select {
+  width: auto !important;
+  min-width: 150px;
+  max-width: 200px;
+  flex: 0 1 auto;
+  height: 38px;
+  font-size: 0.85rem;
+}
+
+.supplier-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-color);
+  justify-content: flex-end;
+}
+
+@media (max-width: 992px) {
+  .supplier-filter-select {
+    flex: 1 1 calc(50% - 0.6rem);
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .supplier-invoices-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.75rem;
+  }
+  .supplier-filters-group {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+  .supplier-filter-search {
+    width: 100%;
+    min-width: 100%;
+  }
+  .supplier-filter-select {
+    width: 100% !important;
+    min-width: 100%;
+    max-width: 100%;
+  }
+  .supplier-action-btn-group {
+    width: 100%;
+  }
+  .supplier-action-btn-group button {
+    width: 100%;
+    justify-content: center;
+  }
+  .supplier-card-actions {
+    justify-content: space-between;
+  }
+  .supplier-card-actions button {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
 /* ── PRINT & PDF EXPORT STYLES ────────────────────────────────────────────── */
 @media print {
   body {

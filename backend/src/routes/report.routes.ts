@@ -30,6 +30,7 @@ router.get('/project-work', controller.getProjectWorkReport);
 router.get('/project-budget', controller.getProjectBudgetReport);
 router.get('/project-summary', controller.getProjectSummaryReport);
 router.get('/project-profit-loss', controller.getProjectProfitLossReport);
+router.get('/project-profit-loss/pdf', controller.downloadProjectProfitLossPdf);
 router.get('/planned-vs-actual', controller.getPlannedVsActualReport);
 
 // Unified Financial, Operational & Progress Reports

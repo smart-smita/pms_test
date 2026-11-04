@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ProcurementController } from '../controllers/procurement.controller';
 import { ProcurementReportController } from '../controllers/procurementReport.controller';
+import { SupplierInvoiceController } from '../controllers/supplierInvoice.controller';
 import { authenticateJwt } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission.middleware';
 import { requireWorkCategory } from '../middleware/workCategory.middleware';
@@ -26,6 +27,7 @@ router.patch('/indents/:id/status', requirePermission('purchase_orders', 'approv
 // ── Purchase Orders ────────────────────────────────────────────────────
 router.get('/purchase-orders', requirePermission('purchase_orders', 'view'), ctrl.getPurchaseOrders);
 router.get('/purchase-orders/:id/receivable-lines', requirePermission('purchase_orders', 'view'), ctrl.getReceivablePoLines);
+router.get('/purchase-orders/:id/pdf', requirePermission('purchase_orders', 'view'), ctrl.downloadPoPdf);
 router.get('/purchase-orders/:id', requirePermission('purchase_orders', 'view'), ctrl.getPurchaseOrderById);
 router.post('/purchase-orders', requirePermission('purchase_orders', 'create'), ctrl.createPurchaseOrder);
 router.patch('/purchase-orders/:id/approve', requirePermission('purchase_orders', 'approve'), ctrl.approvePurchaseOrder);
@@ -34,13 +36,29 @@ router.patch('/purchase-orders/:id/override', requirePermission('purchase_orders
 
 // ── Goods Receipt Notes (GRN) ──────────────────────────────────────────
 router.get('/grn', requirePermission('grn', 'view'), ctrl.getGrns);
+router.get('/grn/:id/pdf', requirePermission('grn', 'view'), ctrl.downloadGrnPdf);
 router.get('/grn/:id', requirePermission('grn', 'view'), ctrl.getGrnById);
 router.post('/grn', requirePermission('grn', 'create'), ctrl.createDraftGrn);
 router.post('/grn/:id/post', requirePermission('grn', 'post'), ctrl.postGrn);
 router.post('/grn/:id/reverse', requirePermission('grn', 'reverse'), ctrl.reverseGrn);
 router.patch('/grn/:id/cancel', requirePermission('grn', 'cancel'), ctrl.cancelGrn);
 
-// ── Vendor Invoices ────────────────────────────────────────────────────
+// ── Vendor / Supplier Invoices ──────────────────────────────────────────
+const supplierInvoiceCtrl = new SupplierInvoiceController();
+router.get('/supplier-invoices', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getAll);
+router.get('/supplier-invoices/po-details/:poId', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getPoDetailsForInvoice);
+router.post('/supplier-invoices/calculate', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.calculate);
+router.get('/supplier-invoices/:id', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getById);
+router.post('/supplier-invoices', requirePermission('vendor_invoices', 'create'), supplierInvoiceCtrl.create);
+router.put('/supplier-invoices/:id', requirePermission('vendor_invoices', 'update'), supplierInvoiceCtrl.update);
+router.patch('/supplier-invoices/:id/cancel', requirePermission('vendor_invoices', 'cancel'), supplierInvoiceCtrl.cancel);
+router.get('/supplier-invoices/:id/pdf', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.downloadPdf);
+router.get('/supplier-invoices/:id/preview', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.previewPdf);
+router.post('/supplier-invoices/:id/send-email', requirePermission('vendor_invoices', 'send_email'), supplierInvoiceCtrl.sendEmail);
+router.post('/supplier-invoices/:id/resend-email', requirePermission('vendor_invoices', 'send_email'), supplierInvoiceCtrl.resendEmail);
+router.get('/supplier-invoices/:id/email-history', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getEmailHistory);
+
+// Legacy routes preserved for backward compatibility
 router.get('/vendor-invoices', requirePermission('vendor_invoices', 'view'), ctrl.getVendorInvoices);
 router.post('/vendor-invoices/from-grn/:grnId', requirePermission('vendor_invoices', 'create'), ctrl.createVendorInvoiceFromGrn);
 

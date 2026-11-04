@@ -70,12 +70,19 @@ export class ProjectFinancialRepository {
       prjParams
     );
 
-    // Material cost incurred from task_used_materials
+    // Material cost incurred from authoritative stock_ledger (fallback to task_used_materials)
     const [materialRows] = await dbPool.query<RowDataPacket[]>(
-      `SELECT COALESCE(SUM(tum.amount), 0) AS total_material_cost
-       FROM task_used_materials tum
-       JOIN projects p ON tum.project_id = p.project_id
-       WHERE ${prjWhere}`,
+      `SELECT COALESCE(
+         (SELECT SUM(sl.qty_out * sl.rate)
+          FROM stock_ledger sl
+          JOIN projects p ON sl.project_id = p.project_id
+          WHERE sl.txn_type IN ('issue', 'consumption') AND ${prjWhere}),
+         (SELECT SUM(tum.amount)
+          FROM task_used_materials tum
+          JOIN projects p ON tum.project_id = p.project_id
+          WHERE ${prjWhere}),
+         0
+       ) AS total_material_cost`,
       prjParams
     );
 
@@ -166,7 +173,10 @@ export class ProjectFinancialRepository {
          SELECT project_id, SUM(amount) AS l_cost FROM labour_work_logs WHERE (is_deleted = 0 OR is_deleted IS NULL) GROUP BY project_id
        ) lc ON p.project_id = lc.project_id
        LEFT JOIN (
-         SELECT project_id, SUM(amount) AS m_cost FROM task_used_materials GROUP BY project_id
+         SELECT project_id, COALESCE(SUM(qty_out * rate), 0) AS m_cost 
+         FROM stock_ledger 
+         WHERE txn_type IN ('issue', 'consumption') AND project_id IS NOT NULL 
+         GROUP BY project_id
        ) mc ON p.project_id = mc.project_id
        WHERE ${prjWhere} AND (
          ((p.status = 'active' OR p.status = 'in-progress') AND p.end_date < CURRENT_DATE)
@@ -272,10 +282,12 @@ export class ProjectFinancialRepository {
         COALESCE((
           SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)
         ), 0) AS labour_cost,
-        -- Material Cost
-        COALESCE((
-          SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id
-        ), 0) AS material_cost,
+        -- Material Cost (authoritative stock_ledger issues/consumption with fallback)
+        COALESCE(
+          (SELECT SUM(qty_out * rate) FROM stock_ledger WHERE project_id = p.project_id AND txn_type IN ('issue', 'consumption')),
+          (SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id),
+          0
+        ) AS material_cost,
         -- Equipment Cost
         COALESCE((
           SELECT SUM(total_cost) FROM equipment_usage_logs WHERE project_id = p.project_id
@@ -406,12 +418,12 @@ export class ProjectFinancialRepository {
            FROM labour_work_logs lw 
            WHERE lw.wbs_id = pw.id AND (lw.is_deleted = 0 OR lw.is_deleted IS NULL)
          ), 0) AS actual_labour_cost,
-         -- Actual Material Cost for this WBS
-         COALESCE((
-           SELECT SUM(tum.amount) 
-           FROM task_used_materials tum 
-           WHERE tum.wbs_id = pw.id
-         ), 0) AS actual_material_cost,
+         -- Actual Material Cost for this WBS (from stock_ledger with fallback)
+         COALESCE(
+           (SELECT SUM(qty_out * rate) FROM stock_ledger WHERE wbs_id = pw.id AND txn_type IN ('issue', 'consumption')),
+           (SELECT SUM(amount) FROM task_used_materials WHERE wbs_id = pw.id),
+           0
+         ) AS actual_material_cost,
          -- Actual Equipment Cost for this WBS
          COALESCE((
            SELECT SUM(eul.total_cost) 

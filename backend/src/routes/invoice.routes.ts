@@ -41,12 +41,14 @@ router.post('/:id/payments', requirePermission('invoices', 'update'), ctrl.addPa
 // Customer Receipt Vouchers (Towards-AV, GST split, Cheque/UTR, Bank, Words)
 import { CustomerBillingController } from '../controllers/customerBilling.controller';
 const customerBillingCtrl = new CustomerBillingController();
+router.get('/receipt-vouchers/:id/pdf', requirePermission('invoices', 'view'), customerBillingCtrl.downloadReceiptPdf);
 router.get('/:invoiceId/receipt-vouchers', requirePermission('invoices', 'view'), customerBillingCtrl.getReceiptsByInvoice);
 router.post('/:invoiceId/receipt-vouchers', requirePermission('invoices', 'update'), customerBillingCtrl.createReceiptVoucher);
 router.get('/receipt-vouchers/:id', requirePermission('invoices', 'view'), customerBillingCtrl.getReceiptById);
 router.post('/tds-credits', requirePermission('invoices', 'update'), customerBillingCtrl.addTdsCredit);
 
 router.get('/project-costs/:projectId', requirePermission('invoices', 'view'), ctrl.getProjectCosts);
+router.get('/:id/demand-note-pdf', requirePermission('invoices', 'view'), ctrl.downloadDemandNotePDF);
 router.get('/:id/pdf', requirePermission('invoices', 'view'), ctrl.downloadInvoicePDF);
 router.post('/:id/send-email', requirePermission('invoices', 'view'), ctrl.sendEmail);
 router.get('/:id', requirePermission('invoices', 'view'), ctrl.getInvoiceDetail);

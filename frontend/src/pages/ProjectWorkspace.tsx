@@ -15,6 +15,7 @@ import { AttendanceTab } from '../components/projects/tabs/AttendanceTab';
 import { LabourWorkTab } from '../components/projects/tabs/LabourWorkTab';
 import { GanttTab } from '../components/projects/tabs/GanttTab';
 import { InvoicesTab } from '../components/projects/tabs/InvoicesTab';
+import { CustomerAllotmentTab } from '../components/projects/tabs/CustomerAllotmentTab';
 import { showSuccess, showError } from '../utils/toast';
 import { FolderKanban, Plus } from 'lucide-react';
 import { Button } from '../components/common/Button';
@@ -263,6 +264,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         {activeTab === 'gantt' && (
           <GanttTab
             projectId={selectedProjectId || undefined}
+            onNavigate={onNavigate}
+          />
+        )}
+
+        {activeTab === 'allotments' && (
+          <CustomerAllotmentTab
+            projectId={selectedProjectId || 0}
             onNavigate={onNavigate}
           />
         )}

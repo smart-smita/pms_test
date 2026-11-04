@@ -9,11 +9,14 @@ import {
   Receipt,
   Scale,
   ArrowRight,
+  Download,
 } from 'lucide-react';
-import { apiService } from '../services/api';
+import { apiService, API_BASE_URL } from '../services/api';
 import { ReportHeader, ReportSummaryCards, ReportActionFooter } from '../components/reports';
 import { exportReportToCSV, printReport } from '../utils/reportExport';
 import { Badge } from '../components/common/Badge';
+import { Button } from '../components/common/Button';
+import { showSuccess, showError } from '../utils/toast';
 import {
   BarChart,
   Bar,
@@ -158,6 +161,40 @@ export const ProjectProfitLossReport: React.FC = () => {
     });
   };
 
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+
+  const handleDownloadAuthoritativePdf = async () => {
+    setIsDownloadingPdf(true);
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const query = selectedProject ? `?project_id=${selectedProject}` : '';
+      const response = await fetch(`${API_BASE_URL}/reports/project-profit-loss/pdf${query}`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to generate Project P&L PDF (HTTP ${response.status})`);
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ProjectProfitLossStatement-${new Date().toISOString().split('T')[0]}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showSuccess('Project P&L Statement PDF downloaded successfully.');
+    } catch (err: any) {
+      showError(err.message || 'Failed to download P&L PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   // Flag loss-making projects
   const lossMaking = data.filter((r) => Number(r.profit_loss || 0) < 0);
   const uncollected = totalInvoiced - totalCollected;
@@ -172,7 +209,18 @@ export const ProjectProfitLossReport: React.FC = () => {
         badgeText="Financial Health"
         onResetFilters={resetFilters}
         onExportCsv={handleExportCsv}
-        onPrintPdf={handlePrintPdf}
+        onPrintPdf={handleDownloadAuthoritativePdf}
+        extraActions={
+          <Button
+            variant="primary"
+            disabled={isDownloadingPdf}
+            onClick={handleDownloadAuthoritativePdf}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+          >
+            <Download size={14} />
+            <span>{isDownloadingPdf ? 'Generating PDF...' : 'Download Statement PDF'}</span>
+          </Button>
+        }
         filters={[
           {
             key: 'project',

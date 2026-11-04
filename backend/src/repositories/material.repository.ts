@@ -408,9 +408,9 @@ export class MaterialRepository {
     const [rows] = await dbPool.query<RowDataPacket[]>(
       `SELECT pm.*, p.project_name, w.wbs_name 
        FROM project_materials pm
-       JOIN projects p ON pm.project_id = p.project_id
-       JOIN project_wbs pw ON pm.wbs_id = pw.id
-       JOIN work_breakdown_structures w ON pw.wbs_id = w.id
+       LEFT JOIN projects p ON pm.project_id = p.project_id
+       LEFT JOIN project_wbs pw ON pm.wbs_id = pw.id
+       LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
        WHERE pm.id = ?`,
       [id]
     );

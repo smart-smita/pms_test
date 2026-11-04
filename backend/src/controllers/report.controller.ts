@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { ReportService } from '../services/report.service';
 import { sendSuccess, sendError } from '../utils/apiResponse';
+import { generateProjectProfitLossPDF } from '../utils/profitLossPdfGenerator';
+import { dbPool } from '../config/db';
 
 export class ReportController {
   private reportService = new ReportService();
@@ -204,6 +206,24 @@ export class ReportController {
       return sendSuccess(res, 'Project Profit/Loss report generated successfully', data);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to generate profit loss report', [], 500);
+    }
+  };
+
+  downloadProjectProfitLossPdf = async (req: Request, res: Response) => {
+    try {
+      const { empId, managerId } = this.getRoleIds(req);
+      const filters = { ...req.query, employee_id: empId, manager_id: managerId };
+      const data = await this.reportService.getProjectProfitLossReport(filters);
+
+      const [rows]: any = await dbPool.query(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = 'company_profile'`
+      );
+      const company: Record<string, string> = {};
+      for (const r of rows) { company[r.setting_key] = r.setting_value; }
+
+      generateProjectProfitLossPDF(data, company, res, filters);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to generate profit loss PDF', [], 500);
     }
   };
 

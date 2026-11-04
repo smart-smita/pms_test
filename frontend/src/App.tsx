@@ -394,11 +394,21 @@ const AppContent: React.FC = () => {
       case 'procurement/po':
       case 'procurement/indents':
       case 'procurement/issues':
+      case 'procurement/invoices':
+      case 'procurement/supplier-invoices':
       case 'procurement/reports':
       case 'reports/procurement':
         return (
           <RequirePermission module="stock" action="view" fallback={fallback}>
-            <ProcurementHub initialTab={currentPage.includes('reports') ? 'reports' : undefined} />
+            <ProcurementHub
+              initialTab={
+                currentPage.includes('reports')
+                  ? 'reports'
+                  : currentPage.includes('invoice')
+                  ? 'invoices'
+                  : undefined
+              }
+            />
           </RequirePermission>
         );
 

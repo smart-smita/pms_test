@@ -122,9 +122,14 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     invoice_id: 0,
     payment_date: new Date().toISOString().split('T')[0],
     amount: 0,
+    amount_towards_av: 0,
+    amount_towards_gst: 0,
     payment_method: 'Bank Transfer',
+    bank_name: '',
     reference_number: '',
+    remarks: '',
   });
+  const [lastCreatedReceipt, setLastCreatedReceipt] = useState<{ id: number; number: string } | null>(null);
 
   const [currencyForm, setCurrencyForm] = useState({
     currency_code: '',
@@ -840,13 +845,24 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     }
     setSelectedInvoice(inv);
     const remaining = Math.max(0, Math.round((Number(inv.total_amount) - Number(inv.paid_amount || 0)) * 100) / 100);
+    const sub = Number(inv.subtotal_amount || 0);
+    const tot = Number(inv.total_amount || 1);
+    const avRatio = tot > 0 && sub > 0 ? sub / tot : 0.8889;
+    const defaultAv = Math.round(remaining * avRatio * 100) / 100;
+    const defaultGst = Math.round((remaining - defaultAv) * 100) / 100;
+
     setPaymentForm({
       invoice_id: inv.invoice_id,
       payment_date: new Date().toISOString().split('T')[0],
       amount: remaining,
+      amount_towards_av: defaultAv,
+      amount_towards_gst: defaultGst,
       payment_method: 'Bank Transfer',
+      bank_name: '',
       reference_number: '',
+      remarks: '',
     });
+    setLastCreatedReceipt(null);
     setIsPaymentModalOpen(true);
   };
 
@@ -871,23 +887,122 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
 
     setIsSubmittingPayment(true);
     try {
-      const res = await apiRequest(`/invoices/${paymentForm.invoice_id}/payments`, {
-        method: 'POST',
-        body: JSON.stringify(paymentForm),
-      });
+      let receiptCreated = false;
+      try {
+        const rvRes = await apiRequest(`/invoices/${paymentForm.invoice_id}/receipt-vouchers`, {
+          method: 'POST',
+          body: JSON.stringify({
+            receipt_date: paymentForm.payment_date,
+            payment_mode: paymentForm.payment_method,
+            instrument_reference: paymentForm.reference_number || 'RTGS-' + Date.now(),
+            bank_name: paymentForm.bank_name || 'Bank Transfer',
+            amount_towards_av: Number(paymentForm.amount_towards_av),
+            amount_towards_gst: Number(paymentForm.amount_towards_gst),
+            remarks: paymentForm.remarks || undefined,
+            clearance_status: 'realised',
+          }),
+        });
 
-      if (res.success) {
-        showSuccess('Payment recorded successfully!');
-        setIsPaymentModalOpen(false);
-        fetchInvoices();
-        fetchSchedules();
-      } else {
-        showError(res.message || 'Failed to record payment.');
+        if (rvRes.success && rvRes.data) {
+          receiptCreated = true;
+          setLastCreatedReceipt({ id: rvRes.data.receipt_id, number: rvRes.data.receipt_number });
+          showSuccess(`Receipt Voucher ${rvRes.data.receipt_number} issued successfully!`);
+        }
+      } catch (rvErr) {
+        console.warn('Receipt voucher fallback to payment:', rvErr);
       }
+
+      if (!receiptCreated) {
+        const res = await apiRequest(`/invoices/${paymentForm.invoice_id}/payments`, {
+          method: 'POST',
+          body: JSON.stringify({
+            payment_date: paymentForm.payment_date,
+            amount: Number(paymentForm.amount),
+            payment_method: paymentForm.payment_method,
+            reference_number: paymentForm.reference_number,
+          }),
+        });
+
+        if (res.success) {
+          showSuccess('Payment recorded successfully!');
+          setIsPaymentModalOpen(false);
+        } else {
+          showError(res.message || 'Failed to record payment.');
+          setIsSubmittingPayment(false);
+          return;
+        }
+      }
+
+      fetchInvoices();
+      fetchSchedules();
     } catch (err: any) {
       showError(err.message || 'Failed to record payment.');
     } finally {
       setIsSubmittingPayment(false);
+    }
+  };
+
+  const handleDownloadDemandNotePdf = async (invoiceId: number, invoiceNum: string) => {
+    try {
+      setIsDownloadingPdf(invoiceId);
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const response = await fetch(`${API_BASE_URL}/invoices/${invoiceId}/demand-note-pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!response.ok) {
+        let errMsg = 'Failed to generate demand note PDF';
+        try {
+          const errData = await response.json();
+          errMsg = errData.message || errMsg;
+        } catch (_) { }
+        showError(errMsg);
+        return;
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const cleanNum = invoiceNum && !invoiceNum.includes('undefined') ? invoiceNum : `ODN-${invoiceId}`;
+      link.download = `DemandTaxInvoice-${cleanNum}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showSuccess(`Demand Tax Invoice PDF (${cleanNum}) downloaded.`);
+    } catch (err: any) {
+      showError(err.message || 'Failed to download demand note PDF.');
+    } finally {
+      setIsDownloadingPdf(null);
+    }
+  };
+
+  const handleDownloadReceiptPdf = async (receiptId: number, receiptNum?: string) => {
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const response = await fetch(`${API_BASE_URL}/invoices/receipt-vouchers/${receiptId}/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!response.ok) throw new Error('Failed to generate receipt voucher PDF');
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ReceiptVoucher-${receiptNum || receiptId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showSuccess('Receipt Voucher PDF downloaded.');
+    } catch (err: any) {
+      showError(err.message || 'Failed to download receipt PDF');
     }
   };
 
@@ -1289,6 +1404,21 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                 </Button>
                 <Button
                   variant="secondary"
+                  disabled={isDownloadingPdf === row.invoice_id}
+                  onClick={() => handleDownloadDemandNotePdf(row.invoice_id, row.invoice_number)}
+                  style={{
+                    padding: '0.35rem 0.5rem',
+                    fontSize: '0.78rem',
+                    border: '1px solid rgba(16, 185, 129, 0.4)',
+                    color: '#059669',
+                    background: 'rgba(16, 185, 129, 0.08)',
+                  }}
+                  title="Download Construction Demand Tax Invoice (ODN)"
+                >
+                  <FileText size={13} /> Demand Note
+                </Button>
+                <Button
+                  variant="secondary"
                   onClick={() => openEmailInvoiceModal(row)}
                   style={{
                     padding: '0.35rem 0.5rem',
@@ -1353,6 +1483,21 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                       style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem' }}
                     >
                       <Download size={13} /> {isDownloadingPdf === row.invoice_id ? 'Downloading...' : 'PDF'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={isDownloadingPdf === row.invoice_id}
+                      onClick={() => handleDownloadDemandNotePdf(row.invoice_id!, row.invoice_number || '')}
+                      style={{
+                        padding: '0.35rem 0.5rem',
+                        fontSize: '0.78rem',
+                        border: '1px solid rgba(16, 185, 129, 0.4)',
+                        color: '#059669',
+                        background: 'rgba(16, 185, 129, 0.08)',
+                      }}
+                      title="Download Construction Demand Tax Invoice (ODN)"
+                    >
+                      <FileText size={13} /> Demand Note
                     </Button>
                     {isAdminOrManager && (row.invoice_status === 'draft' || row.invoice_status === 'pending_approval') && (
                       <Button
@@ -1963,58 +2108,135 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
         onClose={() => setIsPaymentModalOpen(false)}
         title={`Record Payment for ${selectedInvoice?.invoice_number?.includes('undefined') ? selectedInvoice.invoice_number.replace('undefined', String(selectedInvoice.project_id || '8')) : selectedInvoice?.invoice_number || ''}`}
       >
-        <form onSubmit={handleSubmitPayment}>
-          {selectedInvoice && (
-            <div style={{ padding: '0.75rem 1rem', background: 'rgba(56,189,248,0.08)', borderRadius: '6px', border: '1px solid rgba(56,189,248,0.2)', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-              <div>Total: <strong>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.total_amount).toLocaleString()}</strong></div>
-              <div>Paid: <strong style={{ color: '#4ade80' }}>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.paid_amount || 0).toLocaleString()}</strong></div>
-              <div>Outstanding: <strong style={{ color: '#f87171' }}>{selectedInvoice.currency_symbol || '$'} {Math.max(0, Number(selectedInvoice.total_amount) - Number(selectedInvoice.paid_amount || 0)).toLocaleString()}</strong></div>
+        {lastCreatedReceipt ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.5rem 0' }}>
+            <div style={{
+              background: 'rgba(16, 185, 129, 0.1)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              borderRadius: '8px',
+              padding: '1.25rem',
+              textAlign: 'center',
+            }}>
+              <CheckCircle size={36} color="#059669" style={{ margin: '0 auto 0.5rem auto' }} />
+              <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#065f46' }}>
+                Payment Realised & Receipt Voucher Created!
+              </div>
+              <div style={{ fontSize: '0.85rem', color: '#047857', marginTop: '0.25rem' }}>
+                Official Builder Voucher: <strong>{lastCreatedReceipt.number}</strong>
+              </div>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
+                Both Agreement Value and GST components have been posted to the customer statement of account.
+              </p>
             </div>
-          )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <FormInput
-              label="Payment Date"
-              type="date"
-              value={paymentForm.payment_date}
-              onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
-              required
-            />
-            <FormInput
-              label="Payment Amount"
-              type="number"
-              step="0.01"
-              value={String(paymentForm.amount)}
-              onChange={(e) => setPaymentForm({ ...paymentForm, amount: Number(e.target.value) })}
-              required
-            />
-            <FormSelect
-              label="Payment Method"
-              value={paymentForm.payment_method}
-              onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
-              options={[
-                { value: 'Bank Transfer', label: 'Bank Transfer / Wire' },
-                { value: 'Cheque', label: 'Cheque' },
-                { value: 'Cash', label: 'Cash' },
-                { value: 'Credit Card', label: 'Credit Card' },
-              ]}
-              required
-            />
-            <FormInput
-              label="Reference / Transaction #"
-              placeholder="e.g. CHQ-98124 or TXN-8120"
-              value={paymentForm.reference_number}
-              onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })}
-            />
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <Button
+                variant="primary"
+                onClick={() => handleDownloadReceiptPdf(lastCreatedReceipt.id, lastCreatedReceipt.number)}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+              >
+                <Download size={15} />
+                <span>Download Receipt Voucher PDF</span>
+              </Button>
+              <Button variant="secondary" onClick={() => setIsPaymentModalOpen(false)}>
+                Done
+              </Button>
+            </div>
           </div>
+        ) : (
+          <form onSubmit={handleSubmitPayment}>
+            {selectedInvoice && (
+              <div style={{ padding: '0.75rem 1rem', background: 'rgba(56,189,248,0.08)', borderRadius: '6px', border: '1px solid rgba(56,189,248,0.2)', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+                <div>Total: <strong>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.total_amount).toLocaleString()}</strong></div>
+                <div>Paid: <strong style={{ color: '#4ade80' }}>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.paid_amount || 0).toLocaleString()}</strong></div>
+                <div>Outstanding: <strong style={{ color: '#f87171' }}>{selectedInvoice.currency_symbol || '$'} {Math.max(0, Number(selectedInvoice.total_amount) - Number(selectedInvoice.paid_amount || 0)).toLocaleString()}</strong></div>
+              </div>
+            )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-            <Button type="button" variant="secondary" onClick={() => setIsPaymentModalOpen(false)} disabled={isSubmittingPayment}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={isSubmittingPayment}>
-              {isSubmittingPayment ? 'Processing...' : 'Record Payment'}
-            </Button>
-          </div>
-        </form>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <FormInput
+                label="Payment Date"
+                type="date"
+                value={paymentForm.payment_date}
+                onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
+                required
+              />
+              <FormInput
+                label="Total Payment Amount"
+                type="number"
+                step="0.01"
+                value={String(paymentForm.amount)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  const sub = Number(selectedInvoice?.subtotal_amount || 0);
+                  const tot = Number(selectedInvoice?.total_amount || 1);
+                  const ratio = tot > 0 && sub > 0 ? sub / tot : 0.8889;
+                  const av = Math.round(val * ratio * 100) / 100;
+                  const gst = Math.round((val - av) * 100) / 100;
+                  setPaymentForm({ ...paymentForm, amount: val, amount_towards_av: av, amount_towards_gst: gst });
+                }}
+                required
+              />
+              <FormInput
+                label="Amount Towards Agreement Value (AV)"
+                type="number"
+                step="0.01"
+                value={String(paymentForm.amount_towards_av)}
+                onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_av: Number(e.target.value) })}
+                required
+              />
+              <FormInput
+                label="Amount Towards GST (Tax)"
+                type="number"
+                step="0.01"
+                value={String(paymentForm.amount_towards_gst)}
+                onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_gst: Number(e.target.value) })}
+                required
+              />
+              <FormSelect
+                label="Payment Method"
+                value={paymentForm.payment_method}
+                onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
+                options={[
+                  { value: 'Bank Transfer', label: 'Bank Transfer / RTGS / NEFT' },
+                  { value: 'Cheque', label: 'Cheque' },
+                  { value: 'Demand Draft', label: 'Demand Draft' },
+                  { value: 'Cash', label: 'Cash' },
+                  { value: 'UPI', label: 'UPI' },
+                  { value: 'Credit Card', label: 'Credit Card' },
+                ]}
+                required
+              />
+              <FormInput
+                label="Bank Name"
+                placeholder="e.g. HDFC Bank, SBI, ICICI"
+                value={paymentForm.bank_name}
+                onChange={(e) => setPaymentForm({ ...paymentForm, bank_name: e.target.value })}
+                required
+              />
+              <FormInput
+                label="Reference / Instrument / UTR #"
+                placeholder="e.g. CHQ-98124 or UTR-20261024"
+                value={paymentForm.reference_number}
+                onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })}
+                required
+              />
+              <FormInput
+                label="Remarks (Optional)"
+                placeholder="e.g. Towards 3rd slab casting demand"
+                value={paymentForm.remarks}
+                onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+              <Button type="button" variant="secondary" onClick={() => setIsPaymentModalOpen(false)} disabled={isSubmittingPayment}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={isSubmittingPayment}>
+                {isSubmittingPayment ? 'Processing...' : 'Issue Receipt Voucher'}
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Add Currency Modal */}

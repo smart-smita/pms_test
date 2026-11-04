@@ -29,8 +29,9 @@ import {
   Check,
   Trash2,
   X,
+  Download,
 } from 'lucide-react';
-import { apiRequest } from '../services/api';
+import { apiRequest, API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { Modal } from '../components/common/Modal';
 import { FormInput } from '../components/forms/FormInput';
@@ -40,11 +41,12 @@ import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
 import { showSuccess, showError } from '../utils/toast';
 import { ProcurementReportsTab } from '../components/procurement/ProcurementReportsTab';
+import { SupplierInvoicesTab } from '../components/procurement/SupplierInvoicesTab';
 import { DataTable, Column } from '../components/common/DataTable';
 import { useConfirm } from '../context/ConfirmationContext';
 
 export interface ProcurementHubProps {
-  initialTab?: 'stock' | 'po' | 'grn' | 'issues' | 'reports';
+  initialTab?: 'stock' | 'po' | 'grn' | 'issues' | 'invoices' | 'reports';
 }
 
 export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'stock' }) => {
@@ -52,7 +54,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
   const { confirm, promptModal } = useConfirm();
 
   // Active tab state
-  const [activeTab, setActiveTab] = useState<'stock' | 'po' | 'grn' | 'issues' | 'reports'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'stock' | 'po' | 'grn' | 'issues' | 'invoices' | 'reports'>(initialTab);
 
   useEffect(() => {
     if (initialTab) {
@@ -689,6 +691,62 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
     }
   };
 
+  const handleDownloadPoPdf = async (poId: number, poNumber: string) => {
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const response = await fetch(`${API_BASE_URL}/procurement/purchase-orders/${poId}/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to generate PO PDF (HTTP ${response.status})`);
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `PurchaseOrder-${poNumber || poId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showSuccess(`Purchase Order (${poNumber || poId}) PDF downloaded.`);
+    } catch (e: any) {
+      showError(e.message || 'Failed to download PO PDF');
+    }
+  };
+
+  const handleDownloadGrnPdf = async (grnId: number, grnNumber: string) => {
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const response = await fetch(`${API_BASE_URL}/procurement/grn/${grnId}/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to generate GRN PDF (HTTP ${response.status})`);
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `GRN-${grnNumber || grnId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showSuccess(`GRN (${grnNumber || grnId}) Inspection PDF downloaded.`);
+    } catch (e: any) {
+      showError(e.message || 'Failed to download GRN PDF');
+    }
+  };
+
   // ── Submit Draft GRN ───────────────────────────────────────────────────
   const handleCreateGrn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1075,6 +1133,15 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
             <Eye size={13} /> View
           </Button>
 
+          <Button
+            variant="secondary"
+            onClick={() => handleDownloadPoPdf(p.po_id, p.po_number)}
+            style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+            title="Download Purchase Order PDF"
+          >
+            <Download size={13} /> PDF
+          </Button>
+
           {p.status === 'draft' && hasPermission('purchase_orders', 'approve') && (
             <Button
               variant="primary"
@@ -1338,6 +1405,13 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
         </button>
 
         <button
+          className={`procurement-tab-btn ${activeTab === 'invoices' ? 'active' : ''}`}
+          onClick={() => setActiveTab('invoices')}
+        >
+          <FileText size={17} /> Supplier Invoices
+        </button>
+
+        <button
           className={`procurement-tab-btn ${activeTab === 'reports' ? 'active' : ''}`}
           onClick={() => setActiveTab('reports')}
         >
@@ -1461,7 +1535,15 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
               )
             }
             actions={(g) => (
-              <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
+              <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                <Button
+                  variant="secondary"
+                  onClick={() => handleDownloadGrnPdf(g.grn_id, g.grn_number)}
+                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem' }}
+                  title="Download Quality & Inspection GRN PDF"
+                >
+                  <Download size={14} style={{ marginRight: '0.35rem' }} /> PDF
+                </Button>
                 {g.status === 'draft' && hasPermission('grn', 'post') && (
                   <Button
                     variant="primary"
@@ -1804,6 +1886,16 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
         </div>
       )}
 
+
+      {/* ─────────────────────────────────────────────────────────────────
+          TAB 5: Supplier Invoices & Email Dispatch
+      ─────────────────────────────────────────────────────────────────── */}
+      {activeTab === 'invoices' && (
+        <SupplierInvoicesTab
+          vendors={vendors}
+          projects={projects}
+        />
+      )}
 
       {/* ─────────────────────────────────────────────────────────────────
           TAB 6: Procurement & Stock Reports (Phase 7)
