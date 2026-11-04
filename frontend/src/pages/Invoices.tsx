@@ -1335,151 +1335,94 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
         </div>
       )}
 
-      {/* Filter / Action Bar */}
-      <div className="glass-card" style={{ padding: '1rem', marginBottom: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <Button variant={activeTab === 'invoices' ? 'primary' : 'secondary'} onClick={() => setActiveTab('invoices')}>
-            <FileText size={16} /> Monthly Invoices
-          </Button>
-          <Button variant={activeTab === 'schedules' ? 'primary' : 'secondary'} onClick={() => setActiveTab('schedules')}>
-            <Calendar size={16} /> Billing Schedules
-          </Button>
-          <Button variant={activeTab === 'completed_work' ? 'primary' : 'secondary'} onClick={() => setActiveTab('completed_work')}>
-            <CheckCircle size={16} /> Completed Work Logs
-          </Button>
-          <Button variant={activeTab === 'masters' ? 'primary' : 'secondary'} onClick={() => setActiveTab('masters')}>
-            <DollarSign size={16} /> Currencies & Taxes
-          </Button>
-        </div>
-
-        {/* Project Selector Filter */}
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ width: '250px' }}>
-            <SearchableSelect
-              label=""
-              value={selectedProjectId}
-              onChange={(val) => setSelectedProjectId(val as string)}
-              options={[
-                { value: '', label: '-- All Projects --' },
-                ...projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` })),
-              ]}
-              placeholder="Search project..."
-            />
-          </div>
-          {isAdminOrManager && (
-            <Button
-              variant="primary"
-              onClick={() => openGenerateInvoiceModal()}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.8rem', fontSize: '0.85rem' }}
-            >
-              <Plus size={15} /> Generate Invoice
-            </Button>
-          )}
-          {activeTab === 'schedules' && isAdminOrManager && (
-            <Button variant="secondary" onClick={handleAutoGenerateSchedules} style={{ border: '1px solid #6366f1', color: '#6366f1' }}>
-              <RefreshCw size={14} /> Auto-Generate Schedule
-            </Button>
-          )}
+      {/* Unified Segmented Tab Navigation Track */}
+      <div className="procurement-tabs-wrapper">
+        <div className="procurement-tabs-track">
+          <button
+            className={`procurement-tab-btn ${activeTab === 'invoices' ? 'active' : ''}`}
+            onClick={() => setActiveTab('invoices')}
+          >
+            <FileText size={16} /> <span>Monthly Invoices</span>
+            {invoices.length > 0 && <span className="procurement-tab-badge">{invoices.length}</span>}
+          </button>
+          <button
+            className={`procurement-tab-btn ${activeTab === 'schedules' ? 'active' : ''}`}
+            onClick={() => setActiveTab('schedules')}
+          >
+            <Calendar size={16} /> <span>Billing Schedules</span>
+            {schedules.length > 0 && <span className="procurement-tab-badge">{schedules.length}</span>}
+          </button>
+          <button
+            className={`procurement-tab-btn ${activeTab === 'completed_work' ? 'active' : ''}`}
+            onClick={() => setActiveTab('completed_work')}
+          >
+            <CheckCircle size={16} /> <span>Completed Work Logs</span>
+            {completedWorks.length > 0 && <span className="procurement-tab-badge">{completedWorks.length}</span>}
+          </button>
+          <button
+            className={`procurement-tab-btn ${activeTab === 'masters' ? 'active' : ''}`}
+            onClick={() => setActiveTab('masters')}
+          >
+            <DollarSign size={16} /> <span>Currencies & Taxes</span>
+          </button>
         </div>
       </div>
 
-      {/* Tab Content */}
-      {activeTab === 'invoices' && (
-        <div className="glass-card">
-          <DataTable
-            columns={invoiceColumns}
-            data={invoices}
-            searchPlaceholder="Search invoices by number, customer, project, date..."
-            exportFilename="monthly_invoices"
-            isLoading={isLoading}
-            actions={(row) => (
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <Button
-                  variant="secondary"
-                  disabled={isDownloadingPdf === row.invoice_id}
-                  onClick={() => handleDownloadPdf(row.invoice_id, row.invoice_number)}
-                  style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem' }}
-                >
-                  <Download size={13} /> {isDownloadingPdf === row.invoice_id ? 'Downloading...' : 'PDF'}
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={isDownloadingPdf === row.invoice_id}
-                  onClick={() => handleDownloadDemandNotePdf(row.invoice_id, row.invoice_number)}
-                  style={{
-                    padding: '0.35rem 0.5rem',
-                    fontSize: '0.78rem',
-                    border: '1px solid rgba(16, 185, 129, 0.4)',
-                    color: '#059669',
-                    background: 'rgba(16, 185, 129, 0.08)',
-                  }}
-                  title="Download Construction Demand Tax Invoice (ODN)"
-                >
-                  <FileText size={13} /> Demand Note
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => openEmailInvoiceModal(row)}
-                  style={{
-                    padding: '0.35rem 0.5rem',
-                    fontSize: '0.78rem',
-                    background: 'rgba(99, 102, 241, 0.1)',
-                    color: '#6366f1',
-                    border: '1px solid rgba(99, 102, 241, 0.3)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.25rem',
-                  }}
-                  title="Send Tax Invoice and Photographic Report to customer email"
-                >
-                  <Mail size={13} /> Email
-                </Button>
-                {isAdminOrManager && (row.status === 'draft' || row.status === 'pending_approval') && (
-                  <Button
-                    variant="primary"
-                    disabled={isApprovingInvoice === row.invoice_id}
-                    onClick={() => handleApproveInvoice(row.invoice_id)}
-                    style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', background: '#16a34a' }}
-                  >
-                    <CheckCircle size={13} /> {isApprovingInvoice === row.invoice_id ? 'Approving...' : 'Approve'}
-                  </Button>
-                )}
-                {isAdminOrManager && (row.status === 'approved' || row.status === 'partially_paid') && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => openPaymentModal(row)}
-                    style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}
-                  >
-                    <CreditCard size={13} /> Pay
-                  </Button>
-                )}
-              </div>
-            )}
-          />
-        </div>
-      )}
+      {/* Filter / Action Bar */}
+          <div className="glass-card" style={{ padding: '0.85rem 1rem', marginBottom: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              {activeTab === 'invoices' && 'Customer Invoices & Billing Register'}
+              {activeTab === 'schedules' && 'Milestone Schedules & Generation'}
+              {activeTab === 'completed_work' && 'Progress Verification & Work Logs'}
+              {activeTab === 'masters' && 'Multi-Currency & Tax Rates Configuration'}
+            </div>
 
-      {activeTab === 'schedules' && (
-        <div className="glass-card">
-          <DataTable
-            columns={scheduleColumns}
-            data={schedules}
-            searchPlaceholder="Search billing schedules..."
-            exportFilename="billing_schedules"
-            isLoading={isLoading}
-            actions={(row) => (
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                {row.status === 'pending' && isAdminOrManager && (
-                  <Button variant="primary" onClick={() => openLogCompletedWorkModal(row)} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}>
-                    <CheckCircle size={13} /> Log Monthly Work
-                  </Button>
-                )}
-                {row.invoice_id ? (
-                  <>
+            {/* Project Selector Filter */}
+            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ width: '250px' }}>
+                <SearchableSelect
+                  label=""
+                  value={selectedProjectId}
+                  onChange={(val) => setSelectedProjectId(val as string)}
+                  options={[
+                    { value: '', label: '-- All Projects --' },
+                    ...projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` })),
+                  ]}
+                  placeholder="Search project..."
+                />
+              </div>
+              {isAdminOrManager && (
+                <Button
+                  variant="primary"
+                  onClick={() => openGenerateInvoiceModal()}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.8rem', fontSize: '0.85rem' }}
+                >
+                  <Plus size={15} /> Generate Invoice
+                </Button>
+              )}
+              {activeTab === 'schedules' && isAdminOrManager && (
+                <Button variant="secondary" onClick={handleAutoGenerateSchedules} style={{ border: '1px solid #6366f1', color: '#6366f1' }}>
+                  <RefreshCw size={14} /> Auto-Generate Schedule
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Tab Content */}
+          {activeTab === 'invoices' && (
+            <div className="glass-card">
+              <DataTable
+                columns={invoiceColumns}
+                data={invoices}
+                searchPlaceholder="Search invoices by number, customer, project, date..."
+                exportFilename="monthly_invoices"
+                isLoading={isLoading}
+                actions={(row) => (
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                     <Button
                       variant="secondary"
                       disabled={isDownloadingPdf === row.invoice_id}
-                      onClick={() => handleDownloadPdf(row.invoice_id!, row.invoice_number || '')}
+                      onClick={() => handleDownloadPdf(row.invoice_id, row.invoice_number)}
                       style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem' }}
                     >
                       <Download size={13} /> {isDownloadingPdf === row.invoice_id ? 'Downloading...' : 'PDF'}
@@ -1487,7 +1430,7 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                     <Button
                       variant="secondary"
                       disabled={isDownloadingPdf === row.invoice_id}
-                      onClick={() => handleDownloadDemandNotePdf(row.invoice_id!, row.invoice_number || '')}
+                      onClick={() => handleDownloadDemandNotePdf(row.invoice_id, row.invoice_number)}
                       style={{
                         padding: '0.35rem 0.5rem',
                         fontSize: '0.78rem',
@@ -1499,1271 +1442,1353 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                     >
                       <FileText size={13} /> Demand Note
                     </Button>
-                    {isAdminOrManager && (row.invoice_status === 'draft' || row.invoice_status === 'pending_approval') && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => openEmailInvoiceModal(row)}
+                      style={{
+                        padding: '0.35rem 0.5rem',
+                        fontSize: '0.78rem',
+                        background: 'rgba(99, 102, 241, 0.1)',
+                        color: '#6366f1',
+                        border: '1px solid rgba(99, 102, 241, 0.3)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                      }}
+                      title="Send Tax Invoice and Photographic Report to customer email"
+                    >
+                      <Mail size={13} /> Email
+                    </Button>
+                    {isAdminOrManager && (row.status === 'draft' || row.status === 'pending_approval') && (
                       <Button
                         variant="primary"
                         disabled={isApprovingInvoice === row.invoice_id}
-                        onClick={() => handleApproveInvoice(row.invoice_id!)}
+                        onClick={() => handleApproveInvoice(row.invoice_id)}
                         style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', background: '#16a34a' }}
                       >
-                        <CheckCircle size={13} /> Approve
+                        <CheckCircle size={13} /> {isApprovingInvoice === row.invoice_id ? 'Approving...' : 'Approve'}
                       </Button>
                     )}
-                    {isAdminOrManager && (row.invoice_status === 'approved' || row.invoice_status === 'partially_paid') && (
+                    {isAdminOrManager && (row.status === 'approved' || row.status === 'partially_paid') && (
                       <Button
                         variant="secondary"
-                        onClick={() => {
-                          const inv = invoices.find(i => i.invoice_id === row.invoice_id);
-                          if (inv) openPaymentModal(inv);
-                          else {
-                            apiRequest<Invoice>(`/invoices/${row.invoice_id}`).then(res => {
-                              if (res.success && res.data) openPaymentModal(res.data);
-                            });
-                          }
-                        }}
+                        onClick={() => openPaymentModal(row)}
                         style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}
                       >
                         <CreditCard size={13} /> Pay
                       </Button>
                     )}
-                  </>
-                ) : null}
-              </div>
-            )}
-          />
-        </div>
-      )}
-
-      {activeTab === 'completed_work' && (
-        <div className="glass-card">
-          <DataTable
-            columns={completedWorkColumns}
-            data={completedWorks}
-            searchPlaceholder="Search completed work submissions..."
-            exportFilename="completed_work_logs"
-            isLoading={isLoading}
-            actions={(row) => (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                {row.status !== 'approved' && isAdminOrManager && (
-                  <Button variant="primary" onClick={() => handleApproveCompletedWork(row.completed_work_id)} style={{ padding: '0.35rem 0.58rem', fontSize: '0.78rem', background: '#16a34a' }}>
-                    Approve Work
-                  </Button>
+                  </div>
                 )}
-                {row.status === 'approved' && isAdminOrManager && (
-                  <Button variant="primary" onClick={() => openGenerateInvoiceModal(row)} style={{ padding: '0.35rem 0.58rem', fontSize: '0.78rem' }}>
-                    <FileText size={13} /> Generate Invoice
-                  </Button>
-                )}
-              </div>
-            )}
-          />
-        </div>
-      )}
-
-      {activeTab === 'masters' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-          {/* Currencies Master */}
-          <div className="glass-card" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}><DollarSign size={18} color="#38bdf8" /> Currency Master</h3>
-              {isAdminOrManager && <Button variant="secondary" onClick={() => setIsCurrencyModalOpen(true)}><Plus size={14} /> Add Currency</Button>}
+              />
             </div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Code</th>
-                  <th style={{ padding: '0.5rem' }}>Name</th>
-                  <th style={{ padding: '0.5rem' }}>Symbol</th>
-                  <th style={{ padding: '0.5rem' }}>Rate</th>
-                  <th style={{ padding: '0.5rem' }}>Base?</th>
-                </tr>
-              </thead>
-              <tbody>
-                {currencies.map((c) => (
-                  <tr key={c.currency_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '0.5rem', fontWeight: 600 }}>{c.currency_code}</td>
-                    <td style={{ padding: '0.5rem' }}>{c.currency_name}</td>
-                    <td style={{ padding: '0.5rem', color: '#38bdf8' }}>{c.symbol}</td>
-                    <td style={{ padding: '0.5rem' }}>{c.exchange_rate}</td>
-                    <td style={{ padding: '0.5rem' }}>{c.is_base ? <Badge variant="success">Yes</Badge> : 'No'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          )}
 
-          {/* Taxes Master */}
-          <div className="glass-card" style={{ padding: '1.5rem', gridColumn: 'span 2' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Percent size={18} color="#a855f7" /> Country-Wise Tax Master</h3>
-              {isAdminOrManager && <Button variant="secondary" onClick={openAddTaxModal}><Plus size={14} /> Add Tax Rule</Button>}
-            </div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Tax Code</th>
-                  <th style={{ padding: '0.5rem' }}>Tax Name</th>
-                  <th style={{ padding: '0.5rem' }}>Type</th>
-                  <th style={{ padding: '0.5rem' }}>Rate (%)</th>
-                  <th style={{ padding: '0.5rem' }}>Split Details</th>
-                  <th style={{ padding: '0.5rem' }}>Country</th>
-                  <th style={{ padding: '0.5rem' }}>Status</th>
-                  {isAdminOrManager && <th style={{ padding: '0.5rem', textAlign: 'center' }}>Actions</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {taxes.map((t) => (
-                  <tr key={t.tax_id} style={{ borderBottom: '1px solid var(--border-color)', opacity: t.status === 1 ? 1 : 0.6 }}>
-                    <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{t.tax_code || '-'}</td>
-                    <td style={{ padding: '0.5rem', fontWeight: 600 }}>{t.tax_name}</td>
-                    <td style={{ padding: '0.5rem' }}><Badge variant="info">{t.tax_type || 'VAT'}</Badge></td>
-                    <td style={{ padding: '0.5rem', color: '#a855f7', fontWeight: 700 }}>{t.tax_percentage}%</td>
-                    <td style={{ padding: '0.5rem', fontSize: '0.78rem' }}>
-                      {t.is_split || t.tax_type === 'CGST_SGST' ? (
-                        <span style={{ color: '#38bdf8' }}>CGST ({t.cgst_percentage || t.tax_percentage / 2}%) + SGST ({t.sgst_percentage || t.tax_percentage / 2}%)</span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)' }}>Single Rate</span>
-                      )}
-                    </td>
-                    <td style={{ padding: '0.5rem' }}>{t.country_name || 'All Countries'}</td>
-                    <td style={{ padding: '0.5rem' }}>
-                      {t.status === 1 ? <Badge variant="success">Active</Badge> : <Badge variant="danger">Inactive</Badge>}
-                    </td>
-                    {isAdminOrManager && (
-                      <td style={{ padding: '0.5rem', textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'center' }}>
-                          <button onClick={() => openEditTaxModal(t)} title="Edit Tax Rule" style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', padding: '0.2rem' }}>
-                            <Edit2 size={14} />
-                          </button>
-                          <button onClick={() => handleToggleTaxStatus(t)} title={t.status === 1 ? 'Deactivate' : 'Activate'} style={{ background: 'transparent', border: 'none', color: t.status === 1 ? '#ef4444' : '#4ade80', cursor: 'pointer', padding: '0.2rem' }}>
-                            <Power size={14} />
-                          </button>
-                        </div>
-                      </td>
+          {activeTab === 'schedules' && (
+            <div className="glass-card">
+              <DataTable
+                columns={scheduleColumns}
+                data={schedules}
+                searchPlaceholder="Search billing schedules..."
+                exportFilename="billing_schedules"
+                isLoading={isLoading}
+                actions={(row) => (
+                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    {row.status === 'pending' && isAdminOrManager && (
+                      <Button variant="primary" onClick={() => openLogCompletedWorkModal(row)} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}>
+                        <CheckCircle size={13} /> Log Monthly Work
+                      </Button>
                     )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Log Completed Work Modal */}
-      <Modal isOpen={isCompletedWorkModalOpen} onClose={() => setIsCompletedWorkModalOpen(false)} title="Log Monthly Completed Work">
-        <form onSubmit={handleSubmitCompletedWork}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <FormInput
-              label="Completion Percentage (%)"
-              type="number"
-              value={String(completedWorkForm.completion_percentage)}
-              onChange={(e) => {
-                const pct = Number(e.target.value);
-                const expected = selectedSchedule ? Number(selectedSchedule.expected_amount) : 0;
-                setCompletedWorkForm({
-                  ...completedWorkForm,
-                  completion_percentage: pct,
-                  approved_amount: (expected * pct) / 100,
-                });
-              }}
-              required
-            />
-            <FormInput
-              label={`Claimed Billing Amount (${selectedSchedule?.currency_symbol || '₹'})`}
-              type="number"
-              value={String(completedWorkForm.approved_amount)}
-              onChange={(e) => setCompletedWorkForm({ ...completedWorkForm, approved_amount: Number(e.target.value) })}
-              required
-            />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-            <Button type="button" variant="secondary" onClick={() => setIsCompletedWorkModalOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Submit Completed Work</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Generate Invoice Modal */}
-      <Modal isOpen={isInvoiceModalOpen} onClose={() => setIsInvoiceModalOpen(false)} title="Generate Monthly Invoice" size="xl">
-        <form onSubmit={handleSubmitInvoice}>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-            gap: '1rem',
-            background: 'var(--bg-primary)',
-            padding: '1.25rem',
-            borderRadius: '8px',
-            border: '1px solid var(--border-color)',
-            marginBottom: '1.25rem'
-          }}>
-            <SearchableSelect
-              label="Select Project *"
-              value={invoiceForm.project_id}
-              onChange={(val) => {
-                const pid = Number(val);
-                setInvoiceForm(prev => ({ ...prev, project_id: val, schedule_id: '' }));
-                if (pid) {
-                  openGenerateInvoiceModal(undefined, undefined, pid);
-                }
-              }}
-              options={projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` }))}
-              required
-            />
-            <SearchableSelect
-              label="Target Billing Schedule (Optional)"
-              value={invoiceForm.schedule_id}
-              onChange={(val) => {
-                const sch = schedules.find(s => String(s.schedule_id) === val);
-                if (sch) setSelectedSchedule(sch);
-                else setSelectedSchedule(null);
-                setInvoiceForm(prev => ({ ...prev, schedule_id: val }));
-              }}
-              options={[
-                { value: '', label: '-- Ad-hoc / Monthly Milestone (No Schedule) --' },
-                ...schedules
-                  .filter(s => String(s.project_id) === String(invoiceForm.project_id) && s.status !== 'invoiced' && s.status !== 'paid')
-                  .map((s) => ({
-                    value: String(s.schedule_id),
-                    label: `Schedule #${s.schedule_id} - ${s.billing_month ? s.billing_month.split('T')[0] : ''} (Expected: ${s.currency_symbol || '₹'}${Number(s.expected_amount).toLocaleString()})`
-                  }))
-              ]}
-            />
-            <SearchableSelect
-              label="Select Currency"
-              value={invoiceForm.currency_id}
-              onChange={(val) => setInvoiceForm({ ...invoiceForm, currency_id: val })}
-              options={currencies.map((c) => ({ value: String(c.currency_id), label: `${c.currency_code} (${c.symbol})` }))}
-              required
-            />
-            <SearchableSelect
-              label="Country Filter (Tax Scope)"
-              value={invoiceCountryId}
-              onChange={(val) => setInvoiceCountryId(val)}
-              options={[
-                { value: '', label: '-- All Countries / Automatic --' },
-                ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
-              ]}
-            />
-            <SearchableSelect
-              label="Select Tax Rule"
-              value={invoiceForm.tax_id}
-              onChange={(val) => handleRecalculateInvoiceTax(val, invoiceForm.items)}
-              options={[
-                { value: '', label: '-- No Tax (0%) --' },
-                ...(invoiceCountryId
-                  ? taxes.filter(t => !t.country_id || String(t.country_id) === String(invoiceCountryId))
-                  : taxes
-                ).map((t) => ({ value: String(t.tax_id), label: `${t.tax_name} (${t.tax_percentage}%) ${t.country_name ? `[${t.country_name}]` : ''}` })),
-              ]}
-            />
-            <SearchableSelect
-              label="Attach Site Survey Report (Optional)"
-              value={invoiceForm.survey_id}
-              onChange={(val) => setInvoiceForm({ ...invoiceForm, survey_id: val })}
-              options={[
-                { value: '', label: '-- None Attached --' },
-                ...projectSurveys.map((s) => ({
-                  value: String(s.survey_id),
-                  label: `${s.survey_code} (${s.survey_date}) - ${s.discipline_name || 'General'}`,
-                })),
-              ]}
-            />
-            <FormInput
-              label="Invoice Date"
-              type="date"
-              value={invoiceForm.invoice_date}
-              onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_date: e.target.value })}
-              required
-            />
-            <FormInput
-              label="Due Date"
-              type="date"
-              value={invoiceForm.due_date}
-              onChange={(e) => setInvoiceForm({ ...invoiceForm, due_date: e.target.value })}
-              required
-            />
-          </div>
-
-          <div style={{ marginTop: '0.5rem' }}>
-            {/* Quick Populate & Invoice Type Selection Bar */}
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '0.75rem',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-              background: 'var(--bg-primary)',
-              padding: '0.75rem 1rem',
-              borderRadius: '8px',
-              border: '1px solid var(--border-color)'
-            }}>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Presets:</span>
-                {projectCosts && (
-                  <>
-                    {isMaterialEnabled && isLabourEnabled && (
-                      <button
-                        type="button"
-                        onClick={handlePopulateCombined}
-                        className="btn"
-                        style={{
-                          background: invoiceForm.invoice_type === 'combined' ? '#2563eb' : 'rgba(37, 99, 235, 0.1)',
-                          color: invoiceForm.invoice_type === 'combined' ? '#ffffff' : '#2563eb',
-                          border: '1px solid #2563eb',
-                          padding: '0.35rem 0.65rem',
-                          borderRadius: '6px',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                        title="Generate combined invoice containing both labour and materials"
-                      >
-                        ⚡ Combined ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_cost || 0).toLocaleString()})
-                      </button>
-                    )}
-
-                    {isLabourEnabled && (
-                      <button
-                        type="button"
-                        onClick={handlePopulateLabourOnly}
-                        className="btn"
-                        style={{
-                          background: invoiceForm.invoice_type === 'labour' ? '#059669' : 'rgba(16, 185, 129, 0.1)',
-                          color: invoiceForm.invoice_type === 'labour' ? '#ffffff' : '#059669',
-                          border: '1px solid #059669',
-                          padding: '0.35rem 0.65rem',
-                          borderRadius: '6px',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                        title="Generate separate Labour Only invoice"
-                      >
-                        👷 Labour Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_labour_amount || 0).toLocaleString()})
-                      </button>
-                    )}
-
-                    {isMaterialEnabled && (
-                      <button
-                        type="button"
-                        onClick={handlePopulateMaterialsOnly}
-                        className="btn"
-                        style={{
-                          background: invoiceForm.invoice_type === 'material' ? '#d97706' : 'rgba(217, 119, 6, 0.1)',
-                          color: invoiceForm.invoice_type === 'material' ? '#ffffff' : '#d97706',
-                          border: '1px solid #d97706',
-                          padding: '0.35rem 0.65rem',
-                          borderRadius: '6px',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          cursor: 'pointer'
-                        }}
-                        title="Generate separate Material Only invoice"
-                      >
-                        🧱 Materials Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_material_amount || 0).toLocaleString()})
-                      </button>
-                    )}
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={handlePopulateWbsWise}
-                  className="btn"
-                  style={{
-                    background: 'rgba(16, 185, 129, 0.1)',
-                    color: '#059669',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    padding: '0.35rem 0.65rem',
-                    borderRadius: '6px',
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  title="Generate invoice items grouped by WBS milestone package"
-                >
-                  📑 Group by WBS
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePopulateScheduledAmount}
-                  className="btn"
-                  style={{
-                    background: 'rgba(99, 102, 241, 0.1)',
-                    color: '#4f46e5',
-                    border: '1px solid rgba(99, 102, 241, 0.3)',
-                    padding: '0.35rem 0.65rem',
-                    borderRadius: '6px',
-                    fontSize: '0.78rem',
-                    fontWeight: 600,
-                    cursor: 'pointer'
-                  }}
-                  title="Reset line items to milestone scheduled amount"
-                >
-                  📋 Milestone ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(selectedCompletedWork ? selectedCompletedWork.approved_amount : (selectedSchedule?.expected_amount || 0)).toLocaleString()})
-                </button>
-              </div>
-
-              <Button type="button" variant="secondary" onClick={() => {
-                const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
-                updateInvoiceItems(newItems);
-              }} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <Plus size={14} /> Add Extra Work
-              </Button>
-            </div>
-
-            {/* Line Items Table with Dedicated Horizontal Scroll Container */}
-            <div style={{
-              border: '1px solid var(--border-color)',
-              borderRadius: '8px',
-              overflowX: 'auto',
-              background: 'var(--bg-card)',
-              WebkitOverflowScrolling: 'touch',
-              boxShadow: 'var(--shadow-sm)'
-            }}>
-              <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                <thead style={{ background: 'var(--bg-primary)', borderBottom: '2px solid var(--border-color)' }}>
-                  <tr>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '22%', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '40%', fontWeight: 600, color: 'var(--text-secondary)' }}>Description *</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '12%', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Type</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '20%', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '6%', fontWeight: 600, color: 'var(--text-secondary)' }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {invoiceForm.items.map((item, idx) => (
-                    <tr key={idx} style={{ borderTop: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.5rem 0.75rem' }}>
-                        <SearchableSelect
-                          label=""
-                          value={item.discipline_id ? String(item.discipline_id) : ''}
-                          onChange={(val) => {
-                            const newItems = [...invoiceForm.items];
-                            newItems[idx].discipline_id = val ? Number(val) : null;
-                            updateInvoiceItems(newItems);
-                          }}
-                          options={[
-                            { value: '', label: '-- General / Unplanned --' },
-                            ...disciplines.map(d => ({ value: String(d.discipline_id), label: d.discipline_name }))
-                          ]}
-                          placeholder="Select Discipline"
-                        />
-                      </td>
-                      <td style={{ padding: '0.5rem 0.75rem' }}>
-                        <input
-                          type="text"
-                          value={item.description}
-                          onChange={(e) => {
-                            const newItems = [...invoiceForm.items];
-                            newItems[idx].description = e.target.value;
-                            updateInvoiceItems(newItems);
-                          }}
-                          style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                          placeholder="Line item description"
-                          required
-                        />
-                      </td>
-                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
-                        <select
-                          value={item.is_extra_work ? '1' : '0'}
-                          onChange={(e) => {
-                            const newItems = [...invoiceForm.items];
-                            newItems[idx].is_extra_work = e.target.value === '1';
-                            updateInvoiceItems(newItems);
-                          }}
-                          style={{ width: '100%', padding: '0.45rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                    {row.invoice_id ? (
+                      <>
+                        <Button
+                          variant="secondary"
+                          disabled={isDownloadingPdf === row.invoice_id}
+                          onClick={() => handleDownloadPdf(row.invoice_id!, row.invoice_number || '')}
+                          style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem' }}
                         >
-                          <option value="0">Normal</option>
-                          <option value="1">Extra Work</option>
-                        </select>
-                      </td>
-                      <td style={{ padding: '0.5rem 0.75rem' }}>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={item.amount}
-                          onChange={(e) => {
-                            const newItems = [...invoiceForm.items];
-                            newItems[idx].amount = Number(e.target.value);
-                            updateInvoiceItems(newItems);
+                          <Download size={13} /> {isDownloadingPdf === row.invoice_id ? 'Downloading...' : 'PDF'}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={isDownloadingPdf === row.invoice_id}
+                          onClick={() => handleDownloadDemandNotePdf(row.invoice_id!, row.invoice_number || '')}
+                          style={{
+                            padding: '0.35rem 0.5rem',
+                            fontSize: '0.78rem',
+                            border: '1px solid rgba(16, 185, 129, 0.4)',
+                            color: '#059669',
+                            background: 'rgba(16, 185, 129, 0.08)',
                           }}
-                          style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', textAlign: 'right', fontWeight: 600, fontSize: '0.82rem' }}
-                          required
-                          min="0"
-                        />
-                      </td>
-                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
-                        {idx > 0 && (
-                          <Button type="button" variant="secondary" onClick={() => {
-                            const newItems = invoiceForm.items.filter((_, i) => i !== idx);
-                            updateInvoiceItems(newItems);
-                          }} style={{ padding: '0.35rem', color: '#ef4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} title="Remove Line Item">
-                            <Trash2 size={14} />
+                          title="Download Construction Demand Tax Invoice (ODN)"
+                        >
+                          <FileText size={13} /> Demand Note
+                        </Button>
+                        {isAdminOrManager && (row.invoice_status === 'draft' || row.invoice_status === 'pending_approval') && (
+                          <Button
+                            variant="primary"
+                            disabled={isApprovingInvoice === row.invoice_id}
+                            onClick={() => handleApproveInvoice(row.invoice_id!)}
+                            style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', background: '#16a34a' }}
+                          >
+                            <CheckCircle size={13} /> Approve
                           </Button>
                         )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {(() => {
-            const cur = currencies.find(c => String(c.currency_id) === invoiceForm.currency_id) || currencies[0];
-            const sym = cur?.symbol || '₹';
-            const labourSum = invoiceForm.items
-              .filter(it => (it as any).item_type === 'labour' || it.description.startsWith('Labour:'))
-              .reduce((s, it) => s + Number(it.amount || 0), 0);
-            const materialSum = invoiceForm.items
-              .filter(it => (it as any).item_type === 'material' || it.description.startsWith('Material:'))
-              .reduce((s, it) => s + Number(it.amount || 0), 0);
-
-            return (
-              <div style={{
-                marginTop: '1.25rem',
-                padding: '1.25rem',
-                background: 'var(--bg-primary)',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.5rem',
-                boxShadow: 'var(--shadow-sm)'
-              }}>
-                {labourSum > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#059669', fontSize: '0.88rem' }}>
-                    <span>👷 Labour Subtotal:</span>
-                    <strong style={{ fontWeight: 600 }}>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        {isAdminOrManager && (row.invoice_status === 'approved' || row.invoice_status === 'partially_paid') && (
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              const inv = invoices.find(i => i.invoice_id === row.invoice_id);
+                              if (inv) openPaymentModal(inv);
+                              else {
+                                apiRequest<Invoice>(`/invoices/${row.invoice_id}`).then(res => {
+                                  if (res.success && res.data) openPaymentModal(res.data);
+                                });
+                              }
+                            }}
+                            style={{ padding: '0.35rem 0.5rem', fontSize: '0.78rem', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}
+                          >
+                            <CreditCard size={13} /> Pay
+                          </Button>
+                        )}
+                      </>
+                    ) : null}
                   </div>
                 )}
-                {materialSum > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#d97706', fontSize: '0.88rem' }}>
-                    <span>🧱 Material Subtotal:</span>
-                    <strong style={{ fontWeight: 600 }}>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              />
+            </div>
+          )}
+
+          {activeTab === 'completed_work' && (
+            <div className="glass-card">
+              <DataTable
+                columns={completedWorkColumns}
+                data={completedWorks}
+                searchPlaceholder="Search completed work submissions..."
+                exportFilename="completed_work_logs"
+                isLoading={isLoading}
+                actions={(row) => (
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    {row.status !== 'approved' && isAdminOrManager && (
+                      <Button variant="primary" onClick={() => handleApproveCompletedWork(row.completed_work_id)} style={{ padding: '0.35rem 0.58rem', fontSize: '0.78rem', background: '#16a34a' }}>
+                        Approve Work
+                      </Button>
+                    )}
+                    {row.status === 'approved' && isAdminOrManager && (
+                      <Button variant="primary" onClick={() => openGenerateInvoiceModal(row)} style={{ padding: '0.35rem 0.58rem', fontSize: '0.78rem' }}>
+                        <FileText size={13} /> Generate Invoice
+                      </Button>
+                    )}
                   </div>
                 )}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  borderTop: (labourSum > 0 || materialSum > 0) ? '1px dashed var(--border-color)' : 'none',
-                  paddingTop: (labourSum > 0 || materialSum > 0) ? '0.45rem' : '0',
-                  fontSize: '0.9rem',
-                  color: 'var(--text-primary)'
-                }}>
-                  <span>Gross Subtotal:</span>
-                  <strong style={{ fontWeight: 600 }}>{sym} {invoiceForm.subtotal_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                </div>
-                {invoiceForm.cgst_amount > 0 || invoiceForm.sgst_amount > 0 ? (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                      <span>CGST Amount:</span>
-                      <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.cgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                      <span>SGST Amount:</span>
-                      <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.sgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                    </div>
-                  </>
-                ) : invoiceForm.igst_amount > 0 ? (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                    <span>IGST Amount:</span>
-                    <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.igst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#9333ea', fontSize: '0.88rem' }}>
-                    <span>Tax ({taxes.find(t => String(t.tax_id) === invoiceForm.tax_id)?.tax_name || 'Standard'}):</span>
-                    <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.tax_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                  </div>
-                )}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  fontSize: '1.25rem',
-                  color: 'var(--success, #16a34a)',
-                  paddingTop: '0.75rem',
-                  borderTop: '2px solid var(--border-color)',
-                  fontWeight: 700
-                }}>
-                  <span>Grand Total ({cur?.currency_code || 'INR'}):</span>
-                  <span>{sym} {invoiceForm.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                </div>
-              </div>
-            );
-          })()}
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem', flexWrap: 'wrap' }}>
-            <Button type="button" variant="secondary" onClick={() => setIsInvoiceModalOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Generate & Save Invoice</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Record Payment Modal */}
-      <Modal
-        isOpen={isPaymentModalOpen}
-        onClose={() => setIsPaymentModalOpen(false)}
-        title={`Record Payment for ${selectedInvoice?.invoice_number?.includes('undefined') ? selectedInvoice.invoice_number.replace('undefined', String(selectedInvoice.project_id || '8')) : selectedInvoice?.invoice_number || ''}`}
-      >
-        {lastCreatedReceipt ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.5rem 0' }}>
-            <div style={{
-              background: 'rgba(16, 185, 129, 0.1)',
-              border: '1px solid rgba(16, 185, 129, 0.3)',
-              borderRadius: '8px',
-              padding: '1.25rem',
-              textAlign: 'center',
-            }}>
-              <CheckCircle size={36} color="#059669" style={{ margin: '0 auto 0.5rem auto' }} />
-              <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#065f46' }}>
-                Payment Realised & Receipt Voucher Created!
-              </div>
-              <div style={{ fontSize: '0.85rem', color: '#047857', marginTop: '0.25rem' }}>
-                Official Builder Voucher: <strong>{lastCreatedReceipt.number}</strong>
-              </div>
-              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
-                Both Agreement Value and GST components have been posted to the customer statement of account.
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <Button
-                variant="primary"
-                onClick={() => handleDownloadReceiptPdf(lastCreatedReceipt.id, lastCreatedReceipt.number)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-              >
-                <Download size={15} />
-                <span>Download Receipt Voucher PDF</span>
-              </Button>
-              <Button variant="secondary" onClick={() => setIsPaymentModalOpen(false)}>
-                Done
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmitPayment}>
-            {selectedInvoice && (
-              <div style={{ padding: '0.75rem 1rem', background: 'rgba(56,189,248,0.08)', borderRadius: '6px', border: '1px solid rgba(56,189,248,0.2)', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                <div>Total: <strong>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.total_amount).toLocaleString()}</strong></div>
-                <div>Paid: <strong style={{ color: '#4ade80' }}>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.paid_amount || 0).toLocaleString()}</strong></div>
-                <div>Outstanding: <strong style={{ color: '#f87171' }}>{selectedInvoice.currency_symbol || '$'} {Math.max(0, Number(selectedInvoice.total_amount) - Number(selectedInvoice.paid_amount || 0)).toLocaleString()}</strong></div>
-              </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <FormInput
-                label="Payment Date"
-                type="date"
-                value={paymentForm.payment_date}
-                onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
-                required
-              />
-              <FormInput
-                label="Total Payment Amount"
-                type="number"
-                step="0.01"
-                value={String(paymentForm.amount)}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  const sub = Number(selectedInvoice?.subtotal_amount || 0);
-                  const tot = Number(selectedInvoice?.total_amount || 1);
-                  const ratio = tot > 0 && sub > 0 ? sub / tot : 0.8889;
-                  const av = Math.round(val * ratio * 100) / 100;
-                  const gst = Math.round((val - av) * 100) / 100;
-                  setPaymentForm({ ...paymentForm, amount: val, amount_towards_av: av, amount_towards_gst: gst });
-                }}
-                required
-              />
-              <FormInput
-                label="Amount Towards Agreement Value (AV)"
-                type="number"
-                step="0.01"
-                value={String(paymentForm.amount_towards_av)}
-                onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_av: Number(e.target.value) })}
-                required
-              />
-              <FormInput
-                label="Amount Towards GST (Tax)"
-                type="number"
-                step="0.01"
-                value={String(paymentForm.amount_towards_gst)}
-                onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_gst: Number(e.target.value) })}
-                required
-              />
-              <FormSelect
-                label="Payment Method"
-                value={paymentForm.payment_method}
-                onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
-                options={[
-                  { value: 'Bank Transfer', label: 'Bank Transfer / RTGS / NEFT' },
-                  { value: 'Cheque', label: 'Cheque' },
-                  { value: 'Demand Draft', label: 'Demand Draft' },
-                  { value: 'Cash', label: 'Cash' },
-                  { value: 'UPI', label: 'UPI' },
-                  { value: 'Credit Card', label: 'Credit Card' },
-                ]}
-                required
-              />
-              <FormInput
-                label="Bank Name"
-                placeholder="e.g. HDFC Bank, SBI, ICICI"
-                value={paymentForm.bank_name}
-                onChange={(e) => setPaymentForm({ ...paymentForm, bank_name: e.target.value })}
-                required
-              />
-              <FormInput
-                label="Reference / Instrument / UTR #"
-                placeholder="e.g. CHQ-98124 or UTR-20261024"
-                value={paymentForm.reference_number}
-                onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })}
-                required
-              />
-              <FormInput
-                label="Remarks (Optional)"
-                placeholder="e.g. Towards 3rd slab casting demand"
-                value={paymentForm.remarks}
-                onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })}
               />
             </div>
+          )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-              <Button type="button" variant="secondary" onClick={() => setIsPaymentModalOpen(false)} disabled={isSubmittingPayment}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={isSubmittingPayment}>
-                {isSubmittingPayment ? 'Processing...' : 'Issue Receipt Voucher'}
-              </Button>
-            </div>
-          </form>
-        )}
-      </Modal>
-
-      {/* Add Currency Modal */}
-      <Modal isOpen={isCurrencyModalOpen} onClose={() => setIsCurrencyModalOpen(false)} title="Add New Currency">
-        <form onSubmit={handleCreateCurrency}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <FormInput label="Currency Code" placeholder="e.g. AED, INR, USD" value={currencyForm.currency_code} onChange={(e) => setCurrencyForm({ ...currencyForm, currency_code: e.target.value.toUpperCase() })} required />
-            <FormInput label="Currency Name" placeholder="e.g. UAE Dirham" value={currencyForm.currency_name} onChange={(e) => setCurrencyForm({ ...currencyForm, currency_name: e.target.value })} required />
-            <FormInput label="Symbol" placeholder="e.g. AED, ₹, $" value={currencyForm.symbol} onChange={(e) => setCurrencyForm({ ...currencyForm, symbol: e.target.value })} required />
-            <FormInput label="Exchange Rate (Base)" type="number" step="0.0001" value={String(currencyForm.exchange_rate)} onChange={(e) => setCurrencyForm({ ...currencyForm, exchange_rate: Number(e.target.value) })} required />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-            <Button type="button" variant="secondary" onClick={() => setIsCurrencyModalOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Save Currency</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Add / Edit Tax Modal */}
-      <Modal isOpen={isTaxModalOpen} onClose={() => setIsTaxModalOpen(false)} title={editingTax ? "Edit Tax Rule" : "Add Tax Rule"}>
-        <form onSubmit={handleSaveTax}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <FormInput label="Tax Name" placeholder="e.g. GST Intra-State 18%, UAE VAT 5%" value={taxForm.tax_name} onChange={(e) => setTaxForm({ ...taxForm, tax_name: e.target.value })} required />
-            <FormInput label="Tax Code (Optional)" placeholder="e.g. CGST_SGST_18, VAT5" value={taxForm.tax_code} onChange={(e) => setTaxForm({ ...taxForm, tax_code: e.target.value.toUpperCase() })} />
-            <FormSelect
-              label="Tax Type"
-              value={taxForm.tax_type}
-              onChange={(e) => {
-                const type = e.target.value as any;
-                const isSplit = type === 'CGST_SGST';
-                setTaxForm({ ...taxForm, tax_type: type, is_split: isSplit });
-              }}
-              options={[
-                { value: 'VAT', label: 'VAT (Value Added Tax)' },
-                { value: 'GST', label: 'GST (General Sales Tax)' },
-                { value: 'CGST_SGST', label: 'CGST + SGST (Intra-State India Split)' },
-                { value: 'IGST', label: 'IGST (Inter-State India)' },
-                { value: 'SALES_TAX', label: 'Sales Tax' },
-                { value: 'OTHER', label: 'Other Tax' },
-              ]}
-              required
-            />
-            <FormSelect
-              label="Country Scope"
-              value={taxForm.country_id}
-              onChange={(e) => setTaxForm({ ...taxForm, country_id: e.target.value })}
-              options={[
-                { value: '', label: '-- All Countries / Global --' },
-                ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
-              ]}
-            />
-            <FormInput label="Total Tax Rate (%)" type="number" step="0.01" value={String(taxForm.tax_percentage)} onChange={(e) => {
-              const val = Number(e.target.value);
-              setTaxForm({
-                ...taxForm,
-                tax_percentage: val,
-                cgst_percentage: taxForm.is_split ? val / 2 : taxForm.cgst_percentage,
-                sgst_percentage: taxForm.is_split ? val / 2 : taxForm.sgst_percentage,
-              });
-            }} required />
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.5rem' }}>
-              <input
-                type="checkbox"
-                id="is_split_check"
-                checked={taxForm.is_split}
-                onChange={(e) => setTaxForm({
-                  ...taxForm,
-                  is_split: e.target.checked,
-                  tax_type: e.target.checked ? 'CGST_SGST' : taxForm.tax_type,
-                  cgst_percentage: e.target.checked ? taxForm.tax_percentage / 2 : 0,
-                  sgst_percentage: e.target.checked ? taxForm.tax_percentage / 2 : 0,
-                })}
-              />
-              <label htmlFor="is_split_check" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>Split Tax into CGST + SGST</label>
-            </div>
-            {taxForm.is_split && (
-              <>
-                <FormInput label="CGST Rate (%)" type="number" step="0.01" value={String(taxForm.cgst_percentage)} onChange={(e) => setTaxForm({ ...taxForm, cgst_percentage: Number(e.target.value) })} required />
-                <FormInput label="SGST Rate (%)" type="number" step="0.01" value={String(taxForm.sgst_percentage)} onChange={(e) => setTaxForm({ ...taxForm, sgst_percentage: Number(e.target.value) })} required />
-              </>
-            )}
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-            <Button type="button" variant="secondary" onClick={() => setIsTaxModalOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Save Tax Rule</Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* View Invoice Details Modal */}
-      <Modal
-        isOpen={isViewDetailsOpen}
-        onClose={() => {
-          setIsViewDetailsOpen(false);
-          setViewingInvoice(null);
-          setInvoicePaymentsList([]);
-        }}
-        title={
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <span>Invoice Details: {viewingInvoice?.invoice_number || 'Loading...'}</span>
-            {viewingInvoice && (
-              <>
-                <Badge variant={
-                  viewingInvoice.status === 'paid' ? 'success' :
-                    viewingInvoice.status === 'approved' ? 'info' :
-                      viewingInvoice.status === 'pending_approval' ? 'warning' : 'secondary'
-                }>
-                  {viewingInvoice.status.replace('_', ' ').toUpperCase()}
-                </Badge>
-                {viewingInvoice.invoice_type && (
-                  <span style={{
-                    fontSize: '0.72rem',
-                    textTransform: 'uppercase',
-                    padding: '0.2rem 0.5rem',
-                    borderRadius: '4px',
-                    fontWeight: 700,
-                    background: viewingInvoice.invoice_type === 'labour' ? '#ecfdf5' : (viewingInvoice.invoice_type === 'material' ? '#fffbeb' : '#eff6ff'),
-                    color: viewingInvoice.invoice_type === 'labour' ? '#047857' : (viewingInvoice.invoice_type === 'material' ? '#b45309' : '#1d4ed8'),
-                    border: '1px solid currentColor'
-                  }}>
-                    {viewingInvoice.invoice_type}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        }
-        size="2xl"
-      >
-        {isLoadingDetails ? (
-          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            Loading invoice details...
-          </div>
-        ) : !viewingInvoice ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#ef4444' }}>
-            Invoice not found or could not be loaded.
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Quick Actions Row */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '0.75rem 1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                Billing Month: <strong>{viewingInvoice.billing_month ? new Date(viewingInvoice.billing_month).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'N/A'}</strong>
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <Button
-                  variant="primary"
-                  onClick={() => openEmailInvoiceModal(viewingInvoice)}
-                  style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', background: '#4f46e5', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                >
-                  <Mail size={14} /> Send to Customer Email
-                </Button>
-                <Button variant="secondary" onClick={() => handleDownloadPdf(viewingInvoice.invoice_id, viewingInvoice.invoice_number)} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem' }}>
-                  <Download size={14} /> Download PDF
-                </Button>
-                {isAdminOrManager && viewingInvoice.status === 'pending_approval' && (
-                  <Button variant="primary" onClick={() => { handleApproveInvoice(viewingInvoice.invoice_id); setIsViewDetailsOpen(false); }} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', background: '#16a34a' }}>
-                    <CheckCircle size={14} /> Approve Invoice
-                  </Button>
-                )}
-                {isAdminOrManager && viewingInvoice.status !== 'paid' && viewingInvoice.status !== 'cancelled' && (
-                  <Button variant="secondary" onClick={() => { setIsViewDetailsOpen(false); openPaymentModal(viewingInvoice); }} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}>
-                    <CreditCard size={14} /> Record Payment
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Information Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-              {/* Customer Box */}
-              <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
-                  Customer Details
+          {activeTab === 'masters' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+              {/* Currencies Master */}
+              <div className="glass-card" style={{ padding: '1.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}><DollarSign size={18} color="#38bdf8" /> Currency Master</h3>
+                  {isAdminOrManager && <Button variant="secondary" onClick={() => setIsCurrencyModalOpen(true)}><Plus size={14} /> Add Currency</Button>}
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>{viewingInvoice.customer_name || 'N/A'}</div>
-                {viewingInvoice.customer_email && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>✉️ {viewingInvoice.customer_email}</div>}
-                {viewingInvoice.customer_phone && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>📞 {viewingInvoice.customer_phone}</div>}
-                {viewingInvoice.customer_address && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>📍 {viewingInvoice.customer_address}</div>}
-              </div>
-
-              {/* Project Box */}
-              <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
-                  Project Info
-                </div>
-                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>{viewingInvoice.project_name || 'N/A'}</div>
-                <div style={{ fontSize: '0.8rem', color: '#6366f1', fontWeight: 600 }}>Code: {viewingInvoice.project_code || 'PRJ-' + viewingInvoice.project_id}</div>
-                {viewingInvoice.quotation_code && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Quotation: {viewingInvoice.quotation_code}</div>}
-                {viewingInvoice.survey_code && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Survey: {viewingInvoice.survey_code}</div>}
-              </div>
-
-              {/* Invoice Dates Box */}
-              <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
-                  Invoice Dates
-                </div>
-                <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Invoice Date: </span>
-                  <strong>{viewingInvoice.invoice_date ? new Date(viewingInvoice.invoice_date).toLocaleDateString() : 'N/A'}</strong>
-                </div>
-                <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Due Date: </span>
-                  <strong style={{ color: '#ef4444' }}>{viewingInvoice.due_date ? new Date(viewingInvoice.due_date).toLocaleDateString() : 'N/A'}</strong>
-                </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Schedule #{viewingInvoice.schedule_id}
-                </div>
-              </div>
-
-              {/* Currency & Tax Meta */}
-              <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
-                  Currency & Tax
-                </div>
-                <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Currency: </span>
-                  <strong>{viewingInvoice.currency_code || 'INR'} ({viewingInvoice.currency_symbol || '₹'})</strong>
-                </div>
-                <div style={{ fontSize: '0.85rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Tax Rule: </span>
-                  <strong>{viewingInvoice.tax_name || 'General Tax'} ({Number(viewingInvoice.tax_percentage || 0)}%)</strong>
-                </div>
-                {viewingInvoice.tax_type && (
-                  <div style={{ fontSize: '0.75rem', color: '#6366f1', marginTop: '0.2rem' }}>
-                    Type: {viewingInvoice.tax_type}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Line Items Table */}
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <h4 style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-primary)', fontWeight: 700 }}>
-                  Invoice Line Items ({viewingInvoice.items?.length || 0})
-                </h4>
-              </div>
-
-              <div style={{ border: '1px solid var(--border-color)', borderRadius: '6px', overflowX: 'auto' }}>
-                <table style={{ width: '100%', minWidth: '650px', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                  <thead style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
-                    <tr>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '40px' }}>#</th>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '22%' }}>Discipline / WBS</th>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Description / Work Details</th>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '90px' }}>Type</th>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '120px' }}>Qty & Rate</th>
-                      <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '120px' }}>Amount ({viewingInvoice.currency_symbol || '₹'})</th>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                      <th style={{ padding: '0.5rem' }}>Code</th>
+                      <th style={{ padding: '0.5rem' }}>Name</th>
+                      <th style={{ padding: '0.5rem' }}>Symbol</th>
+                      <th style={{ padding: '0.5rem' }}>Rate</th>
+                      <th style={{ padding: '0.5rem' }}>Base?</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {(!viewingInvoice.items || viewingInvoice.items.length === 0) ? (
-                      <tr>
-                        <td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                          No line items found for this invoice.
-                        </td>
+                    {currencies.map((c) => (
+                      <tr key={c.currency_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                        <td style={{ padding: '0.5rem', fontWeight: 600 }}>{c.currency_code}</td>
+                        <td style={{ padding: '0.5rem' }}>{c.currency_name}</td>
+                        <td style={{ padding: '0.5rem', color: '#38bdf8' }}>{c.symbol}</td>
+                        <td style={{ padding: '0.5rem' }}>{c.exchange_rate}</td>
+                        <td style={{ padding: '0.5rem' }}>{c.is_base ? <Badge variant="success">Yes</Badge> : 'No'}</td>
                       </tr>
-                    ) : (
-                      viewingInvoice.items.map((item, idx) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                          <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-muted)' }}>{idx + 1}</td>
-                          <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600 }}>
-                            {item.discipline_name || item.wbs_name || 'General Work'}
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Taxes Master */}
+              <div className="glass-card" style={{ padding: '1.5rem', gridColumn: 'span 2' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Percent size={18} color="#a855f7" /> Country-Wise Tax Master</h3>
+                  {isAdminOrManager && <Button variant="secondary" onClick={openAddTaxModal}><Plus size={14} /> Add Tax Rule</Button>}
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                      <th style={{ padding: '0.5rem' }}>Tax Code</th>
+                      <th style={{ padding: '0.5rem' }}>Tax Name</th>
+                      <th style={{ padding: '0.5rem' }}>Type</th>
+                      <th style={{ padding: '0.5rem' }}>Rate (%)</th>
+                      <th style={{ padding: '0.5rem' }}>Split Details</th>
+                      <th style={{ padding: '0.5rem' }}>Country</th>
+                      <th style={{ padding: '0.5rem' }}>Status</th>
+                      {isAdminOrManager && <th style={{ padding: '0.5rem', textAlign: 'center' }}>Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {taxes.map((t) => (
+                      <tr key={t.tax_id} style={{ borderBottom: '1px solid var(--border-color)', opacity: t.status === 1 ? 1 : 0.6 }}>
+                        <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{t.tax_code || '-'}</td>
+                        <td style={{ padding: '0.5rem', fontWeight: 600 }}>{t.tax_name}</td>
+                        <td style={{ padding: '0.5rem' }}><Badge variant="info">{t.tax_type || 'VAT'}</Badge></td>
+                        <td style={{ padding: '0.5rem', color: '#a855f7', fontWeight: 700 }}>{t.tax_percentage}%</td>
+                        <td style={{ padding: '0.5rem', fontSize: '0.78rem' }}>
+                          {t.is_split || t.tax_type === 'CGST_SGST' ? (
+                            <span style={{ color: '#38bdf8' }}>CGST ({t.cgst_percentage || t.tax_percentage / 2}%) + SGST ({t.sgst_percentage || t.tax_percentage / 2}%)</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>Single Rate</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '0.5rem' }}>{t.country_name || 'All Countries'}</td>
+                        <td style={{ padding: '0.5rem' }}>
+                          {t.status === 1 ? <Badge variant="success">Active</Badge> : <Badge variant="danger">Inactive</Badge>}
+                        </td>
+                        {isAdminOrManager && (
+                          <td style={{ padding: '0.5rem', textAlign: 'center' }}>
+                            <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'center' }}>
+                              <button onClick={() => openEditTaxModal(t)} title="Edit Tax Rule" style={{ background: 'transparent', border: 'none', color: '#38bdf8', cursor: 'pointer', padding: '0.2rem' }}>
+                                <Edit2 size={14} />
+                              </button>
+                              <button onClick={() => handleToggleTaxStatus(t)} title={t.status === 1 ? 'Deactivate' : 'Activate'} style={{ background: 'transparent', border: 'none', color: t.status === 1 ? '#ef4444' : '#4ade80', cursor: 'pointer', padding: '0.2rem' }}>
+                                <Power size={14} />
+                              </button>
+                            </div>
                           </td>
-                          <td style={{ padding: '0.65rem 0.75rem' }}>
-                            <div style={{ color: 'var(--text-primary)' }}>{item.description}</div>
-                            {item.task_name && <div style={{ fontSize: '0.74rem', color: '#6366f1' }}>Task: {item.task_name}</div>}
-                          </td>
-                          <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
-                            <span style={{
-                              fontSize: '0.72rem',
-                              padding: '0.2rem 0.45rem',
-                              borderRadius: '4px',
-                              fontWeight: 600,
-                              background: item.item_type === 'labour' ? '#ecfdf5' : (item.item_type === 'material' ? '#fffbeb' : '#f1f5f9'),
-                              color: item.item_type === 'labour' ? '#065f46' : (item.item_type === 'material' ? '#92400e' : '#475569'),
-                            }}>
-                              {(item.item_type || 'Work').toUpperCase()}
-                            </span>
-                          </td>
-                          <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                            {item.quantity ? `${item.quantity} × ${Number(item.rate || 0).toFixed(2)}` : '-'}
-                          </td>
-                          <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)' }}>
-                            {viewingInvoice.currency_symbol || '₹'}{Number(item.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                      ))
-                    )}
+                        )}
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             </div>
+          )}
 
-            {/* Financial Summary Breakdown */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-              {/* Payments History Box */}
-              <div style={{ padding: '1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <h5 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    Payment History ({invoicePaymentsList.length})
-                  </h5>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#16a34a' }}>
-                    Paid: {viewingInvoice.currency_symbol || '₹'}{Number(viewingInvoice.paid_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </span>
-                </div>
-                {invoicePaymentsList.length === 0 ? (
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
-                    No payments recorded yet for this invoice.
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '160px', overflowY: 'auto' }}>
-                    {invoicePaymentsList.map((p, idx) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.4rem 0.6rem', background: 'var(--card-bg, #ffffff)', borderRadius: '4px', fontSize: '0.78rem', border: '1px solid var(--border-color)' }}>
-                        <div>
-                          <strong>{new Date(p.payment_date).toLocaleDateString()}</strong> - {p.payment_method}
-                          {p.reference_number && <span style={{ color: 'var(--text-muted)' }}> (#{p.reference_number})</span>}
-                        </div>
-                        <strong style={{ color: '#16a34a' }}>
-                          + {viewingInvoice.currency_symbol || '₹'}{Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </strong>
-                      </div>
-                    ))}
-                  </div>
-                )}
+          {/* Log Completed Work Modal */}
+          <Modal isOpen={isCompletedWorkModalOpen} onClose={() => setIsCompletedWorkModalOpen(false)} title="Log Monthly Completed Work">
+            <form onSubmit={handleSubmitCompletedWork}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <FormInput
+                  label="Completion Percentage (%)"
+                  type="number"
+                  value={String(completedWorkForm.completion_percentage)}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value);
+                    const expected = selectedSchedule ? Number(selectedSchedule.expected_amount) : 0;
+                    setCompletedWorkForm({
+                      ...completedWorkForm,
+                      completion_percentage: pct,
+                      approved_amount: (expected * pct) / 100,
+                    });
+                  }}
+                  required
+                />
+                <FormInput
+                  label={`Claimed Billing Amount (${selectedSchedule?.currency_symbol || '₹'})`}
+                  type="number"
+                  value={String(completedWorkForm.approved_amount)}
+                  onChange={(e) => setCompletedWorkForm({ ...completedWorkForm, approved_amount: Number(e.target.value) })}
+                  required
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+                <Button type="button" variant="secondary" onClick={() => setIsCompletedWorkModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">Submit Completed Work</Button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Generate Invoice Modal */}
+          <Modal isOpen={isInvoiceModalOpen} onClose={() => setIsInvoiceModalOpen(false)} title="Generate Monthly Invoice" size="xl">
+            <form onSubmit={handleSubmitInvoice}>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: '1rem',
+                background: 'var(--bg-primary)',
+                padding: '1.25rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                marginBottom: '1.25rem'
+              }}>
+                <SearchableSelect
+                  label="Select Project *"
+                  value={invoiceForm.project_id}
+                  onChange={(val) => {
+                    const pid = Number(val);
+                    setInvoiceForm(prev => ({ ...prev, project_id: val, schedule_id: '' }));
+                    if (pid) {
+                      openGenerateInvoiceModal(undefined, undefined, pid);
+                    }
+                  }}
+                  options={projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` }))}
+                  required
+                />
+                <SearchableSelect
+                  label="Target Billing Schedule (Optional)"
+                  value={invoiceForm.schedule_id}
+                  onChange={(val) => {
+                    const sch = schedules.find(s => String(s.schedule_id) === val);
+                    if (sch) setSelectedSchedule(sch);
+                    else setSelectedSchedule(null);
+                    setInvoiceForm(prev => ({ ...prev, schedule_id: val }));
+                  }}
+                  options={[
+                    { value: '', label: '-- Ad-hoc / Monthly Milestone (No Schedule) --' },
+                    ...schedules
+                      .filter(s => String(s.project_id) === String(invoiceForm.project_id) && s.status !== 'invoiced' && s.status !== 'paid')
+                      .map((s) => ({
+                        value: String(s.schedule_id),
+                        label: `Schedule #${s.schedule_id} - ${s.billing_month ? s.billing_month.split('T')[0] : ''} (Expected: ${s.currency_symbol || '₹'}${Number(s.expected_amount).toLocaleString()})`
+                      }))
+                  ]}
+                />
+                <SearchableSelect
+                  label="Select Currency"
+                  value={invoiceForm.currency_id}
+                  onChange={(val) => setInvoiceForm({ ...invoiceForm, currency_id: val })}
+                  options={currencies.map((c) => ({ value: String(c.currency_id), label: `${c.currency_code} (${c.symbol})` }))}
+                  required
+                />
+                <SearchableSelect
+                  label="Country Filter (Tax Scope)"
+                  value={invoiceCountryId}
+                  onChange={(val) => setInvoiceCountryId(val)}
+                  options={[
+                    { value: '', label: '-- All Countries / Automatic --' },
+                    ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
+                  ]}
+                />
+                <SearchableSelect
+                  label="Select Tax Rule"
+                  value={invoiceForm.tax_id}
+                  onChange={(val) => handleRecalculateInvoiceTax(val, invoiceForm.items)}
+                  options={[
+                    { value: '', label: '-- No Tax (0%) --' },
+                    ...(invoiceCountryId
+                      ? taxes.filter(t => !t.country_id || String(t.country_id) === String(invoiceCountryId))
+                      : taxes
+                    ).map((t) => ({ value: String(t.tax_id), label: `${t.tax_name} (${t.tax_percentage}%) ${t.country_name ? `[${t.country_name}]` : ''}` })),
+                  ]}
+                />
+                <SearchableSelect
+                  label="Attach Site Survey Report (Optional)"
+                  value={invoiceForm.survey_id}
+                  onChange={(val) => setInvoiceForm({ ...invoiceForm, survey_id: val })}
+                  options={[
+                    { value: '', label: '-- None Attached --' },
+                    ...projectSurveys.map((s) => ({
+                      value: String(s.survey_id),
+                      label: `${s.survey_code} (${s.survey_date}) - ${s.discipline_name || 'General'}`,
+                    })),
+                  ]}
+                />
+                <FormInput
+                  label="Invoice Date"
+                  type="date"
+                  value={invoiceForm.invoice_date}
+                  onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_date: e.target.value })}
+                  required
+                />
+                <FormInput
+                  label="Due Date"
+                  type="date"
+                  value={invoiceForm.due_date}
+                  onChange={(e) => setInvoiceForm({ ...invoiceForm, due_date: e.target.value })}
+                  required
+                />
               </div>
 
-              {/* Tax & Grand Total Box */}
-              <div style={{ padding: '1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)', fontSize: '0.85rem' }}>
-                {(() => {
-                  const sym = viewingInvoice.currency_symbol || '₹';
-                  const labourSum = viewingInvoice.items
-                    ?.filter(it => it.item_type === 'labour' || it.description.startsWith('Labour:'))
-                    .reduce((s, it) => s + Number(it.amount || 0), 0) || 0;
-                  const materialSum = viewingInvoice.items
-                    ?.filter(it => it.item_type === 'material' || it.description.startsWith('Material:'))
-                    .reduce((s, it) => s + Number(it.amount || 0), 0) || 0;
-                  const balanceDue = Number(viewingInvoice.total_amount) - Number(viewingInvoice.paid_amount || 0);
+              <div style={{ marginTop: '0.5rem' }}>
+                {/* Quick Populate & Invoice Type Selection Bar */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: '0.75rem',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  background: 'var(--bg-primary)',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color)'
+                }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Presets:</span>
+                    {projectCosts && (
+                      <>
+                        {isMaterialEnabled && isLabourEnabled && (
+                          <button
+                            type="button"
+                            onClick={handlePopulateCombined}
+                            className="btn"
+                            style={{
+                              background: invoiceForm.invoice_type === 'combined' ? '#2563eb' : 'rgba(37, 99, 235, 0.1)',
+                              color: invoiceForm.invoice_type === 'combined' ? '#ffffff' : '#2563eb',
+                              border: '1px solid #2563eb',
+                              padding: '0.35rem 0.65rem',
+                              borderRadius: '6px',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                            title="Generate combined invoice containing both labour and materials"
+                          >
+                            ⚡ Combined ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_cost || 0).toLocaleString()})
+                          </button>
+                        )}
 
-                  return (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                      {labourSum > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
-                          <span>👷 Labour Subtotal:</span>
-                          <strong>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                        </div>
-                      )}
-                      {materialSum > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d97706' }}>
-                          <span>🧱 Material Subtotal:</span>
-                          <strong>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: (labourSum > 0 || materialSum > 0) ? '1px dashed var(--border-color)' : 'none', paddingTop: (labourSum > 0 || materialSum > 0) ? '0.35rem' : '0' }}>
-                        <span>Gross Subtotal:</span>
-                        <strong>{sym} {Number(viewingInvoice.subtotal_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        {isLabourEnabled && (
+                          <button
+                            type="button"
+                            onClick={handlePopulateLabourOnly}
+                            className="btn"
+                            style={{
+                              background: invoiceForm.invoice_type === 'labour' ? '#059669' : 'rgba(16, 185, 129, 0.1)',
+                              color: invoiceForm.invoice_type === 'labour' ? '#ffffff' : '#059669',
+                              border: '1px solid #059669',
+                              padding: '0.35rem 0.65rem',
+                              borderRadius: '6px',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                            title="Generate separate Labour Only invoice"
+                          >
+                            👷 Labour Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_labour_amount || 0).toLocaleString()})
+                          </button>
+                        )}
+
+                        {isMaterialEnabled && (
+                          <button
+                            type="button"
+                            onClick={handlePopulateMaterialsOnly}
+                            className="btn"
+                            style={{
+                              background: invoiceForm.invoice_type === 'material' ? '#d97706' : 'rgba(217, 119, 6, 0.1)',
+                              color: invoiceForm.invoice_type === 'material' ? '#ffffff' : '#d97706',
+                              border: '1px solid #d97706',
+                              padding: '0.35rem 0.65rem',
+                              borderRadius: '6px',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                            title="Generate separate Material Only invoice"
+                          >
+                            🧱 Materials Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_material_amount || 0).toLocaleString()})
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handlePopulateWbsWise}
+                      className="btn"
+                      style={{
+                        background: 'rgba(16, 185, 129, 0.1)',
+                        color: '#059669',
+                        border: '1px solid rgba(16, 185, 129, 0.3)',
+                        padding: '0.35rem 0.65rem',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                      title="Generate invoice items grouped by WBS milestone package"
+                    >
+                      📑 Group by WBS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePopulateScheduledAmount}
+                      className="btn"
+                      style={{
+                        background: 'rgba(99, 102, 241, 0.1)',
+                        color: '#4f46e5',
+                        border: '1px solid rgba(99, 102, 241, 0.3)',
+                        padding: '0.35rem 0.65rem',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                      title="Reset line items to milestone scheduled amount"
+                    >
+                      📋 Milestone ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(selectedCompletedWork ? selectedCompletedWork.approved_amount : (selectedSchedule?.expected_amount || 0)).toLocaleString()})
+                    </button>
+                  </div>
+
+                  <Button type="button" variant="secondary" onClick={() => {
+                    const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
+                    updateInvoiceItems(newItems);
+                  }} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Plus size={14} /> Add Extra Work
+                  </Button>
+                </div>
+
+                {/* Line Items Table with Dedicated Horizontal Scroll Container */}
+                <div style={{
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '8px',
+                  overflowX: 'auto',
+                  background: 'var(--bg-card)',
+                  WebkitOverflowScrolling: 'touch',
+                  boxShadow: 'var(--shadow-sm)'
+                }}>
+                  <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                    <thead style={{ background: 'var(--bg-primary)', borderBottom: '2px solid var(--border-color)' }}>
+                      <tr>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '22%', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '40%', fontWeight: 600, color: 'var(--text-secondary)' }}>Description *</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '12%', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Type</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '20%', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '6%', fontWeight: 600, color: 'var(--text-secondary)' }}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoiceForm.items.map((item, idx) => (
+                        <tr key={idx} style={{ borderTop: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <SearchableSelect
+                              label=""
+                              value={item.discipline_id ? String(item.discipline_id) : ''}
+                              onChange={(val) => {
+                                const newItems = [...invoiceForm.items];
+                                newItems[idx].discipline_id = val ? Number(val) : null;
+                                updateInvoiceItems(newItems);
+                              }}
+                              options={[
+                                { value: '', label: '-- General / Unplanned --' },
+                                ...disciplines.map(d => ({ value: String(d.discipline_id), label: d.discipline_name }))
+                              ]}
+                              placeholder="Select Discipline"
+                            />
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <input
+                              type="text"
+                              value={item.description}
+                              onChange={(e) => {
+                                const newItems = [...invoiceForm.items];
+                                newItems[idx].description = e.target.value;
+                                updateInvoiceItems(newItems);
+                              }}
+                              style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                              placeholder="Line item description"
+                              required
+                            />
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                            <select
+                              value={item.is_extra_work ? '1' : '0'}
+                              onChange={(e) => {
+                                const newItems = [...invoiceForm.items];
+                                newItems[idx].is_extra_work = e.target.value === '1';
+                                updateInvoiceItems(newItems);
+                              }}
+                              style={{ width: '100%', padding: '0.45rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                            >
+                              <option value="0">Normal</option>
+                              <option value="1">Extra Work</option>
+                            </select>
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={item.amount}
+                              onChange={(e) => {
+                                const newItems = [...invoiceForm.items];
+                                newItems[idx].amount = Number(e.target.value);
+                                updateInvoiceItems(newItems);
+                              }}
+                              style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', textAlign: 'right', fontWeight: 600, fontSize: '0.82rem' }}
+                              required
+                              min="0"
+                            />
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                            {idx > 0 && (
+                              <Button type="button" variant="secondary" onClick={() => {
+                                const newItems = invoiceForm.items.filter((_, i) => i !== idx);
+                                updateInvoiceItems(newItems);
+                              }} style={{ padding: '0.35rem', color: '#ef4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} title="Remove Line Item">
+                                <Trash2 size={14} />
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {(() => {
+                const cur = currencies.find(c => String(c.currency_id) === invoiceForm.currency_id) || currencies[0];
+                const sym = cur?.symbol || '₹';
+                const labourSum = invoiceForm.items
+                  .filter(it => (it as any).item_type === 'labour' || it.description.startsWith('Labour:'))
+                  .reduce((s, it) => s + Number(it.amount || 0), 0);
+                const materialSum = invoiceForm.items
+                  .filter(it => (it as any).item_type === 'material' || it.description.startsWith('Material:'))
+                  .reduce((s, it) => s + Number(it.amount || 0), 0);
+
+                return (
+                  <div style={{
+                    marginTop: '1.25rem',
+                    padding: '1.25rem',
+                    background: 'var(--bg-primary)',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.5rem',
+                    boxShadow: 'var(--shadow-sm)'
+                  }}>
+                    {labourSum > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#059669', fontSize: '0.88rem' }}>
+                        <span>👷 Labour Subtotal:</span>
+                        <strong style={{ fontWeight: 600 }}>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                       </div>
+                    )}
+                    {materialSum > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#d97706', fontSize: '0.88rem' }}>
+                        <span>🧱 Material Subtotal:</span>
+                        <strong style={{ fontWeight: 600 }}>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                      </div>
+                    )}
+                    <div style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderTop: (labourSum > 0 || materialSum > 0) ? '1px dashed var(--border-color)' : 'none',
+                      paddingTop: (labourSum > 0 || materialSum > 0) ? '0.45rem' : '0',
+                      fontSize: '0.9rem',
+                      color: 'var(--text-primary)'
+                    }}>
+                      <span>Gross Subtotal:</span>
+                      <strong style={{ fontWeight: 600 }}>{sym} {invoiceForm.subtotal_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                    </div>
+                    {invoiceForm.cgst_amount > 0 || invoiceForm.sgst_amount > 0 ? (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
+                          <span>CGST Amount:</span>
+                          <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.cgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
+                          <span>SGST Amount:</span>
+                          <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.sgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        </div>
+                      </>
+                    ) : invoiceForm.igst_amount > 0 ? (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
+                        <span>IGST Amount:</span>
+                        <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.igst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#9333ea', fontSize: '0.88rem' }}>
+                        <span>Tax ({taxes.find(t => String(t.tax_id) === invoiceForm.tax_id)?.tax_name || 'Standard'}):</span>
+                        <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.tax_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                      </div>
+                    )}
+                    <div style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '1.25rem',
+                      color: 'var(--success, #16a34a)',
+                      paddingTop: '0.75rem',
+                      borderTop: '2px solid var(--border-color)',
+                      fontWeight: 700
+                    }}>
+                      <span>Grand Total ({cur?.currency_code || 'INR'}):</span>
+                      <span>{sym} {invoiceForm.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
-                      {Number(viewingInvoice.cgst_amount || 0) > 0 || Number(viewingInvoice.sgst_amount || 0) > 0 ? (
-                        <>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
-                            <span>CGST Amount:</span>
-                            <strong>+ {sym} {Number(viewingInvoice.cgst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem', flexWrap: 'wrap' }}>
+                <Button type="button" variant="secondary" onClick={() => setIsInvoiceModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">Generate & Save Invoice</Button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Record Payment Modal */}
+          <Modal
+            isOpen={isPaymentModalOpen}
+            onClose={() => setIsPaymentModalOpen(false)}
+            title={`Record Payment for ${selectedInvoice?.invoice_number?.includes('undefined') ? selectedInvoice.invoice_number.replace('undefined', String(selectedInvoice.project_id || '8')) : selectedInvoice?.invoice_number || ''}`}
+          >
+            {lastCreatedReceipt ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.5rem 0' }}>
+                <div style={{
+                  background: 'rgba(16, 185, 129, 0.1)',
+                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  borderRadius: '8px',
+                  padding: '1.25rem',
+                  textAlign: 'center',
+                }}>
+                  <CheckCircle size={36} color="#059669" style={{ margin: '0 auto 0.5rem auto' }} />
+                  <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#065f46' }}>
+                    Payment Realised & Receipt Voucher Created!
+                  </div>
+                  <div style={{ fontSize: '0.85rem', color: '#047857', marginTop: '0.25rem' }}>
+                    Official Builder Voucher: <strong>{lastCreatedReceipt.number}</strong>
+                  </div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
+                    Both Agreement Value and GST components have been posted to the customer statement of account.
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', marginTop: '0.5rem' }}>
+                  <Button
+                    variant="primary"
+                    onClick={() => handleDownloadReceiptPdf(lastCreatedReceipt.id, lastCreatedReceipt.number)}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                  >
+                    <Download size={15} />
+                    <span>Download Receipt Voucher PDF</span>
+                  </Button>
+                  <Button variant="secondary" onClick={() => setIsPaymentModalOpen(false)}>
+                    Done
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitPayment}>
+                {selectedInvoice && (
+                  <div style={{ padding: '0.75rem 1rem', background: 'rgba(56,189,248,0.08)', borderRadius: '6px', border: '1px solid rgba(56,189,248,0.2)', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+                    <div>Total: <strong>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.total_amount).toLocaleString()}</strong></div>
+                    <div>Paid: <strong style={{ color: '#4ade80' }}>{selectedInvoice.currency_symbol || '$'} {Number(selectedInvoice.paid_amount || 0).toLocaleString()}</strong></div>
+                    <div>Outstanding: <strong style={{ color: '#f87171' }}>{selectedInvoice.currency_symbol || '$'} {Math.max(0, Number(selectedInvoice.total_amount) - Number(selectedInvoice.paid_amount || 0)).toLocaleString()}</strong></div>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <FormInput
+                    label="Payment Date"
+                    type="date"
+                    value={paymentForm.payment_date}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
+                    required
+                  />
+                  <FormInput
+                    label="Total Payment Amount"
+                    type="number"
+                    step="0.01"
+                    value={String(paymentForm.amount)}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      const sub = Number(selectedInvoice?.subtotal_amount || 0);
+                      const tot = Number(selectedInvoice?.total_amount || 1);
+                      const ratio = tot > 0 && sub > 0 ? sub / tot : 0.8889;
+                      const av = Math.round(val * ratio * 100) / 100;
+                      const gst = Math.round((val - av) * 100) / 100;
+                      setPaymentForm({ ...paymentForm, amount: val, amount_towards_av: av, amount_towards_gst: gst });
+                    }}
+                    required
+                  />
+                  <FormInput
+                    label="Amount Towards Agreement Value (AV)"
+                    type="number"
+                    step="0.01"
+                    value={String(paymentForm.amount_towards_av)}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_av: Number(e.target.value) })}
+                    required
+                  />
+                  <FormInput
+                    label="Amount Towards GST (Tax)"
+                    type="number"
+                    step="0.01"
+                    value={String(paymentForm.amount_towards_gst)}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, amount_towards_gst: Number(e.target.value) })}
+                    required
+                  />
+                  <FormSelect
+                    label="Payment Method"
+                    value={paymentForm.payment_method}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
+                    options={[
+                      { value: 'Bank Transfer', label: 'Bank Transfer / RTGS / NEFT' },
+                      { value: 'Cheque', label: 'Cheque' },
+                      { value: 'Demand Draft', label: 'Demand Draft' },
+                      { value: 'Cash', label: 'Cash' },
+                      { value: 'UPI', label: 'UPI' },
+                      { value: 'Credit Card', label: 'Credit Card' },
+                    ]}
+                    required
+                  />
+                  <FormInput
+                    label="Bank Name"
+                    placeholder="e.g. HDFC Bank, SBI, ICICI"
+                    value={paymentForm.bank_name}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, bank_name: e.target.value })}
+                    required
+                  />
+                  <FormInput
+                    label="Reference / Instrument / UTR #"
+                    placeholder="e.g. CHQ-98124 or UTR-20261024"
+                    value={paymentForm.reference_number}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })}
+                    required
+                  />
+                  <FormInput
+                    label="Remarks (Optional)"
+                    placeholder="e.g. Towards 3rd slab casting demand"
+                    value={paymentForm.remarks}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+                  <Button type="button" variant="secondary" onClick={() => setIsPaymentModalOpen(false)} disabled={isSubmittingPayment}>Cancel</Button>
+                  <Button type="submit" variant="primary" disabled={isSubmittingPayment}>
+                    {isSubmittingPayment ? 'Processing...' : 'Issue Receipt Voucher'}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </Modal>
+
+          {/* Add Currency Modal */}
+          <Modal isOpen={isCurrencyModalOpen} onClose={() => setIsCurrencyModalOpen(false)} title="Add New Currency">
+            <form onSubmit={handleCreateCurrency}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <FormInput label="Currency Code" placeholder="e.g. AED, INR, USD" value={currencyForm.currency_code} onChange={(e) => setCurrencyForm({ ...currencyForm, currency_code: e.target.value.toUpperCase() })} required />
+                <FormInput label="Currency Name" placeholder="e.g. UAE Dirham" value={currencyForm.currency_name} onChange={(e) => setCurrencyForm({ ...currencyForm, currency_name: e.target.value })} required />
+                <FormInput label="Symbol" placeholder="e.g. AED, ₹, $" value={currencyForm.symbol} onChange={(e) => setCurrencyForm({ ...currencyForm, symbol: e.target.value })} required />
+                <FormInput label="Exchange Rate (Base)" type="number" step="0.0001" value={String(currencyForm.exchange_rate)} onChange={(e) => setCurrencyForm({ ...currencyForm, exchange_rate: Number(e.target.value) })} required />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+                <Button type="button" variant="secondary" onClick={() => setIsCurrencyModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">Save Currency</Button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* Add / Edit Tax Modal */}
+          <Modal isOpen={isTaxModalOpen} onClose={() => setIsTaxModalOpen(false)} title={editingTax ? "Edit Tax Rule" : "Add Tax Rule"}>
+            <form onSubmit={handleSaveTax}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <FormInput label="Tax Name" placeholder="e.g. GST Intra-State 18%, UAE VAT 5%" value={taxForm.tax_name} onChange={(e) => setTaxForm({ ...taxForm, tax_name: e.target.value })} required />
+                <FormInput label="Tax Code (Optional)" placeholder="e.g. CGST_SGST_18, VAT5" value={taxForm.tax_code} onChange={(e) => setTaxForm({ ...taxForm, tax_code: e.target.value.toUpperCase() })} />
+                <FormSelect
+                  label="Tax Type"
+                  value={taxForm.tax_type}
+                  onChange={(e) => {
+                    const type = e.target.value as any;
+                    const isSplit = type === 'CGST_SGST';
+                    setTaxForm({ ...taxForm, tax_type: type, is_split: isSplit });
+                  }}
+                  options={[
+                    { value: 'VAT', label: 'VAT (Value Added Tax)' },
+                    { value: 'GST', label: 'GST (General Sales Tax)' },
+                    { value: 'CGST_SGST', label: 'CGST + SGST (Intra-State India Split)' },
+                    { value: 'IGST', label: 'IGST (Inter-State India)' },
+                    { value: 'SALES_TAX', label: 'Sales Tax' },
+                    { value: 'OTHER', label: 'Other Tax' },
+                  ]}
+                  required
+                />
+                <FormSelect
+                  label="Country Scope"
+                  value={taxForm.country_id}
+                  onChange={(e) => setTaxForm({ ...taxForm, country_id: e.target.value })}
+                  options={[
+                    { value: '', label: '-- All Countries / Global --' },
+                    ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
+                  ]}
+                />
+                <FormInput label="Total Tax Rate (%)" type="number" step="0.01" value={String(taxForm.tax_percentage)} onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setTaxForm({
+                    ...taxForm,
+                    tax_percentage: val,
+                    cgst_percentage: taxForm.is_split ? val / 2 : taxForm.cgst_percentage,
+                    sgst_percentage: taxForm.is_split ? val / 2 : taxForm.sgst_percentage,
+                  });
+                }} required />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.5rem' }}>
+                  <input
+                    type="checkbox"
+                    id="is_split_check"
+                    checked={taxForm.is_split}
+                    onChange={(e) => setTaxForm({
+                      ...taxForm,
+                      is_split: e.target.checked,
+                      tax_type: e.target.checked ? 'CGST_SGST' : taxForm.tax_type,
+                      cgst_percentage: e.target.checked ? taxForm.tax_percentage / 2 : 0,
+                      sgst_percentage: e.target.checked ? taxForm.tax_percentage / 2 : 0,
+                    })}
+                  />
+                  <label htmlFor="is_split_check" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>Split Tax into CGST + SGST</label>
+                </div>
+                {taxForm.is_split && (
+                  <>
+                    <FormInput label="CGST Rate (%)" type="number" step="0.01" value={String(taxForm.cgst_percentage)} onChange={(e) => setTaxForm({ ...taxForm, cgst_percentage: Number(e.target.value) })} required />
+                    <FormInput label="SGST Rate (%)" type="number" step="0.01" value={String(taxForm.sgst_percentage)} onChange={(e) => setTaxForm({ ...taxForm, sgst_percentage: Number(e.target.value) })} required />
+                  </>
+                )}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+                <Button type="button" variant="secondary" onClick={() => setIsTaxModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">Save Tax Rule</Button>
+              </div>
+            </form>
+          </Modal>
+
+          {/* View Invoice Details Modal */}
+          <Modal
+            isOpen={isViewDetailsOpen}
+            onClose={() => {
+              setIsViewDetailsOpen(false);
+              setViewingInvoice(null);
+              setInvoicePaymentsList([]);
+            }}
+            title={
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <span>Invoice Details: {viewingInvoice?.invoice_number || 'Loading...'}</span>
+                {viewingInvoice && (
+                  <>
+                    <Badge variant={
+                      viewingInvoice.status === 'paid' ? 'success' :
+                        viewingInvoice.status === 'approved' ? 'info' :
+                          viewingInvoice.status === 'pending_approval' ? 'warning' : 'secondary'
+                    }>
+                      {viewingInvoice.status.replace('_', ' ').toUpperCase()}
+                    </Badge>
+                    {viewingInvoice.invoice_type && (
+                      <span style={{
+                        fontSize: '0.72rem',
+                        textTransform: 'uppercase',
+                        padding: '0.2rem 0.5rem',
+                        borderRadius: '4px',
+                        fontWeight: 700,
+                        background: viewingInvoice.invoice_type === 'labour' ? '#ecfdf5' : (viewingInvoice.invoice_type === 'material' ? '#fffbeb' : '#eff6ff'),
+                        color: viewingInvoice.invoice_type === 'labour' ? '#047857' : (viewingInvoice.invoice_type === 'material' ? '#b45309' : '#1d4ed8'),
+                        border: '1px solid currentColor'
+                      }}>
+                        {viewingInvoice.invoice_type}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            }
+            size="2xl"
+          >
+            {isLoadingDetails ? (
+              <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                Loading invoice details...
+              </div>
+            ) : !viewingInvoice ? (
+              <div style={{ padding: '2rem', textAlign: 'center', color: '#ef4444' }}>
+                Invoice not found or could not be loaded.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                {/* Quick Actions Row */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', padding: '0.75rem 1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                    Billing Month: <strong>{viewingInvoice.billing_month ? new Date(viewingInvoice.billing_month).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'N/A'}</strong>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <Button
+                      variant="primary"
+                      onClick={() => openEmailInvoiceModal(viewingInvoice)}
+                      style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', background: '#4f46e5', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Mail size={14} /> Send to Customer Email
+                    </Button>
+                    <Button variant="secondary" onClick={() => handleDownloadPdf(viewingInvoice.invoice_id, viewingInvoice.invoice_number)} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem' }}>
+                      <Download size={14} /> Download PDF
+                    </Button>
+                    {isAdminOrManager && viewingInvoice.status === 'pending_approval' && (
+                      <Button variant="primary" onClick={() => { handleApproveInvoice(viewingInvoice.invoice_id); setIsViewDetailsOpen(false); }} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', background: '#16a34a' }}>
+                        <CheckCircle size={14} /> Approve Invoice
+                      </Button>
+                    )}
+                    {isAdminOrManager && viewingInvoice.status !== 'paid' && viewingInvoice.status !== 'cancelled' && (
+                      <Button variant="secondary" onClick={() => { setIsViewDetailsOpen(false); openPaymentModal(viewingInvoice); }} style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)' }}>
+                        <CreditCard size={14} /> Record Payment
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Information Grid */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                  {/* Customer Box */}
+                  <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
+                      Customer Details
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>{viewingInvoice.customer_name || 'N/A'}</div>
+                    {viewingInvoice.customer_email && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>✉️ {viewingInvoice.customer_email}</div>}
+                    {viewingInvoice.customer_phone && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>📞 {viewingInvoice.customer_phone}</div>}
+                    {viewingInvoice.customer_address && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>📍 {viewingInvoice.customer_address}</div>}
+                  </div>
+
+                  {/* Project Box */}
+                  <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
+                      Project Info
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>{viewingInvoice.project_name || 'N/A'}</div>
+                    <div style={{ fontSize: '0.8rem', color: '#6366f1', fontWeight: 600 }}>Code: {viewingInvoice.project_code || 'PRJ-' + viewingInvoice.project_id}</div>
+                    {viewingInvoice.quotation_code && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Quotation: {viewingInvoice.quotation_code}</div>}
+                    {viewingInvoice.survey_code && <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Survey: {viewingInvoice.survey_code}</div>}
+                  </div>
+
+                  {/* Invoice Dates Box */}
+                  <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
+                      Invoice Dates
+                    </div>
+                    <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Invoice Date: </span>
+                      <strong>{viewingInvoice.invoice_date ? new Date(viewingInvoice.invoice_date).toLocaleDateString() : 'N/A'}</strong>
+                    </div>
+                    <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Due Date: </span>
+                      <strong style={{ color: '#ef4444' }}>{viewingInvoice.due_date ? new Date(viewingInvoice.due_date).toLocaleDateString() : 'N/A'}</strong>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      Schedule #{viewingInvoice.schedule_id}
+                    </div>
+                  </div>
+
+                  {/* Currency & Tax Meta */}
+                  <div style={{ padding: '0.85rem', borderRadius: '8px', background: 'var(--card-bg, #f8fafc)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.35rem' }}>
+                      Currency & Tax
+                    </div>
+                    <div style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Currency: </span>
+                      <strong>{viewingInvoice.currency_code || 'INR'} ({viewingInvoice.currency_symbol || '₹'})</strong>
+                    </div>
+                    <div style={{ fontSize: '0.85rem' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Tax Rule: </span>
+                      <strong>{viewingInvoice.tax_name || 'General Tax'} ({Number(viewingInvoice.tax_percentage || 0)}%)</strong>
+                    </div>
+                    {viewingInvoice.tax_type && (
+                      <div style={{ fontSize: '0.75rem', color: '#6366f1', marginTop: '0.2rem' }}>
+                        Type: {viewingInvoice.tax_type}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Line Items Table */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                    <h4 style={{ margin: 0, fontSize: '0.92rem', color: 'var(--text-primary)', fontWeight: 700 }}>
+                      Invoice Line Items ({viewingInvoice.items?.length || 0})
+                    </h4>
+                  </div>
+
+                  <div style={{ border: '1px solid var(--border-color)', borderRadius: '6px', overflowX: 'auto' }}>
+                    <table style={{ width: '100%', minWidth: '650px', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                      <thead style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+                        <tr>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '40px' }}>#</th>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '22%' }}>Discipline / WBS</th>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Description / Work Details</th>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '90px' }}>Type</th>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '120px' }}>Qty & Rate</th>
+                          <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '120px' }}>Amount ({viewingInvoice.currency_symbol || '₹'})</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(!viewingInvoice.items || viewingInvoice.items.length === 0) ? (
+                          <tr>
+                            <td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                              No line items found for this invoice.
+                            </td>
+                          </tr>
+                        ) : (
+                          viewingInvoice.items.map((item, idx) => (
+                            <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                              <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                              <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600 }}>
+                                {item.discipline_name || item.wbs_name || 'General Work'}
+                              </td>
+                              <td style={{ padding: '0.65rem 0.75rem' }}>
+                                <div style={{ color: 'var(--text-primary)' }}>{item.description}</div>
+                                {item.task_name && <div style={{ fontSize: '0.74rem', color: '#6366f1' }}>Task: {item.task_name}</div>}
+                              </td>
+                              <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                                <span style={{
+                                  fontSize: '0.72rem',
+                                  padding: '0.2rem 0.45rem',
+                                  borderRadius: '4px',
+                                  fontWeight: 600,
+                                  background: item.item_type === 'labour' ? '#ecfdf5' : (item.item_type === 'material' ? '#fffbeb' : '#f1f5f9'),
+                                  color: item.item_type === 'labour' ? '#065f46' : (item.item_type === 'material' ? '#92400e' : '#475569'),
+                                }}>
+                                  {(item.item_type || 'Work').toUpperCase()}
+                                </span>
+                              </td>
+                              <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                                {item.quantity ? `${item.quantity} × ${Number(item.rate || 0).toFixed(2)}` : '-'}
+                              </td>
+                              <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)' }}>
+                                {viewingInvoice.currency_symbol || '₹'}{Number(item.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Financial Summary Breakdown */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+                  {/* Payments History Box */}
+                  <div style={{ padding: '1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <h5 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                        Payment History ({invoicePaymentsList.length})
+                      </h5>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#16a34a' }}>
+                        Paid: {viewingInvoice.currency_symbol || '₹'}{Number(viewingInvoice.paid_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    {invoicePaymentsList.length === 0 ? (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
+                        No payments recorded yet for this invoice.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '160px', overflowY: 'auto' }}>
+                        {invoicePaymentsList.map((p, idx) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.4rem 0.6rem', background: 'var(--card-bg, #ffffff)', borderRadius: '4px', fontSize: '0.78rem', border: '1px solid var(--border-color)' }}>
+                            <div>
+                              <strong>{new Date(p.payment_date).toLocaleDateString()}</strong> - {p.payment_method}
+                              {p.reference_number && <span style={{ color: 'var(--text-muted)' }}> (#{p.reference_number})</span>}
+                            </div>
+                            <strong style={{ color: '#16a34a' }}>
+                              + {viewingInvoice.currency_symbol || '₹'}{Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </strong>
                           </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
-                            <span>SGST Amount:</span>
-                            <strong>+ {sym} {Number(viewingInvoice.sgst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Tax & Grand Total Box */}
+                  <div style={{ padding: '1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)', fontSize: '0.85rem' }}>
+                    {(() => {
+                      const sym = viewingInvoice.currency_symbol || '₹';
+                      const labourSum = viewingInvoice.items
+                        ?.filter(it => it.item_type === 'labour' || it.description.startsWith('Labour:'))
+                        .reduce((s, it) => s + Number(it.amount || 0), 0) || 0;
+                      const materialSum = viewingInvoice.items
+                        ?.filter(it => it.item_type === 'material' || it.description.startsWith('Material:'))
+                        .reduce((s, it) => s + Number(it.amount || 0), 0) || 0;
+                      const balanceDue = Number(viewingInvoice.total_amount) - Number(viewingInvoice.paid_amount || 0);
+
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                          {labourSum > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+                              <span>👷 Labour Subtotal:</span>
+                              <strong>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                            </div>
+                          )}
+                          {materialSum > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d97706' }}>
+                              <span>🧱 Material Subtotal:</span>
+                              <strong>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: (labourSum > 0 || materialSum > 0) ? '1px dashed var(--border-color)' : 'none', paddingTop: (labourSum > 0 || materialSum > 0) ? '0.35rem' : '0' }}>
+                            <span>Gross Subtotal:</span>
+                            <strong>{sym} {Number(viewingInvoice.subtotal_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                           </div>
-                        </>
-                      ) : Number(viewingInvoice.igst_amount || 0) > 0 ? (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
-                          <span>IGST Amount:</span>
-                          <strong>+ {sym} {Number(viewingInvoice.igst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+
+                          {Number(viewingInvoice.cgst_amount || 0) > 0 || Number(viewingInvoice.sgst_amount || 0) > 0 ? (
+                            <>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
+                                <span>CGST Amount:</span>
+                                <strong>+ {sym} {Number(viewingInvoice.cgst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
+                                <span>SGST Amount:</span>
+                                <strong>+ {sym} {Number(viewingInvoice.sgst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                              </div>
+                            </>
+                          ) : Number(viewingInvoice.igst_amount || 0) > 0 ? (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0284c7' }}>
+                              <span>IGST Amount:</span>
+                              <strong>+ {sym} {Number(viewingInvoice.igst_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#7c3aed' }}>
+                              <span>Tax ({viewingInvoice.tax_name || 'Applied Tax'}):</span>
+                              <strong>+ {sym} {Number(viewingInvoice.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.05rem', color: '#16a34a', paddingTop: '0.45rem', borderTop: '1px solid var(--border-color)', fontWeight: 750 }}>
+                            <span>Grand Total ({viewingInvoice.currency_code || 'INR'}):</span>
+                            <strong>{sym} {Number(viewingInvoice.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669', paddingTop: '0.2rem' }}>
+                            <span>Paid Amount:</span>
+                            <strong>- {sym} {Number(viewingInvoice.paid_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.95rem', color: balanceDue > 0 ? '#dc2626' : '#16a34a', paddingTop: '0.35rem', borderTop: '1px dashed var(--border-color)', fontWeight: 700 }}>
+                            <span>Balance Due:</span>
+                            <strong>{sym} {balanceDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Modal Footer */}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                  <Button type="button" variant="secondary" onClick={() => setIsViewDetailsOpen(false)}>
+                    Close
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Modal>
+
+          {/* Email Invoice & Site Survey Report Dispatch Modal */}
+          {isEmailInvoiceModalOpen && emailingInvoice && (
+            <Modal
+              isOpen={isEmailInvoiceModalOpen}
+              onClose={() => setIsEmailInvoiceModalOpen(false)}
+              title={`Email Tax Invoice: #${emailingInvoice.invoice_number}`}
+            >
+              <form onSubmit={handleSendInvoiceEmail} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div style={{ padding: '0.85rem', background: 'rgba(99, 102, 241, 0.05)', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)', fontSize: '0.85rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                    <div><strong>Client:</strong> {emailingInvoice.customer_name || 'Valued Client'}</div>
+                    <div><strong>Project:</strong> {emailingInvoice.project_name} ({emailingInvoice.project_code || 'PRJ-' + emailingInvoice.project_id})</div>
+                    <div><strong>Invoice Total:</strong> {emailingInvoice.currency_symbol || '₹'} {Number(emailingInvoice.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                    <div><strong>Due Date:</strong> {emailingInvoice.due_date ? new Date(emailingInvoice.due_date).toLocaleDateString() : 'N/A'}</div>
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#6366f1', borderTop: '1px dashed rgba(99, 102, 241, 0.2)', paddingTop: '0.4rem' }}>
+                    📎 <strong>Attachments:</strong> Tax-Invoice-{emailingInvoice.invoice_number}.pdf
+                    {includeSurveyReport && (emailingInvoice.survey_id || selectedSurveyIdForEmail) && (
+                      <span> + Photographic-Report-{emailingInvoice.survey_code || 'PLN-03-F04'}.pdf</span>
+                    )}
+                  </div>
+                </div>
+
+                <FormInput
+                  label="Recipient Email Address *"
+                  type="email"
+                  placeholder="e.g. client@example.com"
+                  value={invoiceRecipientEmail}
+                  onChange={(e) => setInvoiceRecipientEmail(e.target.value)}
+                  required
+                />
+
+                <FormInput
+                  label="Email Subject *"
+                  placeholder="Email subject line..."
+                  value={invoiceEmailSubject}
+                  onChange={(e) => setInvoiceEmailSubject(e.target.value)}
+                  required
+                />
+
+                {/* Photographic Report Attachment Toggle */}
+                <div style={{ padding: '0.85rem', background: 'rgba(56, 189, 248, 0.05)', borderRadius: '8px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={includeSurveyReport}
+                      onChange={(e) => setIncludeSurveyReport(e.target.checked)}
+                      style={{ width: '16px', height: '16px', accentColor: '#0284c7', cursor: 'pointer' }}
+                    />
+                    📷 Attach Site Photographic Progress Report (PLN-03-F04 Multi-Page PDF)
+                  </label>
+
+                  {includeSurveyReport && (
+                    <div style={{ marginTop: '0.6rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                      {emailingInvoice.survey_id ? (
+                        <div style={{ color: '#0369a1', fontWeight: 600 }}>
+                          ✓ Linked Survey: {emailingInvoice.survey_code ? `Ref ${emailingInvoice.survey_code}` : `Survey #${emailingInvoice.survey_id}`} will be compiled and attached.
+                        </div>
+                      ) : projectSurveys.length > 0 ? (
+                        <div>
+                          <span style={{ display: 'block', marginBottom: '0.3rem' }}>Select which completed site survey report to attach:</span>
+                          <SearchableSelect
+                            label=""
+                            value={selectedSurveyIdForEmail}
+                            onChange={(val) => setSelectedSurveyIdForEmail(val)}
+                            options={projectSurveys.map((s) => ({
+                              value: String(s.survey_id),
+                              label: `${s.report_number || s.survey_code} (${s.survey_date}) - ${s.discipline_name || 'General Site'}`,
+                            }))}
+                            placeholder="Choose Site Survey Report"
+                          />
                         </div>
                       ) : (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', color: '#7c3aed' }}>
-                          <span>Tax ({viewingInvoice.tax_name || 'Applied Tax'}):</span>
-                          <strong>+ {sym} {Number(viewingInvoice.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        <div style={{ color: '#d97706', fontSize: '0.78rem' }}>
+                          ℹ️ Note: No survey report is currently linked to this invoice. A general project photographic report will be included if available.
                         </div>
                       )}
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.05rem', color: '#16a34a', paddingTop: '0.45rem', borderTop: '1px solid var(--border-color)', fontWeight: 750 }}>
-                        <span>Grand Total ({viewingInvoice.currency_code || 'INR'}):</span>
-                        <strong>{sym} {Number(viewingInvoice.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669', paddingTop: '0.2rem' }}>
-                        <span>Paid Amount:</span>
-                        <strong>- {sym} {Number(viewingInvoice.paid_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.95rem', color: balanceDue > 0 ? '#dc2626' : '#16a34a', paddingTop: '0.35rem', borderTop: '1px dashed var(--border-color)', fontWeight: 700 }}>
-                        <span>Balance Due:</span>
-                        <strong>{sym} {balanceDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-              <Button type="button" variant="secondary" onClick={() => setIsViewDetailsOpen(false)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Email Invoice & Site Survey Report Dispatch Modal */}
-      {isEmailInvoiceModalOpen && emailingInvoice && (
-        <Modal
-          isOpen={isEmailInvoiceModalOpen}
-          onClose={() => setIsEmailInvoiceModalOpen(false)}
-          title={`Email Tax Invoice: #${emailingInvoice.invoice_number}`}
-        >
-          <form onSubmit={handleSendInvoiceEmail} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div style={{ padding: '0.85rem', background: 'rgba(99, 102, 241, 0.05)', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)', fontSize: '0.85rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                <div><strong>Client:</strong> {emailingInvoice.customer_name || 'Valued Client'}</div>
-                <div><strong>Project:</strong> {emailingInvoice.project_name} ({emailingInvoice.project_code || 'PRJ-' + emailingInvoice.project_id})</div>
-                <div><strong>Invoice Total:</strong> {emailingInvoice.currency_symbol || '₹'} {Number(emailingInvoice.total_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                <div><strong>Due Date:</strong> {emailingInvoice.due_date ? new Date(emailingInvoice.due_date).toLocaleDateString() : 'N/A'}</div>
-              </div>
-              <div style={{ fontSize: '0.78rem', color: '#6366f1', borderTop: '1px dashed rgba(99, 102, 241, 0.2)', paddingTop: '0.4rem' }}>
-                📎 <strong>Attachments:</strong> Tax-Invoice-{emailingInvoice.invoice_number}.pdf
-                {includeSurveyReport && (emailingInvoice.survey_id || selectedSurveyIdForEmail) && (
-                  <span> + Photographic-Report-{emailingInvoice.survey_code || 'PLN-03-F04'}.pdf</span>
-                )}
-              </div>
-            </div>
-
-            <FormInput
-              label="Recipient Email Address *"
-              type="email"
-              placeholder="e.g. client@example.com"
-              value={invoiceRecipientEmail}
-              onChange={(e) => setInvoiceRecipientEmail(e.target.value)}
-              required
-            />
-
-            <FormInput
-              label="Email Subject *"
-              placeholder="Email subject line..."
-              value={invoiceEmailSubject}
-              onChange={(e) => setInvoiceEmailSubject(e.target.value)}
-              required
-            />
-
-            {/* Photographic Report Attachment Toggle */}
-            <div style={{ padding: '0.85rem', background: 'rgba(56, 189, 248, 0.05)', borderRadius: '8px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
-                <input
-                  type="checkbox"
-                  checked={includeSurveyReport}
-                  onChange={(e) => setIncludeSurveyReport(e.target.checked)}
-                  style={{ width: '16px', height: '16px', accentColor: '#0284c7', cursor: 'pointer' }}
-                />
-                📷 Attach Site Photographic Progress Report (PLN-03-F04 Multi-Page PDF)
-              </label>
-
-              {includeSurveyReport && (
-                <div style={{ marginTop: '0.6rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  {emailingInvoice.survey_id ? (
-                    <div style={{ color: '#0369a1', fontWeight: 600 }}>
-                      ✓ Linked Survey: {emailingInvoice.survey_code ? `Ref ${emailingInvoice.survey_code}` : `Survey #${emailingInvoice.survey_id}`} will be compiled and attached.
-                    </div>
-                  ) : projectSurveys.length > 0 ? (
-                    <div>
-                      <span style={{ display: 'block', marginBottom: '0.3rem' }}>Select which completed site survey report to attach:</span>
-                      <SearchableSelect
-                        label=""
-                        value={selectedSurveyIdForEmail}
-                        onChange={(val) => setSelectedSurveyIdForEmail(val)}
-                        options={projectSurveys.map((s) => ({
-                          value: String(s.survey_id),
-                          label: `${s.report_number || s.survey_code} (${s.survey_date}) - ${s.discipline_name || 'General Site'}`,
-                        }))}
-                        placeholder="Choose Site Survey Report"
-                      />
-                    </div>
-                  ) : (
-                    <div style={{ color: '#d97706', fontSize: '0.78rem' }}>
-                      ℹ️ Note: No survey report is currently linked to this invoice. A general project photographic report will be included if available.
                     </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            <div>
-              <label style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                Email Message Body
-              </label>
-              <textarea
-                value={invoiceEmailMessage}
-                onChange={(e) => setInvoiceEmailMessage(e.target.value)}
-                rows={5}
-                style={{
-                  width: '100%',
-                  padding: '0.65rem',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-card)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.85rem',
-                  fontFamily: 'inherit',
-                  lineHeight: '1.5',
-                }}
-              />
-            </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Email Message Body
+                  </label>
+                  <textarea
+                    value={invoiceEmailMessage}
+                    onChange={(e) => setInvoiceEmailMessage(e.target.value)}
+                    rows={5}
+                    style={{
+                      width: '100%',
+                      padding: '0.65rem',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-card)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.85rem',
+                      fontFamily: 'inherit',
+                      lineHeight: '1.5',
+                    }}
+                  />
+                </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <Button type="button" variant="secondary" onClick={() => setIsEmailInvoiceModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={isSendingInvoiceEmail} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Send size={15} /> {isSendingInvoiceEmail ? 'Dispatching...' : 'Send Invoice via Email'}
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-    </div>
-  );
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+                  <Button type="button" variant="secondary" onClick={() => setIsEmailInvoiceModalOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" disabled={isSendingInvoiceEmail} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Send size={15} /> {isSendingInvoiceEmail ? 'Dispatching...' : 'Send Invoice via Email'}
+                  </Button>
+                </div>
+              </form>
+            </Modal>
+          )}
+        </div>
+        );
 };
-export default Invoices;
+        export default Invoices;

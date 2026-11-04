@@ -280,44 +280,22 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
         </div>
 
         {/* ── TABS NAVIGATION BAR ────────────────────────────────────── */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            marginTop: '1.25rem',
-            borderTop: '1px solid var(--border-color)',
-            paddingTop: '0.85rem',
-            overflowX: 'auto',
-          }}
-        >
-          {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.45rem',
-                  padding: '0.5rem 0.9rem',
-                  borderRadius: '6px',
-                  border: 'none',
-                  background: isActive ? 'var(--accent-primary)' : 'transparent',
-                  color: isActive ? '#ffffff' : 'var(--text-secondary)',
-                  fontWeight: isActive ? 600 : 500,
-                  fontSize: '0.84rem',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s ease',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            );
-          })}
+        <div className="procurement-tabs-wrapper" style={{ marginTop: '1.25rem', marginBottom: 0 }}>
+          <div className="procurement-tabs-track" style={{ border: 'none', background: 'var(--bg-secondary)', padding: '0.25rem 0.35rem' }}>
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`procurement-tab-btn ${isActive ? 'active' : ''}`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

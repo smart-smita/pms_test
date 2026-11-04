@@ -122,6 +122,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={checkScrollability}
+        className="no-scrollbar"
         style={{
           display: 'flex',
           alignItems: 'center',

@@ -30,6 +30,8 @@ import {
   Trash2,
   X,
   Download,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { apiRequest, API_BASE_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -55,6 +57,44 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
 
   // Active tab state
   const [activeTab, setActiveTab] = useState<'stock' | 'po' | 'grn' | 'issues' | 'invoices' | 'reports'>(initialTab);
+  const tabTrackRef = React.useRef<HTMLDivElement>(null);
+  const tabBtnRefs = React.useRef<{ [key: string]: HTMLButtonElement | null }>({});
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkTabScrollability = () => {
+    if (tabTrackRef.current) {
+      const { scrollLeft, scrollWidth, clientWidth } = tabTrackRef.current;
+      setCanScrollLeft(scrollLeft > 4);
+      setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 4);
+    }
+  };
+
+  useEffect(() => {
+    checkTabScrollability();
+    const handleResize = () => checkTabScrollability();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    const activeEl = tabBtnRefs.current[activeTab];
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+    const timer = setTimeout(checkTabScrollability, 300);
+    return () => clearTimeout(timer);
+  }, [activeTab]);
+
+  const handleTabScroll = (direction: 'left' | 'right') => {
+    if (tabTrackRef.current) {
+      const distance = 240;
+      tabTrackRef.current.scrollBy({
+        left: direction === 'left' ? -distance : distance,
+        behavior: 'smooth',
+      });
+    }
+  };
 
   useEffect(() => {
     if (initialTab) {
@@ -1354,72 +1394,107 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
         </div>
       </div>
 
-      {/* Responsive Segmented Tab Navigation Track */}
-      <div className="procurement-tabs-track">
-        <button
-          className={`procurement-tab-btn ${activeTab === 'stock' ? 'active' : ''}`}
-          onClick={() => setActiveTab('stock')}
-        >
-          <Layers size={17} /> Store Inventory & Ledger
-          {balances.length > 0 && (
-            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', borderRadius: '999px', background: activeTab === 'stock' ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary)', fontWeight: 700 }}>
-              {balances.length}
-            </span>
-          )}
-        </button>
+      {/* Responsive Segmented Tab Navigation Track with Micro-Scroller */}
+      <div className="procurement-tabs-wrapper">
+        {canScrollLeft && (
+          <button
+            onClick={() => handleTabScroll('left')}
+            className="procurement-scroll-btn left"
+            title="Scroll left"
+            aria-label="Scroll left"
+          >
+            <ChevronLeft size={16} />
+          </button>
+        )}
 
-        <button
-          className={`procurement-tab-btn ${activeTab === 'po' ? 'active' : ''}`}
-          onClick={() => setActiveTab('po')}
+        <div
+          ref={tabTrackRef}
+          onScroll={checkTabScrollability}
+          onWheel={(e) => {
+            if (e.deltaY !== 0 && tabTrackRef.current) {
+              tabTrackRef.current.scrollLeft += e.deltaY;
+            }
+          }}
+          className="procurement-tabs-track"
         >
-          <FileText size={17} /> Purchase Orders
-          {pos.length > 0 && (
-            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', borderRadius: '999px', background: activeTab === 'po' ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary)', fontWeight: 700 }}>
-              {pos.length}
-            </span>
-          )}
-        </button>
+          <button
+            ref={(el) => { tabBtnRefs.current['stock'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'stock' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stock')}
+          >
+            <Layers size={16} />
+            <span>Store Inventory & Ledger</span>
+            {balances.length > 0 && (
+              <span className="procurement-tab-badge">{balances.length}</span>
+            )}
+          </button>
 
-        <button
-          className={`procurement-tab-btn ${activeTab === 'grn' ? 'active' : ''}`}
-          onClick={() => setActiveTab('grn')}
-        >
-          <Truck size={17} /> Goods Receipt Notes (GRN)
-          {grns.length > 0 && (
-            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', borderRadius: '999px', background: activeTab === 'grn' ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary)', fontWeight: 700 }}>
-              {grns.length}
-            </span>
-          )}
-        </button>
+          <button
+            ref={(el) => { tabBtnRefs.current['po'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'po' ? 'active' : ''}`}
+            onClick={() => setActiveTab('po')}
+          >
+            <FileText size={16} />
+            <span>Purchase Orders</span>
+            {pos.length > 0 && (
+              <span className="procurement-tab-badge">{pos.length}</span>
+            )}
+          </button>
 
-        <button
-          className={`procurement-tab-btn ${activeTab === 'issues' ? 'active' : ''}`}
-          onClick={() => setActiveTab('issues')}
-        >
-          <RotateCcw size={17} /> Material Issues & Returns
-          {issues.length > 0 && (
-            <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', borderRadius: '999px', background: activeTab === 'issues' ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary)', fontWeight: 700 }}>
-              {issues.length}
-            </span>
-          )}
-        </button>
+          <button
+            ref={(el) => { tabBtnRefs.current['grn'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'grn' ? 'active' : ''}`}
+            onClick={() => setActiveTab('grn')}
+          >
+            <Truck size={16} />
+            <span>Goods Receipt Notes (GRN)</span>
+            {grns.length > 0 && (
+              <span className="procurement-tab-badge">{grns.length}</span>
+            )}
+          </button>
 
-        <button
-          className={`procurement-tab-btn ${activeTab === 'invoices' ? 'active' : ''}`}
-          onClick={() => setActiveTab('invoices')}
-        >
-          <FileText size={17} /> Supplier Invoices
-        </button>
+          <button
+            ref={(el) => { tabBtnRefs.current['issues'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'issues' ? 'active' : ''}`}
+            onClick={() => setActiveTab('issues')}
+          >
+            <RotateCcw size={16} />
+            <span>Material Issues & Returns</span>
+            {issues.length > 0 && (
+              <span className="procurement-tab-badge">{issues.length}</span>
+            )}
+          </button>
 
-        <button
-          className={`procurement-tab-btn ${activeTab === 'reports' ? 'active' : ''}`}
-          onClick={() => setActiveTab('reports')}
-        >
-          <FileBarChart size={17} /> Reports & Analytics
-          <span style={{ fontSize: '0.72rem', padding: '0.15rem 0.45rem', borderRadius: '999px', background: activeTab === 'reports' ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary)', fontWeight: 700 }}>
-            7
-          </span>
-        </button>
+          <button
+            ref={(el) => { tabBtnRefs.current['invoices'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'invoices' ? 'active' : ''}`}
+            onClick={() => setActiveTab('invoices')}
+          >
+            <FileSpreadsheet size={16} />
+            <span>Supplier Invoices</span>
+          </button>
+
+          <button
+            ref={(el) => { tabBtnRefs.current['reports'] = el; }}
+            className={`procurement-tab-btn ${activeTab === 'reports' ? 'active' : ''}`}
+            onClick={() => setActiveTab('reports')}
+          >
+            <FileBarChart size={16} />
+            <span>Reports & Analytics</span>
+            <span className="procurement-tab-badge">7</span>
+          </button>
+        </div>
+
+        {canScrollRight && (
+          <button
+            onClick={() => handleTabScroll('right')}
+            className="procurement-scroll-btn right"
+            title="Scroll right"
+            aria-label="Scroll right"
+          >
+            <ChevronRight size={16} />
+          </button>
+        )}
       </div>
 
       {/* ─────────────────────────────────────────────────────────────────

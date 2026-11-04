@@ -1408,7 +1408,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Tab navigation inside modal */}
-            <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem', overflowX: 'auto', whiteSpace: 'nowrap', WebkitOverflowScrolling: 'touch' }}>
+            <div className="procurement-tabs-track" style={{ border: 'none', background: 'var(--bg-secondary)', padding: '0.25rem 0.35rem' }}>
               <button
                 className={`procurement-tab-btn ${detailActiveTab === 'details' ? 'active' : ''}`}
                 onClick={() => setDetailActiveTab('details')}
@@ -1425,7 +1425,8 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
                 className={`procurement-tab-btn ${detailActiveTab === 'emails' ? 'active' : ''}`}
                 onClick={() => setDetailActiveTab('emails')}
               >
-                Email Dispatch History ({emailHistory.length})
+                <span>Email Dispatch History</span>
+                {emailHistory.length > 0 && <span className="procurement-tab-badge">{emailHistory.length}</span>}
               </button>
             </div>
 

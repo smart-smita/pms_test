@@ -153,23 +153,44 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Custom Scrollbar */
+/* Custom Scrollbar — small sleek size matching theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+[data-theme="light"] * {
+  scrollbar-color: rgba(0, 0, 0, 0.16) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-primary);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--accent-primary);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-primary);
 }
 
 /* Layout */
@@ -1362,6 +1383,31 @@ textarea.form-control:disabled {
   gap: 1.5rem;
   border-bottom: 1px solid var(--border-color);
   margin-bottom: 1.5rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.tabs-container::-webkit-scrollbar {
+  height: 4px;
+}
+
+.tabs-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tabs-container::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+}
+
+.tabs-container::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-primary);
+}
+
+[data-theme="light"] .tabs-container::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
 }
 
 .tab-btn {
@@ -2584,8 +2630,6 @@ textarea.form-control:disabled {
 }
 
 /* ── Utility: hide on mobile / show on mobile ────────────────── */
-.hide-mobile {}
-
 .show-mobile {
   display: none;
 }
@@ -2599,8 +2643,6 @@ textarea.form-control:disabled {
     display: block !important;
   }
 }
-
-.hide-tablet {}
 
 @media (max-width: 1024px) {
   .hide-tablet {
@@ -2835,49 +2877,188 @@ textarea.form-control:disabled {
   letter-spacing: 0.04em;
 }
 
+/* ── Unified Modern Tab Navigation System ── */
+.procurement-tabs-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 1.25rem;
+}
+
 .procurement-tabs-track {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  background: var(--bg-secondary);
+  gap: 0.35rem;
+  background: var(--bg-card);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 0.35rem;
+  border-radius: 12px;
+  padding: 0.35rem 0.4rem 0.55rem;
   overflow-x: auto;
-  scrollbar-width: thin;
+  overflow-y: hidden;
   white-space: nowrap;
+  width: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
 }
 
-.procurement-tab-btn {
+/* Micro scroller — sleek small size (4px) matching theme */
+.procurement-tabs-track::-webkit-scrollbar,
+.app-tabs-track::-webkit-scrollbar,
+.custom-micro-scroll::-webkit-scrollbar {
+  height: 4px;
+}
+
+.procurement-tabs-track::-webkit-scrollbar-track,
+.app-tabs-track::-webkit-scrollbar-track,
+.custom-micro-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 0 10px;
+}
+
+.procurement-tabs-track::-webkit-scrollbar-thumb,
+.app-tabs-track::-webkit-scrollbar-thumb,
+.custom-micro-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  transition: background 0.2s ease;
+}
+
+.procurement-tabs-track::-webkit-scrollbar-thumb:hover,
+.app-tabs-track::-webkit-scrollbar-thumb:hover,
+.custom-micro-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-primary);
+}
+
+[data-theme="light"] .procurement-tabs-track,
+[data-theme="light"] .app-tabs-track {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+}
+
+[data-theme="light"] .procurement-tabs-track::-webkit-scrollbar-thumb,
+[data-theme="light"] .app-tabs-track::-webkit-scrollbar-thumb,
+[data-theme="light"] .custom-micro-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+}
+
+[data-theme="light"] .procurement-tabs-track::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] .app-tabs-track::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] .custom-micro-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-primary);
+}
+
+/* Tab buttons — unified, professional, matching theme */
+.procurement-tab-btn,
+.app-tab-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.6rem 1.1rem;
-  font-size: 0.875rem;
-  font-weight: 600;
+  padding: 0.55rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 500;
   color: var(--text-secondary);
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   background: transparent;
-  transition: all 0.2s ease;
+  transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
   white-space: nowrap;
   cursor: pointer;
   border: 1px solid transparent;
+  user-select: none;
+  flex-shrink: 0;
 }
 
-.procurement-tab-btn:hover {
+.procurement-tab-btn:hover,
+.app-tab-btn:hover {
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
-[data-theme="light"] .procurement-tab-btn:hover {
-  background: rgba(0, 0, 0, 0.05);
+[data-theme="light"] .procurement-tab-btn:hover,
+[data-theme="light"] .app-tab-btn:hover {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.04);
 }
 
-.procurement-tab-btn.active {
+.procurement-tab-btn.active,
+.app-tab-btn.active {
   color: #ffffff !important;
-  background: var(--accent-primary) !important;
+  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%) !important;
   box-shadow: 0 2px 8px var(--accent-glow);
+  border-color: rgba(99, 102, 241, 0.6) !important;
+  font-weight: 600;
+}
+
+/* Tab count badges */
+.procurement-tab-badge,
+.tab-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.12rem 0.5rem;
+  border-radius: 9999px;
+  line-height: 1.2;
+  transition: all 0.18s ease;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.procurement-tab-btn.active .procurement-tab-badge,
+.app-tab-btn.active .tab-badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+/* Tab scroll navigation buttons */
+.procurement-scroll-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: all 0.15s ease;
+}
+
+.procurement-scroll-btn:hover {
+  background: var(--bg-secondary);
+  color: var(--accent-primary);
   border-color: var(--accent-primary);
+  transform: translateY(-50%) scale(1.08);
+}
+
+.procurement-scroll-btn.left {
+  left: -10px;
+}
+
+.procurement-scroll-btn.right {
+  right: -10px;
+}
+
+/* No-scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .procurement-table-card {
