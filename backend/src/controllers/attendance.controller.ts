@@ -52,8 +52,13 @@ export class AttendanceController {
   getActiveCheckIn = async (req: AuthenticatedRequest, res: Response) => {
     if (!req.user) return sendError(res, 'Authentication required', [], 401);
 
+    const empId = req.user.employee_id || (req.user as any)?.userId || (req.user as any)?.id;
+    if (!empId) {
+      return sendSuccess(res, 'No active check-in found', null);
+    }
+
     try {
-      const record = await this.attendanceService.getActiveCheckIn(req.user.employee_id);
+      const record = await this.attendanceService.getActiveCheckIn(empId);
       return sendSuccess(res, 'Active check-in status retrieved', record);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to fetch active check-in', [], 500);

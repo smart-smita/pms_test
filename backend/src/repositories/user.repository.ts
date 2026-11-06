@@ -38,7 +38,9 @@ export class UserRepository {
               p.project_name AS assigned_project_name,
               w.wbs_name AS assigned_wbs_name,
               n.nationality_name,
-              co.country_name
+              co.country_name,
+              co.country_code,
+              co.flag_emoji
        FROM employees e
        JOIN roles r ON e.role_id = r.role_id
        LEFT JOIN employees mgr ON e.reporting_to_id = mgr.employee_id
@@ -65,7 +67,9 @@ export class UserRepository {
               p.project_name AS assigned_project_name,
               w.wbs_name AS assigned_wbs_name,
               n.nationality_name,
-              co.country_name
+              co.country_name,
+              co.country_code,
+              co.flag_emoji
       FROM employees e
       JOIN roles r ON e.role_id = r.role_id
       LEFT JOIN employees mgr ON e.reporting_to_id = mgr.employee_id
@@ -122,6 +126,11 @@ export class UserRepository {
     assigned_wbs_id?: number | null;
     department?: string | null;
     contact_number?: string | null;
+    phone_country_code?: string | null;
+    address?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postal_code?: string | null;
     nationality_id?: number | null;
     country_id?: number | null;
     emreads_id?: string | null;
@@ -130,8 +139,9 @@ export class UserRepository {
       `INSERT INTO employees (
          employee_code, name, email, password_hash, role_id, hourly_rate, status,
          reporting_to_id, assigned_project_id, assigned_wbs_id,
-         department, contact_number, nationality_id, country_id, emreads_id
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         department, contact_number, phone_country_code, address, city, state, postal_code,
+         nationality_id, country_id, emreads_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.employee_code,
         data.name,
@@ -145,6 +155,11 @@ export class UserRepository {
         data.assigned_wbs_id || null,
         data.department || null,
         data.contact_number || null,
+        data.phone_country_code || '+91',
+        data.address || null,
+        data.city || null,
+        data.state || null,
+        data.postal_code || null,
         data.nationality_id || null,
         data.country_id || null,
         data.emreads_id || null,
@@ -168,6 +183,11 @@ export class UserRepository {
     if (data.assigned_wbs_id !== undefined) { fields.push('assigned_wbs_id = ?'); params.push(data.assigned_wbs_id || null); }
     if (data.department !== undefined) { fields.push('department = ?'); params.push(data.department || null); }
     if (data.contact_number !== undefined) { fields.push('contact_number = ?'); params.push(data.contact_number || null); }
+    if (data.phone_country_code !== undefined) { fields.push('phone_country_code = ?'); params.push(data.phone_country_code || '+91'); }
+    if (data.address !== undefined) { fields.push('address = ?'); params.push(data.address || null); }
+    if (data.city !== undefined) { fields.push('city = ?'); params.push(data.city || null); }
+    if (data.state !== undefined) { fields.push('state = ?'); params.push(data.state || null); }
+    if (data.postal_code !== undefined) { fields.push('postal_code = ?'); params.push(data.postal_code || null); }
     if (data.nationality_id !== undefined) { fields.push('nationality_id = ?'); params.push(data.nationality_id || null); }
     if (data.country_id !== undefined) { fields.push('country_id = ?'); params.push(data.country_id || null); }
     if (data.emreads_id !== undefined) { fields.push('emreads_id = ?'); params.push(data.emreads_id || null); }

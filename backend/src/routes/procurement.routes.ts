@@ -47,6 +47,7 @@ router.patch('/grn/:id/cancel', requirePermission('grn', 'cancel'), ctrl.cancelG
 const supplierInvoiceCtrl = new SupplierInvoiceController();
 router.get('/supplier-invoices', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getAll);
 router.get('/supplier-invoices/po-details/:poId', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getPoDetailsForInvoice);
+router.get('/supplier-invoices/project-taxes/:projectId', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getProjectTaxes);
 router.post('/supplier-invoices/calculate', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.calculate);
 router.get('/supplier-invoices/:id', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getById);
 router.post('/supplier-invoices', requirePermission('vendor_invoices', 'create'), supplierInvoiceCtrl.create);

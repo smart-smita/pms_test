@@ -42,10 +42,17 @@ export interface EmployeeRow {
   status: 'active' | 'inactive';
   department?: string | null;
   contact_number?: string | null;
+  phone_country_code?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
   nationality_id?: number | null;
   nationality_name?: string | null;
   country_id?: number | null;
   country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
   emreads_id?: string | null;
   created_at: Date;
   updated_at: Date;
@@ -196,6 +203,8 @@ export interface ProjectWBSRow {
   total_hours?: number;
   actual_hours?: number;
   remaining_hours?: number;
+  extra_hours?: number;
+  low_hours?: number;
   completion_percentage?: number;
   variance?: number;
   budget_amount?: number;
@@ -204,8 +213,19 @@ export interface ProjectWBSRow {
   planned_other_cost?: number;
   quotation_discipline_id?: number | null;
   actual_cost?: number;
+  actual_material_cost?: number;
+  total_tasks?: number;
+  completed_tasks?: number;
+  pending_tasks?: number;
+  avg_task_progress?: number;
+  deadline_status?: 'completed' | 'on_track' | 'overdue' | 'no_deadline';
+  days_remaining?: number;
+  days_overdue?: number;
   note?: string;
   status: number | string;
+  labours?: any[];
+  materials?: any[];
+  contractors?: any[];
   created_at?: Date;
   updated_at?: Date;
 }

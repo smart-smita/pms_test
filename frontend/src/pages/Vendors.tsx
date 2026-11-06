@@ -15,7 +15,8 @@ import {
   Phone,
   Mail,
   MapPin,
-  FileText
+  FileText,
+  Globe
 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { DataTable, Column } from '../components/common/DataTable';
@@ -27,6 +28,14 @@ import { FormSelect } from '../components/forms/FormSelect';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
+import {
+  CountrySelect,
+  InternationalPhoneInput,
+  CountryAddressBlock,
+  CountryStatutoryBlock,
+  CountryBankingBlock,
+} from '../components/common/i18n';
+import { COUNTRIES_CONFIG, CountryConfig, getCountryConfig } from '../utils/countryConfig';
 
 export interface Vendor {
   vendor_id: number;
@@ -36,12 +45,26 @@ export interface Vendor {
   contact_person: string | null;
   email: string | null;
   phone: string | null;
+  phone_country_code?: string | null;
   address: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  country_id?: number | null;
+  country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
+  tax_identifier_type?: string | null;
+  tax_identifier_value?: string | null;
+  business_reg_type?: string | null;
+  business_reg_value?: string | null;
   gst_number: string | null;
   pan_number: string | null;
   bank_name: string | null;
   account_number: string | null;
   ifsc_code: string | null;
+  swift_bic?: string | null;
+  iban?: string | null;
   payment_terms_days: number;
   status: 'active' | 'inactive';
   created_at: string;
@@ -54,11 +77,14 @@ export const Vendors: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [selectedCountryFilter, setSelectedCountryFilter] = useState<string>('all');
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [countryConfig, setCountryConfig] = useState<CountryConfig>(getCountryConfig('IN'));
+  const [isRegisteredBusiness, setIsRegisteredBusiness] = useState(true);
 
   // Delete State
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -73,12 +99,24 @@ export const Vendors: React.FC = () => {
     contact_person: '',
     email: '',
     phone: '',
+    phone_country_code: '+91',
     address: '',
+    city: '',
+    state: '',
+    postal_code: '',
+    country_id: 1,
+    country_code: 'IN',
+    tax_identifier_type: 'GSTIN',
+    tax_identifier_value: '',
+    business_reg_type: 'PAN',
+    business_reg_value: '',
     gst_number: '',
     pan_number: '',
     bank_name: '',
     account_number: '',
     ifsc_code: '',
+    swift_bic: '',
+    iban: '',
     payment_terms_days: 30,
     status: 'active' as 'active' | 'inactive'
   });
@@ -91,6 +129,7 @@ export const Vendors: React.FC = () => {
     const params: string[] = [];
     if (selectedType !== 'all') params.push(`vendor_type=${selectedType}`);
     if (selectedStatus !== 'all') params.push(`status=${selectedStatus}`);
+    if (selectedCountryFilter !== 'all') params.push(`country_id=${selectedCountryFilter}`);
     if (searchQuery.trim()) params.push(`search=${encodeURIComponent(searchQuery.trim())}`);
     if (params.length > 0) url += `?${params.join('&')}`;
 
@@ -103,15 +142,31 @@ export const Vendors: React.FC = () => {
 
   useEffect(() => {
     fetchVendors();
-  }, [selectedType, selectedStatus]);
+  }, [selectedType, selectedStatus, selectedCountryFilter]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     fetchVendors();
   };
 
+  const handleCountryChange = (code: string, config: CountryConfig) => {
+    setCountryConfig(config);
+    setFormData((prev) => ({
+      ...prev,
+      country_code: code,
+      country_id: config.country_id,
+      phone_country_code: config.phone_code,
+      tax_identifier_type: config.tax_id_label.split(' ')[0] || 'TAX_ID',
+      business_reg_type: config.business_reg_label.split(' ')[0] || 'REG_NO',
+      // If switching country, keep values or adjust
+    }));
+  };
+
   const openCreateModal = () => {
     setEditingVendor(null);
+    const initialConfig = getCountryConfig('IN');
+    setCountryConfig(initialConfig);
+    setIsRegisteredBusiness(true);
     setFormData({
       vendor_code: `VEN-${Date.now().toString().slice(-4)}`,
       vendor_name: '',
@@ -119,12 +174,24 @@ export const Vendors: React.FC = () => {
       contact_person: '',
       email: '',
       phone: '',
+      phone_country_code: initialConfig.phone_code,
       address: '',
+      city: '',
+      state: '',
+      postal_code: '',
+      country_id: initialConfig.country_id,
+      country_code: initialConfig.country_code,
+      tax_identifier_type: 'GSTIN',
+      tax_identifier_value: '',
+      business_reg_type: 'PAN',
+      business_reg_value: '',
       gst_number: '',
       pan_number: '',
       bank_name: '',
       account_number: '',
       ifsc_code: '',
+      swift_bic: '',
+      iban: '',
       payment_terms_days: 30,
       status: 'active'
     });
@@ -134,6 +201,14 @@ export const Vendors: React.FC = () => {
 
   const openEditModal = (v: Vendor) => {
     setEditingVendor(v);
+    const resolvedCountry = v.country_code || v.country_id || 'IN';
+    const config = getCountryConfig(resolvedCountry);
+    setCountryConfig(config);
+    
+    const taxVal = v.tax_identifier_value || v.gst_number || '';
+    const regVal = v.business_reg_value || v.pan_number || '';
+    setIsRegisteredBusiness(Boolean(taxVal || regVal));
+
     setFormData({
       vendor_code: v.vendor_code,
       vendor_name: v.vendor_name,
@@ -141,12 +216,24 @@ export const Vendors: React.FC = () => {
       contact_person: v.contact_person || '',
       email: v.email || '',
       phone: v.phone || '',
+      phone_country_code: v.phone_country_code || config.phone_code,
       address: v.address || '',
-      gst_number: v.gst_number || '',
-      pan_number: v.pan_number || '',
+      city: v.city || '',
+      state: v.state || '',
+      postal_code: v.postal_code || '',
+      country_id: v.country_id || config.country_id,
+      country_code: v.country_code || config.country_code,
+      tax_identifier_type: v.tax_identifier_type || (config.country_code === 'IN' ? 'GSTIN' : 'TAX_ID'),
+      tax_identifier_value: taxVal,
+      business_reg_type: v.business_reg_type || (config.country_code === 'IN' ? 'PAN' : 'REG_NO'),
+      business_reg_value: regVal,
+      gst_number: v.gst_number || taxVal,
+      pan_number: v.pan_number || regVal,
       bank_name: v.bank_name || '',
       account_number: v.account_number || '',
       ifsc_code: v.ifsc_code || '',
+      swift_bic: v.swift_bic || '',
+      iban: v.iban || '',
       payment_terms_days: v.payment_terms_days || 30,
       status: v.status
     });
@@ -159,9 +246,39 @@ export const Vendors: React.FC = () => {
     if (!formData.vendor_name.trim()) errs.vendor_name = 'Vendor name is required';
     if (!formData.vendor_code.trim()) errs.vendor_code = 'Vendor code is required';
     if (formData.email && !formData.email.includes('@')) errs.email = 'Invalid email address';
-    if (formData.gst_number && formData.gst_number.length !== 15) {
-      errs.gst_number = 'GSTIN must be 15 alphanumeric characters';
+
+    // International Phone Validation (7-15 digits)
+    if (formData.phone) {
+      const digits = formData.phone.replace(/[^\d]/g, '');
+      if (digits.length < 7 || digits.length > 15) {
+        errs.phone = 'Phone number must contain between 7 and 15 digits';
+      }
     }
+
+    // Country-specific Tax ID validation
+    const taxVal = formData.tax_identifier_value.trim();
+    if (taxVal && countryConfig.tax_id_regex) {
+      if (!countryConfig.tax_id_regex.test(taxVal)) {
+        errs.tax_identifier = `Invalid ${countryConfig.tax_id_label} format. (${countryConfig.tax_id_placeholder})`;
+      }
+    }
+
+    // Country-specific Business Reg validation
+    const regVal = formData.business_reg_value.trim();
+    if (regVal && countryConfig.business_reg_regex) {
+      if (!countryConfig.business_reg_regex.test(regVal)) {
+        errs.business_reg = `Invalid ${countryConfig.business_reg_label} format.`;
+      }
+    }
+
+    // Country-specific Postal code validation
+    const postal = formData.postal_code.trim();
+    if (postal && countryConfig.postal_code_regex) {
+      if (!countryConfig.postal_code_regex.test(postal)) {
+        errs.postal_code = `Invalid ${countryConfig.postal_code_label} format. (${countryConfig.postal_code_placeholder})`;
+      }
+    }
+
     setFormErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -171,11 +288,18 @@ export const Vendors: React.FC = () => {
     if (!validate()) return;
 
     setIsSubmitting(true);
+    // Sync backward compatible fields
+    const payload = {
+      ...formData,
+      gst_number: formData.country_code === 'IN' || !formData.gst_number ? formData.tax_identifier_value : formData.gst_number,
+      pan_number: formData.country_code === 'IN' || !formData.pan_number ? formData.business_reg_value : formData.pan_number,
+    };
+
     try {
       if (editingVendor) {
         const res = await apiRequest(`/vendors/${editingVendor.vendor_id}`, {
           method: 'PUT',
-          body: JSON.stringify(formData)
+          body: JSON.stringify(payload)
         });
         if (res.success) {
           showSuccess('Vendor updated successfully');
@@ -187,7 +311,7 @@ export const Vendors: React.FC = () => {
       } else {
         const res = await apiRequest('/vendors', {
           method: 'POST',
-          body: JSON.stringify(formData)
+          body: JSON.stringify(payload)
         });
         if (res.success) {
           showSuccess('Vendor created successfully');
@@ -246,8 +370,13 @@ export const Vendors: React.FC = () => {
       header: 'Code & Name',
       accessor: (row) => (
         <div>
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{row.vendor_name}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{row.vendor_code}</div>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <span>{row.flag_emoji || '🇮🇳'}</span>
+            <span>{row.vendor_name}</span>
+          </div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            {row.vendor_code} {row.country_name ? `• ${row.country_name}` : ''}
+          </div>
         </div>
       )
     },
@@ -263,21 +392,27 @@ export const Vendors: React.FC = () => {
       header: 'Contact Details',
       accessor: (row) => (
         <div style={{ fontSize: '0.82rem' }}>
-          {row.phone && <div>{row.phone}</div>}
+          {row.phone && <div>{row.phone_country_code ? `${row.phone_country_code} ` : ''}{row.phone}</div>}
           {row.email && <div style={{ color: 'var(--text-muted)' }}>{row.email}</div>}
           {!row.phone && !row.email && <span>—</span>}
         </div>
       )
     },
     {
-      header: 'GSTIN / PAN',
-      accessor: (row) => (
-        <div style={{ fontSize: '0.82rem' }}>
-          {row.gst_number && <div><span style={{ color: 'var(--text-muted)' }}>GST:</span> {row.gst_number}</div>}
-          {row.pan_number && <div><span style={{ color: 'var(--text-muted)' }}>PAN:</span> {row.pan_number}</div>}
-          {!row.gst_number && !row.pan_number && <span>—</span>}
-        </div>
-      )
+      header: 'Statutory / Tax Details',
+      accessor: (row) => {
+        const taxVal = row.tax_identifier_value || row.gst_number;
+        const regVal = row.business_reg_value || row.pan_number;
+        const taxLabel = row.tax_identifier_type || (row.country_code === 'IN' || !row.country_code ? 'GSTIN' : 'Tax ID');
+        const regLabel = row.business_reg_type || (row.country_code === 'IN' || !row.country_code ? 'PAN' : 'Reg No');
+        return (
+          <div style={{ fontSize: '0.82rem' }}>
+            {taxVal && <div><span style={{ color: 'var(--text-muted)' }}>{taxLabel}:</span> {taxVal}</div>}
+            {regVal && <div><span style={{ color: 'var(--text-muted)' }}>{regLabel}:</span> {regVal}</div>}
+            {!taxVal && !regVal && <span>—</span>}
+          </div>
+        );
+      }
     },
     {
       header: 'Credit Terms',
@@ -388,7 +523,20 @@ export const Vendors: React.FC = () => {
           <Button type="submit" variant="secondary">Search</Button>
         </form>
 
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            value={selectedCountryFilter}
+            onChange={(e) => setSelectedCountryFilter(e.target.value)}
+            style={{ padding: '0.65rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
+          >
+            <option value="all">🌐 All Countries</option>
+            {Object.values(COUNTRIES_CONFIG).map((c) => (
+              <option key={c.country_id} value={c.country_id}>
+                {c.flag_emoji} {c.country_name}
+              </option>
+            ))}
+          </select>
+
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
@@ -437,13 +585,21 @@ export const Vendors: React.FC = () => {
       >
         <form onSubmit={handleSubmit} noValidate>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Basic Info */}
+            {/* 1. Basic & Commercial Details */}
             <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem' }}>
               <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.75rem', color: 'var(--text-primary)' }}>1. Basic & Commercial Details</div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <CountrySelect
+                    value={formData.country_code}
+                    onChange={handleCountryChange}
+                    label="Country / Operating Jurisdiction"
+                    required
+                  />
+                </div>
                 <FormInput
                   label="Vendor / Firm Name"
-                  placeholder="e.g. UltraTech Cement Ltd."
+                  placeholder={countryConfig.country_code === 'IN' ? 'e.g. UltraTech Cement Ltd.' : 'e.g. Global Supplies LLC'}
                   value={formData.vendor_name}
                   onChange={(e) => setFormData({ ...formData, vendor_name: e.target.value })}
                   error={formErrors.vendor_name}
@@ -481,21 +637,15 @@ export const Vendors: React.FC = () => {
               </div>
             </div>
 
-            {/* Contact Details */}
+            {/* 2. Contact Information & Address */}
             <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem' }}>
-              <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.75rem', color: 'var(--text-primary)' }}>2. Contact Information</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.75rem', color: 'var(--text-primary)' }}>2. Contact & Address Information</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', marginBottom: '1rem' }}>
                 <FormInput
                   label="Contact Person"
                   placeholder="Key Account Manager"
                   value={formData.contact_person}
                   onChange={(e) => setFormData({ ...formData, contact_person: e.target.value })}
-                />
-                <FormInput
-                  label="Phone / Mobile"
-                  placeholder="e.g. +91 9876543210"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 />
                 <FormInput
                   label="Corporate Email"
@@ -505,58 +655,95 @@ export const Vendors: React.FC = () => {
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                   error={formErrors.email}
                 />
-                <FormInput
-                  label="Registered / Dispatch Address"
-                  placeholder="Office or factory address..."
-                  value={formData.address}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                />
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <InternationalPhoneInput
+                    label="Phone / Mobile"
+                    phoneCountryCode={formData.phone_country_code}
+                    phoneNumber={formData.phone}
+                    onPhoneChange={(raw, _e164) => setFormData((p) => ({ ...p, phone: raw }))}
+                    onCodeChange={(code) => setFormData((p) => ({ ...p, phone_country_code: code }))}
+                    error={formErrors.phone}
+                    placeholder={countryConfig.country_code === 'IN' ? 'e.g. 9876543210' : 'Local contact number'}
+                  />
+                </div>
               </div>
+
+              {/* Dynamic Address Block */}
+              <CountryAddressBlock
+                countryConfig={countryConfig}
+                address={formData.address}
+                city={formData.city}
+                state={formData.state}
+                postalCode={formData.postal_code}
+                onAddressChange={(val) => setFormData((p) => ({ ...p, address: val }))}
+                onCityChange={(val) => setFormData((p) => ({ ...p, city: val }))}
+                onStateChange={(val) => setFormData((p) => ({ ...p, state: val }))}
+                onPostalCodeChange={(val) => setFormData((p) => ({ ...p, postal_code: val }))}
+                errors={{
+                  address: formErrors.address,
+                  city: formErrors.city,
+                  state: formErrors.state,
+                  postalCode: formErrors.postal_code,
+                }}
+              />
             </div>
 
-            {/* Tax & Banking Details */}
+            {/* 3. Statutory & Banking Details */}
             <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem' }}>
               <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.75rem', color: 'var(--text-primary)' }}>3. Statutory & Banking Details</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
-                <FormInput
-                  label="GSTIN Number"
-                  placeholder="15-digit GSTIN (e.g. 27AADCU1234E1Z5)"
-                  value={formData.gst_number}
-                  onChange={(e) => setFormData({ ...formData, gst_number: e.target.value.toUpperCase() })}
-                  error={formErrors.gst_number}
-                />
-                <FormInput
-                  label="PAN Number"
-                  placeholder="10-digit PAN (e.g. AADCU1234E)"
-                  value={formData.pan_number}
-                  onChange={(e) => setFormData({ ...formData, pan_number: e.target.value.toUpperCase() })}
-                />
-                <FormInput
-                  label="Bank Name"
-                  placeholder="e.g. HDFC Bank Ltd."
-                  value={formData.bank_name}
-                  onChange={(e) => setFormData({ ...formData, bank_name: e.target.value })}
-                />
-                <FormInput
-                  label="Account Number"
-                  placeholder="Bank Account Number"
-                  value={formData.account_number}
-                  onChange={(e) => setFormData({ ...formData, account_number: e.target.value })}
-                />
-                <FormInput
-                  label="IFSC Code"
-                  placeholder="e.g. HDFC0001234"
-                  value={formData.ifsc_code}
-                  onChange={(e) => setFormData({ ...formData, ifsc_code: e.target.value.toUpperCase() })}
-                />
-                <FormInput
-                  label="Payment Credit Period (Days)"
-                  type="number"
-                  placeholder="e.g. 30"
-                  value={formData.payment_terms_days}
-                  onChange={(e) => setFormData({ ...formData, payment_terms_days: parseInt(e.target.value, 10) || 0 })}
+              
+              {/* Dynamic Statutory Block */}
+              <div style={{ marginBottom: '1.25rem' }}>
+                <CountryStatutoryBlock
+                  countryConfig={countryConfig}
+                  taxIdentifier={formData.tax_identifier_value}
+                  businessRegIdentifier={formData.business_reg_value}
+                  onTaxIdentifierChange={(val) =>
+                    setFormData((p) => ({
+                      ...p,
+                      tax_identifier_value: val,
+                      gst_number: p.country_code === 'IN' || !p.gst_number ? val : p.gst_number,
+                    }))
+                  }
+                  onBusinessRegChange={(val) =>
+                    setFormData((p) => ({
+                      ...p,
+                      business_reg_value: val,
+                      pan_number: p.country_code === 'IN' || !p.pan_number ? val : p.pan_number,
+                    }))
+                  }
+                  isRegisteredBusiness={isRegisteredBusiness}
+                  onRegistrationTypeChange={setIsRegisteredBusiness}
+                  errors={{
+                    taxIdentifier: formErrors.tax_identifier,
+                    businessReg: formErrors.business_reg,
+                  }}
                 />
               </div>
+
+              {/* Dynamic Banking Block */}
+              <CountryBankingBlock
+                countryConfig={countryConfig}
+                bankName={formData.bank_name}
+                accountNumber={formData.account_number}
+                bankCode={formData.ifsc_code}
+                swiftBic={formData.swift_bic}
+                iban={formData.iban}
+                creditPeriodDays={formData.payment_terms_days}
+                onBankNameChange={(val) => setFormData((p) => ({ ...p, bank_name: val }))}
+                onAccountNumberChange={(val) => setFormData((p) => ({ ...p, account_number: val }))}
+                onBankCodeChange={(val) => setFormData((p) => ({ ...p, ifsc_code: val }))}
+                onSwiftBicChange={(val) => setFormData((p) => ({ ...p, swift_bic: val }))}
+                onIbanChange={(val) => setFormData((p) => ({ ...p, iban: val }))}
+                onCreditPeriodChange={(val) => setFormData((p) => ({ ...p, payment_terms_days: parseInt(val, 10) || 0 }))}
+                errors={{
+                  bankName: formErrors.bank_name,
+                  accountNumber: formErrors.account_number,
+                  bankCode: formErrors.ifsc_code,
+                  swiftBic: formErrors.swift_bic,
+                  iban: formErrors.iban,
+                }}
+              />
             </div>
           </div>
 

@@ -61,6 +61,18 @@ export class ProjectService {
       );
       const projectId = result.insertId;
 
+      // Auto-provision dedicated Site Store for this project
+      try {
+        const storeCode = `STR-${(data.project_code || `PRJ${projectId}`).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15)}`;
+        await connection.execute(
+          `INSERT IGNORE INTO stores (store_code, store_name, project_id, location, is_active)
+           VALUES (?, ?, ?, ?, 1)`,
+          [storeCode, `${data.project_name} Site Store`, projectId, data.project_address || 'On-Site Yard']
+        );
+      } catch (storeErr) {
+        console.warn('Failed to auto-create project site store:', storeErr);
+      }
+
       // Link quotation if source_quotation_id provided
       if (data.source_quotation_id) {
         await connection.execute(`UPDATE quotations SET project_id = ? WHERE quotation_id = ?`, [projectId, data.source_quotation_id]);
@@ -74,10 +86,37 @@ export class ProjectService {
           `SELECT * FROM quotation_disciplines WHERE quotation_id = ? AND status = 'active'`,
           [data.source_quotation_id]
         );
+        let qLabours: any[] = [];
+        let qMaterials: any[] = [];
+        try {
+          const [ql]: any = await connection.execute(
+            `SELECT * FROM quotation_wbs_labour WHERE quotation_id = ?`,
+            [data.source_quotation_id]
+          );
+          qLabours = ql || [];
+          const [qm]: any = await connection.execute(
+            `SELECT * FROM quotation_wbs_material WHERE quotation_id = ?`,
+            [data.source_quotation_id]
+          );
+          qMaterials = qm || [];
+        } catch (_e) {}
+
         for (const qd of qdRows) {
           const isMat = qd.wbs_type === 'material';
           const already = allocations.find(a => (a.quotation_discipline_id && a.quotation_discipline_id === qd.id) || (a.wbs_name && a.wbs_name.toLowerCase() === qd.discipline_name.toLowerCase()));
           if (!already) {
+            const discLabours = (qLabours || []).filter((l: any) => l.quotation_discipline_id === qd.id);
+            const discMaterials = (qMaterials || []).filter((m: any) => m.quotation_discipline_id === qd.id);
+            let parsedContractors: any[] = [];
+            if (qd.description && typeof qd.description === 'string' && qd.description.startsWith('{')) {
+              try {
+                const parsed = JSON.parse(qd.description);
+                if (Array.isArray(parsed.contractors)) parsedContractors = parsed.contractors;
+                if (Array.isArray(parsed.labours) && discLabours.length === 0) discLabours.push(...parsed.labours);
+                if (Array.isArray(parsed.materials) && discMaterials.length === 0) discMaterials.push(...parsed.materials);
+              } catch (_e) {}
+            }
+
             allocations.push({
               quotation_discipline_id: qd.id,
               wbs_name: qd.discipline_name,
@@ -92,6 +131,9 @@ export class ProjectService {
               start_date: qd.start_date || undefined,
               end_date: qd.end_date || undefined,
               note: qd.description || undefined,
+              labours: discLabours,
+              materials: discMaterials,
+              contractors: parsedContractors,
             });
           }
         }
@@ -148,6 +190,33 @@ export class ProjectService {
           const totalHours = isMat ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
           const finalWbsType: 'labour' | 'material' | 'both' = (plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both'));
 
+          const serializeNote = (w: any) => {
+            if ((w.labours && w.labours.length > 0) || (w.materials && w.materials.length > 0) || (w.contractors && w.contractors.length > 0)) {
+              let baseNote = '';
+              if (w.note && typeof w.note === 'string') {
+                if (w.note.trim().startsWith('{')) {
+                  try {
+                    const parsed = JSON.parse(w.note);
+                    baseNote = parsed.note || '';
+                  } catch (_e) {
+                    baseNote = w.note;
+                  }
+                } else {
+                  baseNote = w.note;
+                }
+              }
+              return JSON.stringify({
+                note: baseNote,
+                labours: w.labours || [],
+                materials: w.materials || [],
+                contractors: w.contractors || [],
+              });
+            }
+            return w.note || undefined;
+          };
+
+          const noteToSave = serializeNote(wbs);
+
           await this.wbsRepo.createProjectWbs(connection, {
             project_id: projectId,
             wbs_id: wbsId,
@@ -164,7 +233,7 @@ export class ProjectService {
             quotation_discipline_id: wbs.quotation_discipline_id || null,
             start_date: wbs.start_date || undefined,
             end_date: wbs.end_date || undefined,
-            note: wbs.note || undefined,
+            note: noteToSave,
           });
         }
       }
@@ -271,6 +340,33 @@ export class ProjectService {
           const totalHours = isMat ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
           const finalWbsType: 'labour' | 'material' | 'both' = (plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both'));
 
+          const serializeNote = (w: any) => {
+            if ((w.labours && w.labours.length > 0) || (w.materials && w.materials.length > 0) || (w.contractors && w.contractors.length > 0)) {
+              let baseNote = '';
+              if (w.note && typeof w.note === 'string') {
+                if (w.note.trim().startsWith('{')) {
+                  try {
+                    const parsed = JSON.parse(w.note);
+                    baseNote = parsed.note || '';
+                  } catch (_e) {
+                    baseNote = w.note;
+                  }
+                } else {
+                  baseNote = w.note;
+                }
+              }
+              return JSON.stringify({
+                note: baseNote,
+                labours: w.labours || [],
+                materials: w.materials || [],
+                contractors: w.contractors || [],
+              });
+            }
+            return w.note || undefined;
+          };
+
+          const noteToSave = serializeNote(wbs);
+
           if (validExistingId) {
             await this.wbsRepo.updateProjectWbs(connection, validExistingId, {
               wbs_name: wbs.wbs_name || undefined,
@@ -285,7 +381,7 @@ export class ProjectService {
               start_date: wbs.start_date || undefined,
               end_date: wbs.end_date || undefined,
               total_hours: totalHours,
-              note: wbs.note || undefined
+              note: noteToSave
             });
           } else {
             let wbsId = wbs.wbs_id;
@@ -332,7 +428,7 @@ export class ProjectService {
                 planned_material_cost: plannedMatCost,
                 start_date: wbs.start_date || undefined,
                 end_date: wbs.end_date || undefined,
-                note: wbs.note || undefined
+                note: noteToSave
               });
             }
           }
@@ -369,6 +465,27 @@ export class ProjectService {
             ]
           );
         }
+
+        // Propagate project master tax to linked draft quotations
+        if (data.taxes.length > 0 && data.taxes[0].tax_id) {
+          const primaryTax = data.taxes[0];
+          await connection.execute(
+            `UPDATE quotations SET tax_id = ?, tax_percentage = ?, tax_type = ? WHERE project_id = ? AND status = 'draft'`,
+            [primaryTax.tax_id, Number(primaryTax.tax_percentage || 0), primaryTax.tax_type || null, id]
+          );
+        }
+      }
+
+      // Propagate project master currency to linked draft quotations and pending invoices
+      if (data.currency_id) {
+        await connection.execute(
+          `UPDATE quotations SET currency_id = ? WHERE project_id = ? AND status = 'draft'`,
+          [data.currency_id, id]
+        );
+        await connection.execute(
+          `UPDATE invoices SET currency_id = ? WHERE project_id = ? AND status IN ('draft', 'pending', 'unpaid')`,
+          [data.currency_id, id]
+        );
       }
 
       await connection.commit();

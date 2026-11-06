@@ -2,6 +2,7 @@ import { QuotationRepository, CreateQuotationDTO, QuotationDisciplineDTO } from 
 import { CalculationService } from './calculation.service';
 import { generateQuotationPDF } from '../utils/pdfGenerator';
 import { Response } from 'express';
+import { dbPool } from '../config/db';
 
 export class QuotationService {
   static async getAll(filters: { customer_id?: number; project_id?: number; status?: string } = {}) {
@@ -25,31 +26,70 @@ export class QuotationService {
     (disciplines || []).forEach((d) => {
       let lTotal = 0;
       let mTotal = 0;
+      let cTotal = 0;
+      let eqTotal = 0;
+      let othTotal = 0;
       
       if (d.labours && d.labours.length > 0) {
         for (const l of d.labours) {
-          lTotal += Number(l.hours || 0) * Number(l.rate || 0);
-          lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: Number(l.hours || 0) * Number(l.rate || 0) });
+          const amt = Number(l.amount !== undefined ? l.amount : (Number(l.hours || 0) * Number(l.rate || 0)));
+          lTotal += amt;
+          lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: amt });
         }
       }
       
       if (d.materials && d.materials.length > 0) {
         for (const m of d.materials) {
-          mTotal += Number(m.quantity || 0) * Number(m.rate || 0);
-          lineItems.push({ wbs_type: 'material', quantity: m.quantity, rate: m.rate, amount: Number(m.quantity || 0) * Number(m.rate || 0) });
+          const amt = Number(m.amount !== undefined ? m.amount : (Number(m.quantity || 0) * Number(m.rate || 0)));
+          mTotal += amt;
+          lineItems.push({ wbs_type: 'material', quantity: m.quantity, rate: m.rate, amount: amt });
         }
       }
 
-      d.amount = lTotal + mTotal;
+      if ((d as any).contractors && (d as any).contractors.length > 0) {
+        for (const c of (d as any).contractors) {
+          const amt = Number(c.amount !== undefined ? c.amount : (Number(c.quantity || 1) * Number(c.rate || 0)));
+          cTotal += amt;
+          lineItems.push({ wbs_type: 'contractor', quantity: c.quantity || 1, rate: c.rate, amount: amt });
+        }
+      }
+
+      if ((d as any).equipment && (d as any).equipment.length > 0) {
+        for (const eq of (d as any).equipment) {
+          const amt = Number(eq.amount !== undefined ? eq.amount : (Number(eq.usage_duration || 1) * Number(eq.rate || 0)));
+          eqTotal += amt;
+          lineItems.push({ wbs_type: 'equipment', quantity: eq.usage_duration || 1, rate: eq.rate, amount: amt });
+        }
+      }
+
+      if ((d as any).other_expenses && (d as any).other_expenses.length > 0) {
+        for (const oth of (d as any).other_expenses) {
+          const amt = Number(oth.amount !== undefined ? oth.amount : (Number(oth.quantity || 1) * Number(oth.rate || 0)));
+          othTotal += amt;
+          lineItems.push({ wbs_type: 'other_expenses', quantity: oth.quantity || 1, rate: oth.rate, amount: amt });
+        }
+      }
+
+      const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
+      d.amount = totalDisciplineAmount;
       d.labour_cost = lTotal;
       d.material_cost = mTotal;
 
-      const hasLabour = d.labours && d.labours.some(l => l.labour_id || l.labour_name || Number(l.hours || 0) > 0 || Number(l.rate || 0) > 0);
-      const hasMaterial = d.materials && d.materials.some(m => m.material_id || m.material_name || Number(m.quantity || 0) > 0 || Number(m.rate || 0) > 0);
+      // Preserve rich breakdown in description JSON
+      d.description = JSON.stringify({
+        labours: d.labours || [],
+        materials: d.materials || [],
+        contractors: (d as any).contractors || [],
+        equipment: (d as any).equipment || [],
+        other_expenses: (d as any).other_expenses || []
+      });
+
+      const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
+      const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
       if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
       else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
       else if (hasLabour && hasMaterial) d.wbs_type = 'both';
-      else delete d.wbs_type;
+      else d.wbs_type = 'both';
     });
 
     const taxInputs = data.taxes && data.taxes.length > 0
@@ -90,31 +130,70 @@ export class QuotationService {
       disciplines.forEach((d) => {
         let lTotal = 0;
         let mTotal = 0;
+        let cTotal = 0;
+        let eqTotal = 0;
+        let othTotal = 0;
         
         if (d.labours && d.labours.length > 0) {
           for (const l of d.labours) {
-            lTotal += Number(l.hours || 0) * Number(l.rate || 0);
-            lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: Number(l.hours || 0) * Number(l.rate || 0) });
+            const amt = Number(l.amount !== undefined ? l.amount : (Number(l.hours || 0) * Number(l.rate || 0)));
+            lTotal += amt;
+            lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: amt });
           }
         }
         
         if (d.materials && d.materials.length > 0) {
           for (const m of d.materials) {
-            mTotal += Number(m.quantity || 0) * Number(m.rate || 0);
-            lineItems.push({ wbs_type: 'material', quantity: m.quantity, rate: m.rate, amount: Number(m.quantity || 0) * Number(m.rate || 0) });
+            const amt = Number(m.amount !== undefined ? m.amount : (Number(m.quantity || 0) * Number(m.rate || 0)));
+            mTotal += amt;
+            lineItems.push({ wbs_type: 'material', quantity: m.quantity, rate: m.rate, amount: amt });
+          }
+        }
+
+        if ((d as any).contractors && (d as any).contractors.length > 0) {
+          for (const c of (d as any).contractors) {
+            const amt = Number(c.amount !== undefined ? c.amount : (Number(c.quantity || 1) * Number(c.rate || 0)));
+            cTotal += amt;
+            lineItems.push({ wbs_type: 'contractor', quantity: c.quantity || 1, rate: c.rate, amount: amt });
+          }
+        }
+
+        if ((d as any).equipment && (d as any).equipment.length > 0) {
+          for (const eq of (d as any).equipment) {
+            const amt = Number(eq.amount !== undefined ? eq.amount : (Number(eq.usage_duration || 1) * Number(eq.rate || 0)));
+            eqTotal += amt;
+            lineItems.push({ wbs_type: 'equipment', quantity: eq.usage_duration || 1, rate: eq.rate, amount: amt });
+          }
+        }
+
+        if ((d as any).other_expenses && (d as any).other_expenses.length > 0) {
+          for (const oth of (d as any).other_expenses) {
+            const amt = Number(oth.amount !== undefined ? oth.amount : (Number(oth.quantity || 1) * Number(oth.rate || 0)));
+            othTotal += amt;
+            lineItems.push({ wbs_type: 'other_expenses', quantity: oth.quantity || 1, rate: oth.rate, amount: amt });
           }
         }
   
-        d.amount = lTotal + mTotal;
+        const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
+        d.amount = totalDisciplineAmount;
         d.labour_cost = lTotal;
         d.material_cost = mTotal;
 
-        const hasLabour = d.labours && d.labours.some(l => l.labour_id || l.labour_name || Number(l.hours || 0) > 0 || Number(l.rate || 0) > 0);
-        const hasMaterial = d.materials && d.materials.some(m => m.material_id || m.material_name || Number(m.quantity || 0) > 0 || Number(m.rate || 0) > 0);
+        // Preserve rich breakdown in description JSON
+        d.description = JSON.stringify({
+          labours: d.labours || [],
+          materials: d.materials || [],
+          contractors: (d as any).contractors || [],
+          equipment: (d as any).equipment || [],
+          other_expenses: (d as any).other_expenses || []
+        });
+
+        const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
+        const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
         if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
         else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
         else if (hasLabour && hasMaterial) d.wbs_type = 'both';
-        else delete d.wbs_type;
+        else d.wbs_type = 'both';
       });
 
       const taxInputs = data.taxes && data.taxes.length > 0
@@ -177,5 +256,241 @@ export class QuotationService {
     ipAddress?: string
   ) {
     return QuotationRepository.createProjectFromQuotation(quotationId, overrides, userId, ipAddress);
+  }
+
+  static async getProjectCostingSource(projectId: number) {
+    // 1. Fetch project
+    const [projRows]: any = await dbPool.query(
+      `SELECT project_id, project_name, project_code, customer_id, budget_amount FROM projects WHERE project_id = ?`,
+      [projectId]
+    );
+    if (!projRows || projRows.length === 0) {
+      throw new Error(`Project with ID ${projectId} not found`);
+    }
+    const project = projRows[0];
+
+    // 2. Fetch project WBS allocations
+    const [wbsRows]: any = await dbPool.query(
+      `SELECT id, project_id, wbs_id, wbs_name, wbs_code, start_date, end_date, total_hours, budget_amount,
+              planned_labour_cost, planned_material_cost, planned_other_cost, wbs_type
+       FROM project_wbs
+       WHERE project_id = ? AND deleted_at IS NULL
+       ORDER BY display_order ASC, id ASC`,
+      [projectId]
+    );
+
+    // 3. For each WBS, fetch tasks and their respective costing details
+    const wbsList = [];
+
+    for (const wbs of wbsRows) {
+      const [tasks]: any = await dbPool.query(
+        `SELECT task_id, task_code, task_name, description, start_date, target_date, budget_amount,
+                planned_labour_cost, planned_material_cost, planned_other_cost, status
+         FROM tasks
+         WHERE project_id = ? AND wbs_id = ? AND is_deleted = 0
+         ORDER BY task_id ASC`,
+        [projectId, wbs.id]
+      );
+
+      const tasksList = [];
+
+      for (const t of tasks) {
+        // A. Labour (Direct labour from work logs & active employee assignments)
+        const [labourLogs]: any = await dbPool.query(
+          `SELECT lwl.work_log_id, lwl.labour_id, l.name as labour_name, l.labour_type,
+                  COALESCE(lwl.total_working_hours, 8) as hours,
+                  COALESCE(lwl.rate, l.hourly_rate, 0) as rate,
+                  COALESCE(lwl.amount, (COALESCE(lwl.total_working_hours, 8) * COALESCE(lwl.rate, l.hourly_rate, 0))) as amount,
+                  lwl.work_date as start_date, lwl.work_date as end_date, lwl.work_description
+           FROM labour_work_logs lwl
+           JOIN labours l ON lwl.labour_id = l.labour_id
+           WHERE lwl.task_id = ? AND (lwl.is_deleted = 0 OR lwl.is_deleted IS NULL)
+             AND (l.labour_type != 'contractor' AND (l.labour_category != 'contract' OR l.labour_category IS NULL))`,
+          [t.task_id]
+        );
+
+        const [assignedEmps]: any = await dbPool.query(
+          `SELECT ta.task_id, ta.employee_id, e.name as employee_name, e.department,
+                  COALESCE(e.hourly_rate, 0) as rate
+           FROM task_assignments ta
+           JOIN employees e ON ta.employee_id = e.employee_id
+           WHERE ta.task_id = ? AND e.status = 'active'`,
+          [t.task_id]
+        );
+
+        const labourList = [
+          ...labourLogs.map((l: any) => ({
+            id: l.work_log_id,
+            costing_type: 'labour',
+            source_record_id: l.work_log_id,
+            name: l.labour_name,
+            role: l.labour_type || 'Labour Worker',
+            labour_type: l.labour_type,
+            hours: Number(l.hours || 0),
+            rate: Number(l.rate || 0),
+            amount: Number(l.amount || 0),
+            start_date: l.start_date ? String(l.start_date).substring(0, 10) : (t.start_date ? String(t.start_date).substring(0, 10) : null),
+            end_date: l.end_date ? String(l.end_date).substring(0, 10) : (t.target_date ? String(t.target_date).substring(0, 10) : null),
+          })),
+          ...assignedEmps.map((emp: any) => ({
+            id: `emp_${emp.employee_id}`,
+            costing_type: 'labour',
+            source_record_id: emp.employee_id,
+            name: emp.employee_name,
+            role: emp.department || 'Staff / Engineer',
+            labour_type: 'employee',
+            hours: 8,
+            rate: Number(emp.rate || 0),
+            amount: Number(emp.rate || 0) * 8,
+            start_date: t.start_date ? String(t.start_date).substring(0, 10) : null,
+            end_date: t.target_date ? String(t.target_date).substring(0, 10) : null,
+          }))
+        ];
+
+        // B. Contractor (Contractor allocations from labour_work_logs)
+        const [contractorLogs]: any = await dbPool.query(
+          `SELECT lwl.work_log_id, lwl.labour_id, l.name as contractor_name, l.labour_type,
+                  COALESCE(lwl.total_working_hours, 1) as quantity,
+                  COALESCE(lwl.rate, l.project_rate, 0) as rate,
+                  COALESCE(lwl.amount, (COALESCE(lwl.total_working_hours, 1) * COALESCE(lwl.rate, l.project_rate, 0))) as amount,
+                  lwl.work_description, lwl.work_date as start_date, lwl.work_date as end_date
+           FROM labour_work_logs lwl
+           JOIN labours l ON lwl.labour_id = l.labour_id
+           WHERE lwl.task_id = ? AND (lwl.is_deleted = 0 OR lwl.is_deleted IS NULL)
+             AND (l.labour_type = 'contractor' OR l.labour_category = 'contract')`,
+          [t.task_id]
+        );
+
+        const contractorList = contractorLogs.map((c: any) => ({
+          id: c.work_log_id,
+          costing_type: 'contractor',
+          source_record_id: c.work_log_id,
+          contractor_name: c.contractor_name,
+          work_description: c.work_description || 'Contractor Work Execution',
+          quantity: Number(c.quantity || 1),
+          rate: Number(c.rate || 0),
+          amount: Number(c.amount || 0),
+          start_date: c.start_date ? String(c.start_date).substring(0, 10) : (t.start_date ? String(t.start_date).substring(0, 10) : null),
+          end_date: c.end_date ? String(c.end_date).substring(0, 10) : (t.target_date ? String(t.target_date).substring(0, 10) : null),
+        }));
+
+        // C. Material (task_used_materials)
+        const [taskMats]: any = await dbPool.query(
+          `SELECT id, material_id, material_name, quantity, unit, rate, amount, used_date, notes
+           FROM task_used_materials
+           WHERE task_id = ?
+           ORDER BY id ASC`,
+          [t.task_id]
+        );
+
+        const materialList = taskMats.map((m: any) => ({
+          id: m.id,
+          costing_type: 'material',
+          source_record_id: m.id,
+          material_id: m.material_id,
+          material_name: m.material_name,
+          unit: m.unit || 'Nos',
+          quantity: Number(m.quantity || 0),
+          rate: Number(m.rate || 0),
+          amount: Number(m.amount || 0),
+          start_date: m.used_date ? String(m.used_date).substring(0, 10) : (t.start_date ? String(t.start_date).substring(0, 10) : null),
+          end_date: m.used_date ? String(m.used_date).substring(0, 10) : (t.target_date ? String(t.target_date).substring(0, 10) : null),
+          notes: m.notes,
+        }));
+
+        // D. Equipment (equipment_usage_logs + equipment_master)
+        const [eqLogs]: any = await dbPool.query(
+          `SELECT eul.log_id, eul.equipment_id, em.equipment_name, em.equipment_code,
+                  GREATEST(1, COALESCE(eul.end_meter_hours - eul.start_meter_hours, 1)) as usage_duration,
+                  eul.charged_rate as rate, eul.total_cost as amount, eul.remarks, eul.log_date
+           FROM equipment_usage_logs eul
+           JOIN equipment_master em ON eul.equipment_id = em.equipment_id
+           WHERE eul.task_id = ?
+           ORDER BY eul.log_id ASC`,
+          [t.task_id]
+        );
+
+        const equipmentList = eqLogs.map((eq: any) => ({
+          id: eq.log_id,
+          costing_type: 'equipment',
+          source_record_id: eq.log_id,
+          equipment_id: eq.equipment_id,
+          equipment_name: eq.equipment_name,
+          equipment_code: eq.equipment_code,
+          usage_duration: Number(eq.usage_duration || 1),
+          quantity: 1,
+          rate: Number(eq.rate || 0),
+          amount: Number(eq.amount || 0),
+          start_date: eq.log_date ? String(eq.log_date).substring(0, 10) : (t.start_date ? String(t.start_date).substring(0, 10) : null),
+          end_date: eq.log_date ? String(eq.log_date).substring(0, 10) : (t.target_date ? String(t.target_date).substring(0, 10) : null),
+          remarks: eq.remarks,
+        }));
+
+        // E. Other Expenses (planned_other_cost on task)
+        const otherExpensesList = [];
+        const plannedOtherCost = Number(t.planned_other_cost || 0);
+        if (plannedOtherCost > 0) {
+          otherExpensesList.push({
+            id: `task_other_${t.task_id}`,
+            costing_type: 'other_expenses',
+            source_record_id: t.task_id,
+            expense_category: 'Task Other Planned Cost',
+            description: t.description || 'Task operational overhead / contingency',
+            quantity: 1,
+            rate: plannedOtherCost,
+            amount: plannedOtherCost,
+            start_date: t.start_date ? String(t.start_date).substring(0, 10) : null,
+            end_date: t.target_date ? String(t.target_date).substring(0, 10) : null,
+          });
+        }
+
+        // Dynamically identify available costing types
+        const available_costing_types: string[] = [];
+        if (labourList.length > 0) available_costing_types.push('labour');
+        if (contractorList.length > 0) available_costing_types.push('contractor');
+        if (materialList.length > 0) available_costing_types.push('material');
+        if (equipmentList.length > 0) available_costing_types.push('equipment');
+        if (otherExpensesList.length > 0) available_costing_types.push('other_expenses');
+
+        tasksList.push({
+          task_id: t.task_id,
+          task_code: t.task_code,
+          task_name: t.task_name,
+          description: t.description,
+          start_date: t.start_date,
+          target_date: t.target_date,
+          budget_amount: Number(t.budget_amount || 0),
+          available_costing_types,
+          costing: {
+            labour: labourList,
+            contractor: contractorList,
+            material: materialList,
+            equipment: equipmentList,
+            other_expenses: otherExpensesList,
+          }
+        });
+      }
+
+      wbsList.push({
+        wbs_id: wbs.id,
+        wbs_name: wbs.wbs_name,
+        wbs_code: wbs.wbs_code,
+        start_date: wbs.start_date,
+        end_date: wbs.end_date,
+        total_hours: Number(wbs.total_hours || 0),
+        budget_amount: Number(wbs.budget_amount || 0),
+        wbs_type: wbs.wbs_type,
+        tasks: tasksList,
+      });
+    }
+
+    return {
+      project_id: project.project_id,
+      project_name: project.project_name,
+      project_code: project.project_code,
+      customer_id: project.customer_id,
+      budget_amount: Number(project.budget_amount || 0),
+      wbs_list: wbsList,
+    };
   }
 }

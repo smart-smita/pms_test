@@ -1113,6 +1113,77 @@ export class PlanningRepository {
           [projectId, wbsMasterId, pw.quotation_discipline_id, pw.wbs_name]
         );
 
+        // Retrieve labours & materials for this WBS from planning or quotation
+        const [pwLabours]: any = await connection.query(
+          `SELECT * FROM planning_wbs_labour WHERE planning_wbs_id = ?`,
+          [pw.id]
+        );
+        const [pwMaterials]: any = await connection.query(
+          `SELECT * FROM planning_wbs_material WHERE planning_wbs_id = ?`,
+          [pw.id]
+        );
+
+        let finalLabours = pwLabours || [];
+        if (finalLabours.length === 0 && pw.quotation_discipline_id) {
+          const [qLab]: any = await connection.query(
+            `SELECT * FROM quotation_wbs_labour WHERE quotation_discipline_id = ?`,
+            [pw.quotation_discipline_id]
+          );
+          finalLabours = qLab || [];
+        }
+
+        let finalMaterials = pwMaterials || [];
+        if (finalMaterials.length === 0 && pw.quotation_discipline_id) {
+          const [qMat]: any = await connection.query(
+            `SELECT * FROM quotation_wbs_material WHERE quotation_discipline_id = ?`,
+            [pw.quotation_discipline_id]
+          );
+          finalMaterials = qMat || [];
+        }
+
+        let parsedContractors: any[] = [];
+        if (pw.description && typeof pw.description === 'string' && pw.description.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(pw.description);
+            if (Array.isArray(parsed.contractors)) parsedContractors = parsed.contractors;
+            if (Array.isArray(parsed.labours) && finalLabours.length === 0) finalLabours = parsed.labours;
+            if (Array.isArray(parsed.materials) && finalMaterials.length === 0) finalMaterials = parsed.materials;
+          } catch (_e) {}
+        }
+
+        const noteObj = {
+          note: pw.description || '',
+          labours: finalLabours.map((l: any, idx: number) => ({
+            id: l.id || `ql-${pw.id}-${idx}`,
+            labour_id: l.labour_id || null,
+            labour_name: l.labour_name || 'General Labour',
+            labour_type: l.labour_type || 'Direct',
+            start_date: l.start_date || pw.start_date || undefined,
+            end_date: l.end_date || pw.end_date || undefined,
+            hours: Number(l.hours || 0),
+            rate: Number(l.rate || 0),
+            amount: Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))),
+            notes: l.notes || '',
+          })),
+          materials: finalMaterials.map((m: any, idx: number) => ({
+            id: m.id || `qm-${pw.id}-${idx}`,
+            material_id: m.material_id || null,
+            material_name: m.material_name || 'Material Item',
+            unit: m.unit || 'Nos',
+            start_date: m.start_date || pw.start_date || undefined,
+            end_date: m.end_date || pw.end_date || undefined,
+            quantity: Number(m.quantity || 0),
+            rate: Number(m.rate || 0),
+            amount: Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))),
+            is_equipment: !!(m.is_equipment || (m.notes && m.notes.toLowerCase().includes('equipment'))),
+          })),
+          contractors: parsedContractors,
+        };
+
+        const noteToSave = (noteObj.labours.length > 0 || noteObj.materials.length > 0 || noteObj.contractors.length > 0)
+          ? JSON.stringify(noteObj)
+          : (pw.description || null);
+
         let projectWbsId: number;
         if (existingPw.length > 0) {
           projectWbsId = existingPw[0].id;
@@ -1130,13 +1201,15 @@ export class PlanningRepository {
                planned_material_cost = ?,
                planned_other_cost = ?,
                start_date = COALESCE(?, start_date),
-               end_date = COALESCE(?, end_date)
+               end_date = COALESCE(?, end_date),
+               note = COALESCE(?, note)
              WHERE id = ?`,
             [
               pw.wbs_code, pw.wbs_name, pw.wbs_type, pw.unit,
               pw.planned_quantity, pw.rate, pw.budget_amount, pw.planned_hours,
               pw.planned_labour_cost, pw.planned_material_cost, pw.planned_other_cost,
               pw.start_date, pw.end_date,
+              noteToSave,
               projectWbsId
             ]
           );
@@ -1146,16 +1219,39 @@ export class PlanningRepository {
                project_id, wbs_id, wbs_code, wbs_name, wbs_type, unit,
                planned_quantity, rate, budget_amount, total_hours,
                planned_labour_cost, planned_material_cost, planned_other_cost,
-               quotation_discipline_id, start_date, end_date
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               quotation_discipline_id, start_date, end_date, note
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               projectId, wbsMasterId, pw.wbs_code, pw.wbs_name, pw.wbs_type, pw.unit,
               pw.planned_quantity, pw.rate, pw.budget_amount, pw.planned_hours,
               pw.planned_labour_cost, pw.planned_material_cost, pw.planned_other_cost,
-              pw.quotation_discipline_id, pw.start_date, pw.end_date
+              pw.quotation_discipline_id, pw.start_date, pw.end_date, noteToSave
             ]
           );
           projectWbsId = newPwRes.insertId;
+        }
+
+        // Also ensure project_materials has the itemized materials
+        for (const mat of noteObj.materials) {
+          const [existMat]: any = await connection.query(
+            `SELECT id FROM project_materials WHERE project_id = ? AND wbs_id = ? AND material_name = ?`,
+            [projectId, projectWbsId, mat.material_name]
+          );
+          if (existMat.length === 0) {
+            await connection.query(
+              `INSERT INTO project_materials (
+                 project_id, wbs_id, material_name, unit, unit_rate,
+                 planned_quantity, received_quantity, used_quantity,
+                 remaining_quantity, extra_quantity, planned_cost,
+                 actual_cost, remaining_cost, notes
+               ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, 0, ?, ?)`,
+              [
+                projectId, projectWbsId, mat.material_name, mat.unit || 'Nos', mat.rate || 0,
+                mat.quantity || 0, mat.quantity || 0, mat.amount || 0, mat.amount || 0,
+                mat.is_equipment ? 'Equipment on Rent' : null
+              ]
+            );
+          }
         }
 
         wbsMapping.set(pw.id, projectWbsId);

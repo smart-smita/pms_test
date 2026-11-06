@@ -7,15 +7,30 @@ export interface VendorData {
   vendor_code: string;
   vendor_name: string;
   vendor_type: 'material' | 'equipment' | 'contractor' | 'general';
+  country_id?: number | null;
+  country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
   contact_person?: string | null;
   email?: string | null;
   phone?: string | null;
+  phone_country_code?: string | null;
   address?: string | null;
+  state?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  tax_identifier_type?: string | null;
+  tax_identifier_value?: string | null;
+  business_reg_type?: string | null;
+  business_reg_value?: string | null;
   gst_number?: string | null;
   pan_number?: string | null;
   bank_name?: string | null;
   account_number?: string | null;
   ifsc_code?: string | null;
+  swift_bic?: string | null;
+  iban?: string | null;
+  routing_number?: string | null;
   payment_terms_days?: number;
   status: 'active' | 'inactive';
   created_at?: string;
@@ -23,32 +38,44 @@ export interface VendorData {
 }
 
 export class VendorService {
-  async getAll(filters?: { vendor_type?: string; search?: string; status?: string }): Promise<VendorData[]> {
-    let sql = `SELECT * FROM vendors WHERE (is_deleted = 0 OR is_deleted IS NULL)`;
+  async getAll(filters?: { vendor_type?: string; search?: string; status?: string; country_id?: number }): Promise<VendorData[]> {
+    let sql = `
+      SELECT v.*, c.country_name, c.country_code, c.flag_emoji
+      FROM vendors v
+      LEFT JOIN countries c ON v.country_id = c.country_id
+      WHERE (v.is_deleted = 0 OR v.is_deleted IS NULL)
+    `;
     const params: any[] = [];
 
     if (filters?.vendor_type) {
-      sql += ` AND vendor_type = ?`;
+      sql += ` AND v.vendor_type = ?`;
       params.push(filters.vendor_type);
     }
     if (filters?.status) {
-      sql += ` AND status = ?`;
+      sql += ` AND v.status = ?`;
       params.push(filters.status);
     }
+    if (filters?.country_id) {
+      sql += ` AND v.country_id = ?`;
+      params.push(filters.country_id);
+    }
     if (filters?.search) {
-      sql += ` AND (vendor_name LIKE ? OR vendor_code LIKE ? OR contact_person LIKE ? OR gst_number LIKE ?)`;
+      sql += ` AND (v.vendor_name LIKE ? OR v.vendor_code LIKE ? OR v.contact_person LIKE ? OR v.gst_number LIKE ? OR v.tax_identifier_value LIKE ?)`;
       const term = `%${filters.search}%`;
-      params.push(term, term, term, term);
+      params.push(term, term, term, term, term);
     }
 
-    sql += ` ORDER BY vendor_name ASC`;
+    sql += ` ORDER BY v.vendor_name ASC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
     return rows as VendorData[];
   }
 
   async getById(id: number): Promise<VendorData | null> {
     const [rows] = await dbPool.query<RowDataPacket[]>(
-      `SELECT * FROM vendors WHERE vendor_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
+      `SELECT v.*, c.country_name, c.country_code, c.flag_emoji
+       FROM vendors v
+       LEFT JOIN countries c ON v.country_id = c.country_id
+       WHERE v.vendor_id = ? AND (v.is_deleted = 0 OR v.is_deleted IS NULL)`,
       [id]
     );
     if (rows.length === 0) return null;
@@ -68,27 +95,49 @@ export class VendorService {
       throw new Error(`Vendor code '${data.vendor_code}' is already registered`);
     }
 
+    // Bi-directional compatibility between legacy GSTIN/PAN and international tax identifiers
+    const countryId = data.country_id ? Number(data.country_id) : 1;
+    const taxType = data.tax_identifier_type?.trim() || (countryId === 1 ? 'GSTIN' : 'TAX_ID');
+    const taxVal = data.tax_identifier_value?.trim() || data.gst_number?.trim() || null;
+    const bizType = data.business_reg_type?.trim() || (countryId === 1 ? 'PAN' : 'REG_ID');
+    const bizVal = data.business_reg_value?.trim() || data.pan_number?.trim() || null;
+    const legacyGst = data.gst_number?.trim() || taxVal;
+    const legacyPan = data.pan_number?.trim() || bizVal;
+
     const sql = `
       INSERT INTO vendors (
-        vendor_code, vendor_name, vendor_type, contact_person, email, phone,
-        address, gst_number, pan_number, bank_name, account_number, ifsc_code,
+        vendor_code, vendor_name, vendor_type, country_id, contact_person, email, phone, phone_country_code,
+        address, state, city, postal_code, tax_identifier_type, tax_identifier_value, business_reg_type, business_reg_value,
+        gst_number, pan_number, bank_name, account_number, ifsc_code, swift_bic, iban, routing_number,
         payment_terms_days, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const [res] = await dbPool.query<ResultSetHeader>(sql, [
       data.vendor_code.trim(),
       data.vendor_name.trim(),
       data.vendor_type || 'material',
+      countryId,
       data.contact_person?.trim() || null,
       data.email?.trim() || null,
       data.phone?.trim() || null,
+      data.phone_country_code?.trim() || '+91',
       data.address?.trim() || null,
-      data.gst_number?.trim() || null,
-      data.pan_number?.trim() || null,
+      data.state?.trim() || null,
+      data.city?.trim() || null,
+      data.postal_code?.trim() || null,
+      taxType,
+      taxVal,
+      bizType,
+      bizVal,
+      legacyGst,
+      legacyPan,
       data.bank_name?.trim() || null,
       data.account_number?.trim() || null,
       data.ifsc_code?.trim() || null,
+      data.swift_bic?.trim() || null,
+      data.iban?.trim() || null,
+      data.routing_number?.trim() || null,
       data.payment_terms_days ? Number(data.payment_terms_days) : 30,
       data.status || 'active'
     ]);
@@ -99,7 +148,7 @@ export class VendorService {
       user_id: userId,
       action: 'CREATE_VENDOR',
       module: 'vendors',
-      description: `Created vendor '${created.vendor_name}' (${created.vendor_code}) - Type: ${created.vendor_type}`,
+      description: `Created vendor '${created.vendor_name}' (${created.vendor_code}) - Type: ${created.vendor_type} - Country: ${countryId}`,
       record_id: created.vendor_id,
       new_value: created,
       ip_address: ipAddress
@@ -117,15 +166,42 @@ export class VendorService {
 
     if (data.vendor_name !== undefined) { fields.push('vendor_name = ?'); params.push(data.vendor_name.trim()); }
     if (data.vendor_type !== undefined) { fields.push('vendor_type = ?'); params.push(data.vendor_type); }
+    if (data.country_id !== undefined) { fields.push('country_id = ?'); params.push(data.country_id ? Number(data.country_id) : 1); }
     if (data.contact_person !== undefined) { fields.push('contact_person = ?'); params.push(data.contact_person?.trim() || null); }
     if (data.email !== undefined) { fields.push('email = ?'); params.push(data.email?.trim() || null); }
     if (data.phone !== undefined) { fields.push('phone = ?'); params.push(data.phone?.trim() || null); }
+    if (data.phone_country_code !== undefined) { fields.push('phone_country_code = ?'); params.push(data.phone_country_code?.trim() || '+91'); }
     if (data.address !== undefined) { fields.push('address = ?'); params.push(data.address?.trim() || null); }
-    if (data.gst_number !== undefined) { fields.push('gst_number = ?'); params.push(data.gst_number?.trim() || null); }
-    if (data.pan_number !== undefined) { fields.push('pan_number = ?'); params.push(data.pan_number?.trim() || null); }
+    if (data.state !== undefined) { fields.push('state = ?'); params.push(data.state?.trim() || null); }
+    if (data.city !== undefined) { fields.push('city = ?'); params.push(data.city?.trim() || null); }
+    if (data.postal_code !== undefined) { fields.push('postal_code = ?'); params.push(data.postal_code?.trim() || null); }
+    
+    // Tax Identifiers
+    if (data.tax_identifier_type !== undefined) { fields.push('tax_identifier_type = ?'); params.push(data.tax_identifier_type?.trim() || null); }
+    if (data.tax_identifier_value !== undefined) { 
+      fields.push('tax_identifier_value = ?'); params.push(data.tax_identifier_value?.trim() || null);
+      fields.push('gst_number = ?'); params.push(data.tax_identifier_value?.trim() || null);
+    } else if (data.gst_number !== undefined) {
+      fields.push('gst_number = ?'); params.push(data.gst_number?.trim() || null);
+      fields.push('tax_identifier_value = ?'); params.push(data.gst_number?.trim() || null);
+    }
+
+    // Business Reg Identifiers
+    if (data.business_reg_type !== undefined) { fields.push('business_reg_type = ?'); params.push(data.business_reg_type?.trim() || null); }
+    if (data.business_reg_value !== undefined) {
+      fields.push('business_reg_value = ?'); params.push(data.business_reg_value?.trim() || null);
+      fields.push('pan_number = ?'); params.push(data.business_reg_value?.trim() || null);
+    } else if (data.pan_number !== undefined) {
+      fields.push('pan_number = ?'); params.push(data.pan_number?.trim() || null);
+      fields.push('business_reg_value = ?'); params.push(data.pan_number?.trim() || null);
+    }
+
     if (data.bank_name !== undefined) { fields.push('bank_name = ?'); params.push(data.bank_name?.trim() || null); }
     if (data.account_number !== undefined) { fields.push('account_number = ?'); params.push(data.account_number?.trim() || null); }
     if (data.ifsc_code !== undefined) { fields.push('ifsc_code = ?'); params.push(data.ifsc_code?.trim() || null); }
+    if (data.swift_bic !== undefined) { fields.push('swift_bic = ?'); params.push(data.swift_bic?.trim() || null); }
+    if (data.iban !== undefined) { fields.push('iban = ?'); params.push(data.iban?.trim() || null); }
+    if (data.routing_number !== undefined) { fields.push('routing_number = ?'); params.push(data.routing_number?.trim() || null); }
     if (data.payment_terms_days !== undefined) { fields.push('payment_terms_days = ?'); params.push(Number(data.payment_terms_days)); }
     if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }
 
@@ -141,7 +217,7 @@ export class VendorService {
       action: 'UPDATE_VENDOR',
       module: 'vendors',
       description: `Updated vendor '${updated.vendor_name}' (${updated.vendor_code})`,
-      record_id: id,
+      record_id: updated.vendor_id,
       old_value: existing,
       new_value: updated,
       ip_address: ipAddress

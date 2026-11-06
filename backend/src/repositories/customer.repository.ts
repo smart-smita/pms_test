@@ -7,11 +7,19 @@ export interface CustomerRow {
   customer_name: string;
   contact_person: string | null;
   contact_number: string | null;
+  phone_country_code?: string | null;
   email: string | null;
   country_id: number | null;
   country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
   state: string | null;
   city: string | null;
+  postal_code?: string | null;
+  tax_identifier_type?: string | null;
+  tax_identifier_value?: string | null;
+  business_reg_type?: string | null;
+  business_reg_value?: string | null;
   community_id: number | null;
   community_name?: string | null;
   nationality_id: number | null;
@@ -36,6 +44,8 @@ export class CustomerRepository {
       SELECT
         c.*,
         co.country_name,
+        co.country_code,
+        co.flag_emoji,
         cm.community_name,
         n.nationality_name,
         e.name AS created_by_name,
@@ -51,8 +61,8 @@ export class CustomerRepository {
 
     if (filters.search?.trim()) {
       const t = `%${filters.search.trim()}%`;
-      sql += ` AND (c.customer_name LIKE ? OR c.customer_code LIKE ? OR c.contact_person LIKE ? OR c.email LIKE ? OR c.city LIKE ?)`;
-      params.push(t, t, t, t, t);
+      sql += ` AND (c.customer_name LIKE ? OR c.customer_code LIKE ? OR c.contact_person LIKE ? OR c.email LIKE ? OR c.city LIKE ? OR c.gst_number LIKE ? OR c.tax_identifier_value LIKE ?)`;
+      params.push(t, t, t, t, t, t, t);
     }
     if (filters.status) {
       sql += ` AND c.status = ?`;
@@ -69,6 +79,8 @@ export class CustomerRepository {
       SELECT
         c.*,
         co.country_name,
+        co.country_code,
+        co.flag_emoji,
         cm.community_name,
         n.nationality_name,
         e.name AS created_by_name
@@ -104,10 +116,16 @@ export class CustomerRepository {
     customer_name: string;
     contact_person?: string | null;
     contact_number?: string | null;
+    phone_country_code?: string | null;
     email?: string | null;
     country_id?: number | null;
     state?: string | null;
     city?: string | null;
+    postal_code?: string | null;
+    tax_identifier_type?: string | null;
+    tax_identifier_value?: string | null;
+    business_reg_type?: string | null;
+    business_reg_value?: string | null;
     community_id?: number | null;
     nationality_id?: number | null;
     address?: string | null;
@@ -118,19 +136,27 @@ export class CustomerRepository {
     status?: 'active' | 'inactive';
     created_by?: number | null;
   }): Promise<number> {
+    const taxVal = data.tax_identifier_value?.trim() || data.gst_number?.trim() || null;
+    const bizVal = data.business_reg_value?.trim() || data.pan_number?.trim() || null;
+    const countryId = data.country_id ? Number(data.country_id) : 1;
+    const taxType = data.tax_identifier_type?.trim() || (countryId === 1 ? 'GSTIN' : 'TAX_ID');
+    const bizType = data.business_reg_type?.trim() || (countryId === 1 ? 'PAN' : 'REG_ID');
+
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO customers
-         (customer_code, customer_name, contact_person, contact_number, email,
-          country_id, state, city, community_id, nationality_id, address,
-          gst_number, pan_number, billing_state, currency_id, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (customer_code, customer_name, contact_person, contact_number, phone_country_code, email,
+          country_id, state, city, postal_code, tax_identifier_type, tax_identifier_value, business_reg_type, business_reg_value,
+          community_id, nationality_id, address, gst_number, pan_number, billing_state, currency_id, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.customer_code.trim(), data.customer_name.trim(),
-        data.contact_person || null, data.contact_number || null,
-        data.email || null, data.country_id || null, data.state || null,
-        data.city || null, data.community_id || null, data.nationality_id || null,
+        data.contact_person || null, data.contact_number || null, data.phone_country_code || '+91',
+        data.email || null, countryId, data.state || null,
+        data.city || null, data.postal_code || null,
+        taxType, taxVal, bizType, bizVal,
+        data.community_id || null, data.nationality_id || null,
         data.address || null,
-        data.gst_number || null, data.pan_number || null, data.billing_state || null,
+        taxVal, bizVal, data.billing_state || null,
         data.currency_id || null, data.status || 'active', data.created_by || null,
       ]
     );
@@ -141,8 +167,9 @@ export class CustomerRepository {
     const fields: string[] = [];
     const params: any[] = [];
     const editable = [
-      'customer_name','contact_person','contact_number','email',
-      'country_id','state','city','community_id','nationality_id','address',
+      'customer_name','contact_person','contact_number','phone_country_code','email',
+      'country_id','state','city','postal_code','tax_identifier_type','tax_identifier_value',
+      'business_reg_type','business_reg_value','community_id','nationality_id','address',
       'gst_number','pan_number','billing_state','currency_id','status',
     ] as const;
 
@@ -152,6 +179,24 @@ export class CustomerRepository {
         params.push(data[key] ?? null);
       }
     }
+
+    // Bidirectional sync
+    if (data.tax_identifier_value !== undefined && data.gst_number === undefined) {
+      fields.push(`gst_number = ?`);
+      params.push(data.tax_identifier_value ?? null);
+    } else if (data.gst_number !== undefined && data.tax_identifier_value === undefined) {
+      fields.push(`tax_identifier_value = ?`);
+      params.push(data.gst_number ?? null);
+    }
+
+    if (data.business_reg_value !== undefined && data.pan_number === undefined) {
+      fields.push(`pan_number = ?`);
+      params.push(data.business_reg_value ?? null);
+    } else if (data.pan_number !== undefined && data.business_reg_value === undefined) {
+      fields.push(`business_reg_value = ?`);
+      params.push(data.pan_number ?? null);
+    }
+
     if (data.updated_by !== undefined) { fields.push('updated_by = ?'); params.push(data.updated_by); }
     if (!fields.length) return false;
 

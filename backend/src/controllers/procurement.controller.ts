@@ -256,8 +256,9 @@ export class ProcurementController {
     try {
       const storeId = req.query.store_id ? Number(req.query.store_id) : undefined;
       const materialId = req.query.material_id ? Number(req.query.material_id) : undefined;
+      const projectId = req.query.project_id ? Number(req.query.project_id) : undefined;
       const search = req.query.search as string;
-      const data = await this.stockSvc.getStoreBalances({ store_id: storeId, material_id: materialId, search });
+      const data = await this.stockSvc.getStoreBalances({ store_id: storeId, material_id: materialId, project_id: projectId, search });
       return sendSuccess(res, 'Stock balances retrieved', data);
     } catch (e: any) {
       return sendError(res, e.message, [], 500);

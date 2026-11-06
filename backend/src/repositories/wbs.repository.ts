@@ -60,7 +60,11 @@ export class WbsRepository {
                  UNION ALL
                  SELECT work_date, project_id, wbs_id FROM labour_work_logs WHERE is_deleted = 0 OR is_deleted IS NULL
                ) AS cd WHERE cd.project_id = pw.project_id AND (cd.wbs_id = pw.id OR cd.wbs_id = pw.wbs_id)
-             ) AS computed_actual_end_date
+             ) AS computed_actual_end_date,
+             COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_tasks,
+             COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status = 'completed'), 0) AS completed_tasks,
+             COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status != 'completed'), 0) AS pending_tasks,
+             COALESCE((SELECT AVG(COALESCE(progress_percentage, 0)) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS avg_task_progress
       FROM project_wbs pw
       LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
       WHERE pw.project_id = ? AND pw.deleted_at IS NULL
@@ -74,6 +78,76 @@ export class WbsRepository {
 
     const [rows] = await dbPool.execute<RowDataPacket[]>(sql, params);
 
+    // Retrieve project source quotation, planning, and existing project materials to enrich WBS with labours/materials
+    const [projRows]: any = await dbPool.execute(
+      `SELECT source_quotation_id, planning_id FROM projects WHERE project_id = ?`,
+      [projectId]
+    );
+    const sourceQuotationId = projRows[0]?.source_quotation_id;
+    const planningId = projRows[0]?.planning_id;
+
+    let allQuotLabours: any[] = [];
+    let allQuotMaterials: any[] = [];
+    let allQuotDisciplines: any[] = [];
+    if (sourceQuotationId) {
+      try {
+        const [ql]: any = await dbPool.execute(
+          `SELECT * FROM quotation_wbs_labour WHERE quotation_id = ?`,
+          [sourceQuotationId]
+        );
+        allQuotLabours = ql || [];
+
+        const [qm]: any = await dbPool.execute(
+          `SELECT * FROM quotation_wbs_material WHERE quotation_id = ?`,
+          [sourceQuotationId]
+        );
+        allQuotMaterials = qm || [];
+
+        const [qd]: any = await dbPool.execute(
+          `SELECT id, wbs_name, discipline_name, description FROM quotation_disciplines WHERE quotation_id = ?`,
+          [sourceQuotationId]
+        );
+        allQuotDisciplines = qd || [];
+      } catch (_e) {}
+    }
+
+    let allPlanLabours: any[] = [];
+    let allPlanMaterials: any[] = [];
+    let allPlanWbs: any[] = [];
+    if (planningId) {
+      try {
+        const [pl]: any = await dbPool.execute(
+          `SELECT * FROM planning_wbs_labour WHERE planning_id = ?`,
+          [planningId]
+        );
+        allPlanLabours = pl || [];
+
+        const [pm]: any = await dbPool.execute(
+          `SELECT * FROM planning_wbs_material WHERE planning_id = ?`,
+          [planningId]
+        );
+        allPlanMaterials = pm || [];
+
+        const [pwRows]: any = await dbPool.execute(
+          `SELECT id, quotation_discipline_id, wbs_name, description FROM planning_wbs WHERE planning_id = ?`,
+          [planningId]
+        );
+        allPlanWbs = pwRows || [];
+      } catch (_e) {}
+    }
+
+    let allProjMaterials: any[] = [];
+    try {
+      const [pMats]: any = await dbPool.execute(
+        `SELECT * FROM project_materials WHERE project_id = ?`,
+        [projectId]
+      );
+      allProjMaterials = pMats || [];
+    } catch (_e) {}
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
     return rows.map((r: any) => {
       const isMat = r.wbs_type === 'material';
       const plannedHrs = isMat ? 0 : Number(r.total_hours || 0);
@@ -82,24 +156,232 @@ export class WbsRepository {
       const actualHrs = isMat ? 0 : Math.max(loggedHrs, storedHrs);
       const remainingHrs = isMat ? 0 : Math.max(plannedHrs - actualHrs, 0);
       const varianceHrs = isMat ? 0 : actualHrs - plannedHrs;
-      const compPct = plannedHrs > 0 ? Math.min(Math.round((actualHrs / plannedHrs) * 10000) / 100, 100) : 0;
+
+      const totalTasks = Number(r.total_tasks || 0);
+      const completedTasks = Number(r.completed_tasks || 0);
+      const pendingTasks = Number(r.pending_tasks || 0);
+      const avgTaskProgress = Math.round(Number(r.avg_task_progress || 0) * 10) / 10;
+
+      // Extra hours working: hours logged over planned hours
+      const extraHours = isMat ? 0 : Math.max(actualHrs - plannedHrs, 0);
+      // Low hours working: hours remaining to be worked under planned hours
+      const lowHours = isMat ? 0 : Math.max(plannedHrs - actualHrs, 0);
+
+      // Compute progress percentage:
+      // Uses child tasks if available; otherwise falls back to hours completion
+      let compPct = 0;
+      if (totalTasks > 0) {
+        if (completedTasks === totalTasks) {
+          compPct = 100;
+        } else if (avgTaskProgress > 0) {
+          compPct = avgTaskProgress;
+        } else {
+          compPct = Math.round((completedTasks / totalTasks) * 1000) / 10;
+        }
+      } else if (plannedHrs > 0) {
+        compPct = Math.min(Math.round((actualHrs / plannedHrs) * 1000) / 10, 100);
+      }
+
       let statusStr = 'Active';
-      if (actualHrs === 0 && !isMat) statusStr = 'Planned';
-      else if (actualHrs >= plannedHrs && plannedHrs > 0 && !isMat) statusStr = 'Completed';
-      else statusStr = 'Active';
+      if (compPct >= 100 || (totalTasks > 0 && completedTasks === totalTasks) || (actualHrs >= plannedHrs && plannedHrs > 0 && !isMat)) {
+        statusStr = 'Completed';
+      } else if (actualHrs === 0 && completedTasks === 0 && !isMat) {
+        statusStr = 'Planned';
+      } else {
+        statusStr = 'Active';
+      }
+
+      // Deadline calculation
+      let deadlineStatus: 'completed' | 'on_track' | 'overdue' | 'no_deadline' = 'no_deadline';
+      let daysRemaining = 0;
+      let daysOverdue = 0;
+
+      if (statusStr === 'Completed') {
+        deadlineStatus = 'completed';
+      } else if (r.end_date) {
+        const endDate = new Date(r.end_date);
+        endDate.setHours(0, 0, 0, 0);
+        const diffMs = endDate.getTime() - today.getTime();
+        const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0) {
+          deadlineStatus = 'on_track';
+          daysRemaining = diffDays;
+        } else {
+          deadlineStatus = 'overdue';
+          daysOverdue = Math.abs(diffDays);
+        }
+      }
+
+      let parsedLabours: any[] = [];
+      let parsedMaterials: any[] = [];
+      let parsedContractors: any[] = [];
+      if (r.note && typeof r.note === 'string' && r.note.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(r.note);
+          if (Array.isArray(parsed.labours)) parsedLabours = parsed.labours;
+          if (Array.isArray(parsed.materials)) parsedMaterials = parsed.materials;
+          if (Array.isArray(parsed.contractors)) parsedContractors = parsed.contractors;
+        } catch (_e) {}
+      }
+
+      // If labours not in note, resolve from quotation_wbs_labour or planning_wbs_labour
+      if (parsedLabours.length === 0) {
+        const matchingQD = allQuotDisciplines.find((d: any) =>
+          d.id === r.quotation_discipline_id ||
+          (d.wbs_name && d.wbs_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase()) ||
+          (d.discipline_name && d.discipline_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase())
+        );
+        const matchingPW = allPlanWbs.find((pw: any) =>
+          (matchingQD && pw.quotation_discipline_id === matchingQD.id) ||
+          (pw.wbs_name && pw.wbs_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase())
+        );
+
+        let resolvedLabours: any[] = [];
+        if (matchingQD) {
+          resolvedLabours = allQuotLabours.filter((l: any) => l.quotation_discipline_id === matchingQD.id);
+        }
+        if (resolvedLabours.length === 0 && matchingPW) {
+          resolvedLabours = allPlanLabours.filter((l: any) => l.planning_wbs_id === matchingPW.id);
+        }
+        if (resolvedLabours.length === 0 && r.quotation_discipline_id) {
+          resolvedLabours = allQuotLabours.filter((l: any) => l.quotation_discipline_id === r.quotation_discipline_id);
+        }
+        if (resolvedLabours.length === 0 && rows.length === 1 && allQuotLabours.length > 0) {
+          resolvedLabours = allQuotLabours;
+        }
+
+        if (resolvedLabours.length > 0) {
+          parsedLabours = resolvedLabours.map((l: any, idx: number) => ({
+            id: l.id || `ql-${r.id}-${idx}`,
+            labour_id: l.labour_id || null,
+            labour_name: l.labour_name || 'General Labour',
+            labour_type: l.labour_type || 'Direct',
+            start_date: l.start_date ? String(l.start_date).substring(0, 10) : (r.start_date ? String(r.start_date).substring(0, 10) : ''),
+            end_date: l.end_date ? String(l.end_date).substring(0, 10) : (r.end_date ? String(r.end_date).substring(0, 10) : ''),
+            hours: Number(l.hours || 0),
+            rate: Number(l.rate || 0),
+            amount: Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))),
+            notes: l.notes || '',
+          }));
+        }
+      }
+
+      // If materials not in note, resolve from quotation_wbs_material or planning_wbs_material or project_materials
+      if (parsedMaterials.length === 0) {
+        const matchingQD = allQuotDisciplines.find((d: any) =>
+          d.id === r.quotation_discipline_id ||
+          (d.wbs_name && d.wbs_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase()) ||
+          (d.discipline_name && d.discipline_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase())
+        );
+        const matchingPW = allPlanWbs.find((pw: any) =>
+          (matchingQD && pw.quotation_discipline_id === matchingQD.id) ||
+          (pw.wbs_name && pw.wbs_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase())
+        );
+
+        let resolvedMaterials: any[] = [];
+        if (matchingQD) {
+          resolvedMaterials = allQuotMaterials.filter((m: any) => m.quotation_discipline_id === matchingQD.id);
+        }
+        if (resolvedMaterials.length === 0 && matchingPW) {
+          resolvedMaterials = allPlanMaterials.filter((m: any) => m.planning_wbs_id === matchingPW.id);
+        }
+        if (resolvedMaterials.length === 0 && r.quotation_discipline_id) {
+          resolvedMaterials = allQuotMaterials.filter((m: any) => m.quotation_discipline_id === r.quotation_discipline_id);
+        }
+        if (resolvedMaterials.length === 0 && rows.length === 1 && allQuotMaterials.length > 0) {
+          resolvedMaterials = allQuotMaterials;
+        }
+
+        if (resolvedMaterials.length > 0) {
+          parsedMaterials = resolvedMaterials.map((m: any, idx: number) => ({
+            id: m.id || `qm-${r.id}-${idx}`,
+            material_id: m.material_id || null,
+            material_name: m.material_name || 'Material Item',
+            unit: m.unit || 'Nos',
+            start_date: m.start_date ? String(m.start_date).substring(0, 10) : (r.start_date ? String(r.start_date).substring(0, 10) : ''),
+            end_date: m.end_date ? String(m.end_date).substring(0, 10) : (r.end_date ? String(r.end_date).substring(0, 10) : ''),
+            quantity: Number(m.quantity || 0),
+            rate: Number(m.rate || 0),
+            amount: Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))),
+            is_equipment: !!(m.is_equipment || (m.notes && m.notes.toLowerCase().includes('equipment'))),
+          }));
+        } else {
+          // Check project_materials
+          const pMatMatches = (allProjMaterials || []).filter((pm: any) =>
+            Number(pm.wbs_id) === Number(r.id) || Number(pm.wbs_id) === Number(r.wbs_id)
+          );
+          if (pMatMatches.length > 0) {
+            parsedMaterials = pMatMatches.map((pm: any, idx: number) => ({
+              id: pm.id || `pm-${r.id}-${idx}`,
+              material_id: pm.material_id || null,
+              material_name: pm.material_name || 'Material Item',
+              unit: pm.unit || 'Nos',
+              start_date: r.start_date ? String(r.start_date).substring(0, 10) : '',
+              end_date: r.end_date ? String(r.end_date).substring(0, 10) : '',
+              quantity: Number(pm.planned_quantity || 0),
+              rate: Number(pm.unit_rate || 0),
+              amount: Number(pm.planned_cost || (Number(pm.planned_quantity || 0) * Number(pm.unit_rate || 0))),
+              is_equipment: !!(pm.notes && pm.notes.toLowerCase().includes('equipment')),
+            }));
+          }
+        }
+      }
+
+      // If contractors not in note, resolve from quotation discipline description or planning description
+      if (parsedContractors.length === 0) {
+        const matchingQD = allQuotDisciplines.find((d: any) =>
+          d.id === r.quotation_discipline_id ||
+          (d.wbs_name && d.wbs_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase()) ||
+          (d.discipline_name && d.discipline_name.trim().toLowerCase() === r.wbs_name?.trim().toLowerCase())
+        );
+        if (matchingQD && matchingQD.description && typeof matchingQD.description === 'string' && matchingQD.description.startsWith('{')) {
+          try {
+            const parsedDesc = JSON.parse(matchingQD.description);
+            if (Array.isArray(parsedDesc.contractors)) parsedContractors = parsedDesc.contractors;
+          } catch (_e) {}
+        }
+      }
+
+      // Auto-cache back into project_wbs.note so future loads are instant
+      if ((parsedLabours.length > 0 || parsedMaterials.length > 0 || parsedContractors.length > 0) && (!r.note || !r.note.includes('labours'))) {
+        dbPool.execute(
+          `UPDATE project_wbs SET note = ? WHERE id = ? AND (note IS NULL OR note = '' OR note NOT LIKE '%labours%')`,
+          [
+            JSON.stringify({
+              note: r.note || '',
+              labours: parsedLabours,
+              materials: parsedMaterials,
+              contractors: parsedContractors,
+            }),
+            r.id
+          ]
+        ).catch(() => {});
+      }
 
       return {
         ...r,
         total_hours: plannedHrs,
         actual_hours: Math.round(actualHrs * 100) / 100,
         remaining_hours: Math.round(remainingHrs * 100) / 100,
+        extra_hours: Math.round(extraHours * 100) / 100,
+        low_hours: Math.round(lowHours * 100) / 100,
         completion_percentage: compPct,
         variance: Math.round(varianceHrs * 100) / 100,
+        total_tasks: totalTasks,
+        completed_tasks: completedTasks,
+        pending_tasks: pendingTasks,
+        avg_task_progress: avgTaskProgress,
+        deadline_status: deadlineStatus,
+        days_remaining: daysRemaining,
+        days_overdue: daysOverdue,
         actual_cost: Number(r.actual_cost || 0),
         actual_material_cost: Number(r.actual_material_cost || 0),
         actual_start_date: r.computed_actual_start_date || r.actual_start_date,
         actual_end_date: r.computed_actual_end_date || r.actual_end_date,
         status: statusStr,
+        labours: parsedLabours,
+        materials: parsedMaterials,
+        contractors: parsedContractors,
       } as ProjectWBSRow;
     });
   }
@@ -112,7 +394,11 @@ export class WbsRepository {
               COALESCE(pw.wbs_type, w.wbs_type, 'labour') AS wbs_type,
               COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id)), 0) +
               COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
-              COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost
+              COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
+              COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_tasks,
+              COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status = 'completed'), 0) AS completed_tasks,
+              COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status != 'completed'), 0) AS pending_tasks,
+              COALESCE((SELECT AVG(COALESCE(progress_percentage, 0)) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS avg_task_progress
        FROM project_wbs pw
        LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
        WHERE (pw.id = ? OR pw.wbs_id = ?) AND pw.deleted_at IS NULL
@@ -127,21 +413,82 @@ export class WbsRepository {
     const actualHrs = Math.max(loggedHrs, storedHrs);
     const remainingHrs = Math.max(plannedHrs - actualHrs, 0);
     const varianceHrs = actualHrs - plannedHrs;
-    const compPct = plannedHrs > 0 ? Math.min(Math.round((actualHrs / plannedHrs) * 10000) / 100, 100) : 0;
+
+    const totalTasks = Number(r.total_tasks || 0);
+    const completedTasks = Number(r.completed_tasks || 0);
+    const pendingTasks = Number(r.pending_tasks || 0);
+    const avgTaskProgress = Math.round(Number(r.avg_task_progress || 0) * 10) / 10;
+    const extraHours = Math.max(actualHrs - plannedHrs, 0);
+    const lowHours = Math.max(plannedHrs - actualHrs, 0);
+
+    let compPct = 0;
+    if (totalTasks > 0) {
+      if (completedTasks === totalTasks) compPct = 100;
+      else if (avgTaskProgress > 0) compPct = avgTaskProgress;
+      else compPct = Math.round((completedTasks / totalTasks) * 1000) / 10;
+    } else if (plannedHrs > 0) {
+      compPct = Math.min(Math.round((actualHrs / plannedHrs) * 1000) / 10, 100);
+    }
+
     let statusStr = 'Active';
-    if (actualHrs === 0) statusStr = 'Planned';
-    else if (actualHrs >= plannedHrs && plannedHrs > 0) statusStr = 'Completed';
+    if (compPct >= 100 || (totalTasks > 0 && completedTasks === totalTasks) || (actualHrs >= plannedHrs && plannedHrs > 0)) statusStr = 'Completed';
+    else if (actualHrs === 0 && completedTasks === 0) statusStr = 'Planned';
     else if (actualHrs > 0) statusStr = 'Active';
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let deadlineStatus: 'completed' | 'on_track' | 'overdue' | 'no_deadline' = 'no_deadline';
+    let daysRemaining = 0;
+    let daysOverdue = 0;
+    if (statusStr === 'Completed') {
+      deadlineStatus = 'completed';
+    } else if (r.end_date) {
+      const endDate = new Date(r.end_date);
+      endDate.setHours(0, 0, 0, 0);
+      const diffMs = endDate.getTime() - today.getTime();
+      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+      if (diffDays >= 0) {
+        deadlineStatus = 'on_track';
+        daysRemaining = diffDays;
+      } else {
+        deadlineStatus = 'overdue';
+        daysOverdue = Math.abs(diffDays);
+      }
+    }
+
+    let parsedLabours: any[] = [];
+    let parsedMaterials: any[] = [];
+    let parsedContractors: any[] = [];
+    if (r.note && typeof r.note === 'string' && r.note.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(r.note);
+        if (Array.isArray(parsed.labours)) parsedLabours = parsed.labours;
+        if (Array.isArray(parsed.materials)) parsedMaterials = parsed.materials;
+        if (Array.isArray(parsed.contractors)) parsedContractors = parsed.contractors;
+      } catch (_e) {}
+    }
 
     return {
       ...r,
       total_hours: plannedHrs,
       actual_hours: Math.round(actualHrs * 100) / 100,
       remaining_hours: Math.round(remainingHrs * 100) / 100,
+      extra_hours: Math.round(extraHours * 100) / 100,
+      low_hours: Math.round(lowHours * 100) / 100,
       completion_percentage: compPct,
       variance: Math.round(varianceHrs * 100) / 100,
+      total_tasks: totalTasks,
+      completed_tasks: completedTasks,
+      pending_tasks: pendingTasks,
+      avg_task_progress: avgTaskProgress,
+      deadline_status: deadlineStatus,
+      days_remaining: daysRemaining,
+      days_overdue: daysOverdue,
       actual_cost: Number(r.actual_cost || 0),
       status: statusStr,
+      labours: parsedLabours,
+      materials: parsedMaterials,
+      contractors: parsedContractors,
     } as ProjectWBSRow;
   }
 
@@ -327,5 +674,140 @@ export class WbsRepository {
       [deleted_by, id]
     );
     return result.affectedRows > 0;
+  }
+
+  async cascadeSchedule(
+    projectId: number,
+    options?: { sourceWbsId?: number; delayDays?: number }
+  ): Promise<{ affectedCount: number; updatedWbs: any[] }> {
+    const connection = await dbPool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      // Retrieve all active project WBS ordered by start_date ASC, id ASC
+      const [rows]: any = await connection.execute(
+        `SELECT id, wbs_name, start_date, end_date 
+         FROM project_wbs 
+         WHERE project_id = ? AND deleted_at IS NULL 
+         ORDER BY start_date ASC, id ASC`,
+        [projectId]
+      );
+
+      if (!rows || rows.length === 0) {
+        await connection.commit();
+        return { affectedCount: 0, updatedWbs: [] };
+      }
+
+      const { sourceWbsId, delayDays } = options || {};
+      const updatedWbs: any[] = [];
+
+      let startIndex = 0;
+      if (sourceWbsId) {
+        const foundIdx = rows.findIndex((r: any) => Number(r.id) === Number(sourceWbsId));
+        if (foundIdx !== -1) {
+          startIndex = foundIdx;
+        }
+      }
+
+      // If explicit delayDays is provided and sourceWbsId is given:
+      // Shift downstream WBS records and their child tasks by delayDays
+      if (delayDays && delayDays > 0 && sourceWbsId) {
+        for (let i = startIndex + 1; i < rows.length; i++) {
+          const item = rows[i];
+          if (!item.start_date) continue;
+
+          await connection.execute(
+            `UPDATE project_wbs 
+             SET start_date = DATE_ADD(start_date, INTERVAL ? DAY),
+                 end_date = DATE_ADD(end_date, INTERVAL ? DAY)
+             WHERE id = ?`,
+            [delayDays, delayDays, item.id]
+          );
+
+          await connection.execute(
+            `UPDATE tasks 
+             SET start_date = DATE_ADD(start_date, INTERVAL ? DAY),
+                 target_date = DATE_ADD(target_date, INTERVAL ? DAY)
+             WHERE project_id = ? AND (wbs_id = ? OR wbs_id = (SELECT wbs_id FROM project_wbs WHERE id = ?)) AND is_deleted = 0`,
+            [delayDays, delayDays, projectId, item.id, item.id]
+          );
+
+          updatedWbs.push({ id: item.id, wbs_name: item.wbs_name, shifted_days: delayDays });
+        }
+      } else {
+        // Sequential Auto-Align:
+        // Ensure every subsequent WBS starts after the previous WBS finishes
+        let prevEnd: Date | null = null;
+        if (startIndex > 0 && rows[startIndex - 1].end_date) {
+          prevEnd = new Date(rows[startIndex - 1].end_date);
+        }
+
+        for (let i = startIndex; i < rows.length; i++) {
+          const item = rows[i];
+          if (!item.start_date || !item.end_date) continue;
+
+          let itemStart = new Date(item.start_date);
+          let itemEnd = new Date(item.end_date);
+          const durationDays = Math.max(Math.round((itemEnd.getTime() - itemStart.getTime()) / (1000 * 60 * 60 * 24)), 0);
+
+          if (prevEnd && i > startIndex) {
+            // Next WBS should start on the day after previous finishes
+            const desiredStart = new Date(prevEnd.getTime() + 24 * 60 * 60 * 1000);
+            if (desiredStart.getTime() > itemStart.getTime()) {
+              const shiftDays = Math.round((desiredStart.getTime() - itemStart.getTime()) / (1000 * 60 * 60 * 24));
+              const newStartStr = desiredStart.toISOString().substring(0, 10);
+              const newEndDate = new Date(desiredStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
+              const newEndStr = newEndDate.toISOString().substring(0, 10);
+
+              await connection.execute(
+                `UPDATE project_wbs SET start_date = ?, end_date = ? WHERE id = ?`,
+                [newStartStr, newEndStr, item.id]
+              );
+
+              await connection.execute(
+                `UPDATE tasks 
+                 SET start_date = DATE_ADD(start_date, INTERVAL ? DAY),
+                     target_date = DATE_ADD(target_date, INTERVAL ? DAY)
+                 WHERE project_id = ? AND (wbs_id = ? OR wbs_id = (SELECT wbs_id FROM project_wbs WHERE id = ?)) AND is_deleted = 0`,
+                [shiftDays, shiftDays, projectId, item.id, item.id]
+              );
+
+              updatedWbs.push({
+                id: item.id,
+                wbs_name: item.wbs_name,
+                new_start: newStartStr,
+                new_end: newEndStr,
+                shifted_days: shiftDays,
+              });
+
+              itemEnd = newEndDate;
+            }
+          }
+          prevEnd = itemEnd;
+        }
+      }
+
+      // Reconcile project overall end date if final WBS exceeds current project end date
+      const [maxWbsEnd]: any = await connection.execute(
+        `SELECT MAX(end_date) as max_end FROM project_wbs WHERE project_id = ? AND deleted_at IS NULL`,
+        [projectId]
+      );
+      if (maxWbsEnd[0]?.max_end) {
+        await connection.execute(
+          `UPDATE projects 
+           SET end_date = GREATEST(COALESCE(end_date, ?), ?) 
+           WHERE project_id = ?`,
+          [maxWbsEnd[0].max_end, maxWbsEnd[0].max_end, projectId]
+        );
+      }
+
+      await connection.commit();
+      return { affectedCount: updatedWbs.length, updatedWbs };
+    } catch (err) {
+      await connection.rollback();
+      throw err;
+    } finally {
+      connection.release();
+    }
   }
 }

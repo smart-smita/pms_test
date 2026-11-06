@@ -30,7 +30,9 @@ const wbsAllocationSchema = z.object({
   end_date: z.string().optional().nullable(),
   total_hours: preprocessNumber(0),
   note: z.string().optional().nullable(),
-  is_custom: z.any().optional().nullable()
+  is_custom: z.any().optional().nullable(),
+  labours: z.array(z.any()).optional().nullable(),
+  materials: z.array(z.any()).optional().nullable()
 });
 
 export const createProjectSchema = z.object({

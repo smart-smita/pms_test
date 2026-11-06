@@ -15,6 +15,17 @@ export class MasterController {
     }
   };
 
+  // ── States / Provinces ───────────────────────────────────────────────────
+  getStates = async (req: Request, res: Response) => {
+    try {
+      const countryId = req.query.country_id ? Number(req.query.country_id) : undefined;
+      const data = await this.svc.getStates(countryId);
+      return sendSuccess(res, 'States retrieved', data);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
   // ── Nationalities ─────────────────────────────────────────────────────────
   getNationalities = async (req: Request, res: Response) => {
     try {

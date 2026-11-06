@@ -113,6 +113,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
   const [balances, setBalances] = useState<any[]>([]);
   const [ledger, setLedger] = useState<any[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('');
+  const [selectedStockProjectId, setSelectedStockProjectId] = useState<string>('');
   const [stockSearch, setStockSearch] = useState<string>('');
   const [isLoadingStock, setIsLoadingStock] = useState<boolean>(false);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState<boolean>(false);
@@ -258,7 +259,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
     fetchGrns();
   }, []);
 
-  // Re-fetch tab data when activeTab or store filter changes
+  // Re-fetch tab data when activeTab, store or project filter changes
   useEffect(() => {
     if (activeTab === 'stock') fetchStockData();
     if (activeTab === 'grn') {
@@ -267,7 +268,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
     }
     if (activeTab === 'po') fetchPos();
     if (activeTab === 'issues') fetchIssues();
-  }, [activeTab, selectedStoreId]);
+  }, [activeTab, selectedStoreId, selectedStockProjectId]);
 
   const fetchMasters = async () => {
     try {
@@ -291,6 +292,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
     try {
       let url = '/procurement/stock/balances?';
       if (selectedStoreId) url += `store_id=${selectedStoreId}&`;
+      if (selectedStockProjectId) url += `project_id=${selectedStockProjectId}&`;
       if (stockSearch) url += `search=${encodeURIComponent(stockSearch)}&`;
 
       const [balRes, ledgerRes] = await Promise.all([
@@ -382,13 +384,19 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
           unit_rate: Number(i.unit_rate || 0),
         }));
 
-        setGrnForm((prev) => ({
-          ...prev,
-          po_id: poId,
-          project_id: String(poData.project_id || prev.project_id),
-          vendor_id: String(poData.vendor_id || prev.vendor_id),
-          items: items.length > 0 ? items : prev.items,
-        }));
+        setGrnForm((prev) => {
+          const targetProjId = poData.project_id || prev.project_id;
+          const matchingStore = stores.find((s) => String(s.project_id) === String(targetProjId));
+
+          return {
+            ...prev,
+            po_id: poId,
+            project_id: String(targetProjId || ''),
+            vendor_id: String(poData.vendor_id || prev.vendor_id),
+            store_id: matchingStore ? String(matchingStore.store_id) : prev.store_id,
+            items: items.length > 0 ? items : prev.items,
+          };
+        });
       }
     } catch (e: any) {
       showError(e.message || 'Failed to load PO receivable lines');
@@ -965,6 +973,34 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
     },
     { header: 'Store', accessor: 'store_name', sortable: true },
     {
+      header: 'Project / Site',
+      accessor: 'project_name',
+      sortable: true,
+      render: (b) => (
+        b.project_name ? (
+          <span
+            style={{
+              padding: '0.2rem 0.55rem',
+              borderRadius: '6px',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              background: 'rgba(99, 102, 241, 0.12)',
+              color: '#818cf8',
+              border: '1px solid rgba(99, 102, 241, 0.25)',
+              display: 'inline-block',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {b.project_name}
+          </span>
+        ) : (
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+            Central Stock
+          </span>
+        )
+      ),
+    },
+    {
       header: 'On-Hand',
       accessor: 'on_hand_qty',
       sortable: true,
@@ -1018,8 +1054,8 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
             l.qty_in > 0
               ? 'success'
               : l.txn_type === 'reversal' || l.txn_type === 'damage'
-              ? 'danger'
-              : 'info'
+                ? 'danger'
+                : 'info'
           }
         >
           {String(l.txn_type).toUpperCase()}
@@ -1104,10 +1140,10 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
             g.status === 'posted'
               ? 'success'
               : g.status === 'reversed'
-              ? 'info'
-              : g.status === 'cancelled'
-              ? 'danger'
-              : 'warning'
+                ? 'info'
+                : g.status === 'cancelled'
+                  ? 'danger'
+                  : 'warning'
           }
         >
           {String(g.status).toUpperCase()}
@@ -1143,10 +1179,10 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
             p.status === 'completed'
               ? 'success'
               : p.status === 'partially_received'
-              ? 'info'
-              : p.status === 'cancelled'
-              ? 'danger'
-              : 'warning'
+                ? 'info'
+                : p.status === 'cancelled'
+                  ? 'danger'
+                  : 'warning'
           }
         >
           {String(p.status).toUpperCase()}
@@ -1512,10 +1548,10 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <select
-                value={selectedStoreId}
-                onChange={(e) => setSelectedStoreId(e.target.value)}
+                value={selectedStockProjectId}
+                onChange={(e) => setSelectedStockProjectId(e.target.value)}
                 className="form-select"
                 style={{
                   padding: '0.5rem 1rem',
@@ -1527,10 +1563,32 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
                   minWidth: '220px',
                 }}
               >
+                <option value="">All Projects / Sites</option>
+                {projects.map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.project_name} ({p.project_code || 'PRJ'})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedStoreId}
+                onChange={(e) => setSelectedStoreId(e.target.value)}
+                className="form-select"
+                style={{
+                  padding: '0.5rem 1rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  fontWeight: 500,
+                  minWidth: '240px',
+                }}
+              >
                 <option value="">All Physical Stores</option>
                 {stores.map((s) => (
                   <option key={s.store_id} value={s.store_id}>
-                    {s.store_name} ({s.location || 'Central'})
+                    {s.store_name} {s.project_name ? `(Project: ${s.project_name})` : `(${s.location || 'Central'})`}
                   </option>
                 ))}
               </select>
@@ -2452,7 +2510,15 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
               </label>
               <select
                 value={grnForm.project_id}
-                onChange={(e) => setGrnForm({ ...grnForm, project_id: e.target.value })}
+                onChange={(e) => {
+                  const pId = e.target.value;
+                  const matchingStore = stores.find((s) => String(s.project_id) === String(pId));
+                  setGrnForm((prev) => ({
+                    ...prev,
+                    project_id: pId,
+                    store_id: matchingStore ? String(matchingStore.store_id) : prev.store_id,
+                  }));
+                }}
                 required
                 style={{
                   width: '100%',
@@ -2491,7 +2557,7 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
               >
                 {stores.map((s) => (
                   <option key={s.store_id} value={s.store_id}>
-                    {s.store_name} ({s.location || 'Site'})
+                    {s.store_name} {s.project_name ? `• [${s.project_name}]` : `• [${s.location || 'Central'}]`}
                   </option>
                 ))}
               </select>
@@ -2703,9 +2769,11 @@ export const ProcurementHub: React.FC<ProcurementHubProps> = ({ initialTab = 'st
               value={issueForm.project_id}
               onChange={(e) => {
                 const pId = e.target.value;
-                setIssueForm({ ...issueForm, project_id: pId, wbs_id: '' });
+                const matchingStore = stores.find((s) => String(s.project_id) === String(pId));
+                const targetStoreId = matchingStore ? String(matchingStore.store_id) : issueForm.store_id;
+                setIssueForm({ ...issueForm, project_id: pId, wbs_id: '', store_id: targetStoreId });
                 handleFetchProjectWbs(pId);
-                fetchIssueContext(pId, issueForm.wbs_id, issueForm.material_id, issueForm.store_id);
+                fetchIssueContext(pId, '', issueForm.material_id, targetStoreId);
               }}
               required
               style={{

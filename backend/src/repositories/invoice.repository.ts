@@ -95,7 +95,7 @@ export interface InvoiceItemRow {
   amount: number;
   cost_amount?: number;
   is_extra_work: boolean | number;
-  item_type?: 'labour' | 'material' | 'other';
+  item_type?: 'labour' | 'material' | 'equipment' | 'other';
   project_wbs_id?: number | null;
   task_id?: number | null;
   quotation_wbs_material_id?: number | null;
@@ -307,7 +307,7 @@ export class InvoiceRepository {
        FROM invoice_items ii
        LEFT JOIN disciplines d ON ii.discipline_id = d.discipline_id
        LEFT JOIN tasks t ON ii.task_id = t.task_id
-       LEFT JOIN project_wbs pw ON ii.project_wbs_id = pw.wbs_id
+       LEFT JOIN project_wbs pw ON (ii.project_wbs_id = pw.id OR ii.project_wbs_id = pw.wbs_id)
        WHERE ii.invoice_id = ?
        ORDER BY ii.item_id ASC`,
       [id]
@@ -622,12 +622,56 @@ export class InvoiceRepository {
       );
     }
 
+    // 3. Task Management direct material and equipment consumption: task_used_materials
+    let taskMaterialRows: any[] = [];
+    try {
+      const [tumRows] = await dbPool.query<RowDataPacket[]>(
+        `SELECT 
+           tum.id AS task_material_id,
+           tum.task_id,
+           COALESCE(t.task_name, 'Task Site Material / Equipment') AS task_name,
+           tum.wbs_id AS project_wbs_id,
+           COALESCE(pw.quotation_discipline_id, NULL) AS discipline_id,
+           COALESCE(pw.wbs_name, 'General') AS wbs_name,
+           tum.material_id,
+           tum.material_name,
+           tum.quantity,
+           COALESCE(tum.unit, 'Nos') AS unit,
+           tum.rate,
+           tum.rate AS cost_rate,
+           COALESCE(tum.amount, ROUND(tum.quantity * tum.rate, 2), 0.00) AS amount,
+           COALESCE(tum.amount, ROUND(tum.quantity * tum.rate, 2), 0.00) AS cost_amount,
+           DATE_FORMAT(tum.used_date, '%Y-%m-%d') AS used_date,
+           tum.notes,
+           NULL AS quotation_wbs_material_id,
+           NULL AS project_material_id
+         FROM task_used_materials tum
+         LEFT JOIN tasks t ON tum.task_id = t.task_id
+         LEFT JOIN project_wbs pw ON (tum.wbs_id = pw.id OR (tum.wbs_id = pw.wbs_id AND pw.project_id = tum.project_id AND pw.deleted_at IS NULL))
+         WHERE tum.project_id = ?
+         ORDER BY tum.used_date ASC, tum.id ASC`,
+        [projectId]
+      );
+      taskMaterialRows = tumRows as any[];
+    } catch (_e) {}
+
+    // Combine material consumptions: merge any task_used_materials that aren't already represented in stock_ledger
+    const allMaterialRows: any[] = [...(materialRows as any[])];
+    for (const tm of taskMaterialRows) {
+      const existsInStock = allMaterialRows.some(
+        (sm) => sm.task_id === tm.task_id && sm.material_id === tm.material_id && Number(sm.quantity) === Number(tm.quantity)
+      );
+      if (!existsInStock) {
+        allMaterialRows.push(tm);
+      }
+    }
+
     const totalLabour = allLabourRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
-    const totalMaterial = (materialRows as any[]).reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const totalMaterial = allMaterialRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
 
     return {
       labour_items: allLabourRows,
-      material_items: materialRows as any[],
+      material_items: allMaterialRows,
       total_labour_amount: totalLabour,
       total_material_amount: totalMaterial,
       total_cost: totalLabour + totalMaterial

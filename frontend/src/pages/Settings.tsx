@@ -7,6 +7,8 @@ import { Save, Key, User as UserIcon, Sliders, Building2, Globe, FileText } from
 import { showSuccess, showError } from '../utils/toast';
 import { parseApiErrors } from '../services/api';
 import { WorkCategorySettings } from './WorkCategorySettings';
+import { CountrySelect } from '../components/common/i18n';
+import { getCountryConfig, CountryConfig } from '../utils/countryConfig';
 
 interface SettingsProps {
   initialTab?: 'profile' | 'security' | 'project-config' | 'company';
@@ -25,6 +27,7 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
   const [confirmPassword, setConfirmPassword] = useState('');
 
   // Company Profile State
+  const [companyCountryConfig, setCompanyCountryConfig] = useState<CountryConfig>(getCountryConfig('IN'));
   const [companyData, setCompanyData] = useState({
     company_name: '',
     legal_name: '',
@@ -38,6 +41,7 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
     state: '',
     pincode: '',
     country: 'India',
+    country_code: 'IN',
     currency_code: 'INR',
     financial_year_start: '04-01',
     date_format: 'DD/MM/YYYY',
@@ -57,11 +61,24 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
       apiRequest<Record<string, string>>('/settings/company').then(res => {
         if (res.success && res.data) {
           setCompanyData(prev => ({ ...prev, ...res.data }));
+          const cCode = res.data.country_code || (res.data.country === 'India' ? 'IN' : 'IN');
+          setCompanyCountryConfig(getCountryConfig(cCode));
         }
         setIsLoadingCompany(false);
       });
     }
   }, [isAdmin]);
+
+  const handleCompanyCountryChange = (code: string, config: CountryConfig) => {
+    setCompanyCountryConfig(config);
+    setCompanyData(prev => ({
+      ...prev,
+      country: config.country_name,
+      country_code: code,
+      currency_code: config.currency_code,
+      date_format: config.date_format,
+    }));
+  };
 
   const handleUpdateCompany = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,6 +261,14 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
                   <FileText size={16} color="#6366f1" /> 1. Corporate Identity & Tax Registrations
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <CountrySelect
+                      value={companyData.country_code}
+                      onChange={handleCompanyCountryChange}
+                      label="Base Headquarters Country"
+                      required
+                    />
+                  </div>
                   <FormInput
                     label="Trading / Brand Name"
                     value={companyData.company_name}
@@ -259,24 +284,24 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
                     required
                   />
                   <FormInput
-                    label="GSTIN Number (Statutory GST)"
+                    label={`${companyCountryConfig.tax_id_label} (Statutory)`}
                     value={companyData.gst_number}
                     onChange={(e) => setCompanyData({ ...companyData, gst_number: e.target.value.toUpperCase() })}
-                    placeholder="15-digit GSTIN (e.g. 27AAACH1234F1Z5)"
+                    placeholder={companyCountryConfig.tax_id_placeholder}
                     required
                   />
                   <FormInput
-                    label="Corporate PAN"
+                    label={companyCountryConfig.business_reg_label}
                     value={companyData.pan_number}
                     onChange={(e) => setCompanyData({ ...companyData, pan_number: e.target.value.toUpperCase() })}
-                    placeholder="10-digit PAN (e.g. AAACH1234F)"
+                    placeholder={companyCountryConfig.business_reg_placeholder}
                     required
                   />
                   <FormInput
-                    label="Corporate Identity Number (CIN)"
+                    label="Corporate Registration / CIN"
                     value={companyData.cin_number}
                     onChange={(e) => setCompanyData({ ...companyData, cin_number: e.target.value.toUpperCase() })}
-                    placeholder="21-digit CIN (e.g. U45200MH2020PTC123456)"
+                    placeholder={companyCountryConfig.country_code === 'IN' ? '21-digit CIN (e.g. U45200MH2020PTC123456)' : 'Official Registry Number'}
                   />
                 </div>
               </div>
@@ -299,7 +324,7 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
                     label="Corporate Phone"
                     value={companyData.phone}
                     onChange={(e) => setCompanyData({ ...companyData, phone: e.target.value })}
-                    placeholder="+91 22 2876 5432"
+                    placeholder={companyCountryConfig.phone_code + ' ...'}
                     required
                   />
                   <FormInput
@@ -310,24 +335,24 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab = 'company' }) =>
                     required
                   />
                   <FormInput
-                    label="City"
+                    label="City / Town"
                     value={companyData.city}
                     onChange={(e) => setCompanyData({ ...companyData, city: e.target.value })}
-                    placeholder="e.g. Mumbai"
+                    placeholder="City name"
                     required
                   />
                   <FormInput
-                    label="State"
+                    label={companyCountryConfig.state_label}
                     value={companyData.state}
                     onChange={(e) => setCompanyData({ ...companyData, state: e.target.value })}
-                    placeholder="e.g. Maharashtra"
+                    placeholder={companyCountryConfig.state_label}
                     required
                   />
                   <FormInput
-                    label="Postal Code (PIN)"
+                    label={companyCountryConfig.postal_code_label}
                     value={companyData.pincode}
                     onChange={(e) => setCompanyData({ ...companyData, pincode: e.target.value })}
-                    placeholder="e.g. 400051"
+                    placeholder={companyCountryConfig.postal_code_placeholder}
                     required
                   />
                 </div>

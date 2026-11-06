@@ -35,7 +35,10 @@ export interface Labour {
   labour_id: number;
   name: string;
   contact_number: string | null;
+  phone_country_code?: string | null;
   aadhar_id: string | null;
+  national_id_type?: string | null;
+  national_id_value?: string | null;
   labour_type: 'contractor' | 'direct_labour';
   contractor_id?: number | null;
   contractor_name?: string | null;
@@ -45,6 +48,8 @@ export interface Labour {
   nationality_name?: string | null;
   country_id?: number | null;
   country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
   emreads_id?: string | null;
   email?: string | null;
   status?: 'active' | 'inactive';
@@ -349,14 +354,15 @@ export const Labours: React.FC<LaboursProps> = ({
     const nameClean = labourForm.name.trim();
     const contactClean = labourForm.contact_number.trim();
     const aadharClean = labourForm.aadhar_id.trim();
+    const isIndia = !labourForm.country_id || Number(labourForm.country_id) === 1;
 
     // Build inline errors
     const errors: Record<string, string> = {};
 
     if (!validateBasicTab()) return;
 
-    if (aadharClean && !/^\d{12}$/.test(aadharClean))
-      errors.aadhar_id = 'Aadhaar ID must be exactly 12 digits.';
+    if (aadharClean && isIndia && !/^\d{12}$/.test(aadharClean))
+      errors.aadhar_id = 'Aadhaar ID must be exactly 12 digits for Indian workers.';
 
     if (
       labourForm.passport_issue_date &&
@@ -387,9 +393,11 @@ export const Labours: React.FC<LaboursProps> = ({
         email: labourForm.email.trim(),
         contact_number: contactClean,
         aadhar_id: aadharClean || null,
+        national_id_type: isIndia ? 'Aadhaar' : 'National ID',
+        national_id_value: aadharClean || null,
         labour_type: labourForm.labour_type,
         contractor_id: labourForm.contractor_id ? Number(labourForm.contractor_id) : null,
-        country_id: labourForm.country_id ? Number(labourForm.country_id) : null,
+        country_id: labourForm.country_id ? Number(labourForm.country_id) : 1,
         nationality_id: labourForm.nationality_id ? Number(labourForm.nationality_id) : null,
         assigned_project_id: labourForm.assigned_project_id ? Number(labourForm.assigned_project_id) : null,
         emreads_id: labourForm.emreads_id?.trim() || null,
@@ -1160,17 +1168,32 @@ export const Labours: React.FC<LaboursProps> = ({
                   </div>
 
                   <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">National ID / Aadhaar ID (Optional)</label>
+                    <label className="form-label">
+                      {!labourForm.country_id || Number(labourForm.country_id) === 1
+                        ? 'Aadhaar ID (India 12-digit - Optional)'
+                        : 'National ID / Civil ID / Resident ID (Optional)'}
+                    </label>
                     <input
                       type="text"
-                      maxLength={12}
-                      placeholder="12-digit Aadhaar (e.g. 123456789012)"
+                      maxLength={!labourForm.country_id || Number(labourForm.country_id) === 1 ? 12 : 30}
+                      placeholder={
+                        !labourForm.country_id || Number(labourForm.country_id) === 1
+                          ? '12-digit Aadhaar (e.g. 123456789012)'
+                          : 'National ID / SSN / Civil ID'
+                      }
                       value={labourForm.aadhar_id}
-                      onChange={(e) => { setLabourForm({ ...labourForm, aadhar_id: e.target.value.replace(/\D/g, '') }); clearFieldError('aadhar_id'); }}
+                      onChange={(e) => {
+                        const val = !labourForm.country_id || Number(labourForm.country_id) === 1
+                          ? e.target.value.replace(/\D/g, '')
+                          : e.target.value;
+                        setLabourForm({ ...labourForm, aadhar_id: val });
+                        clearFieldError('aadhar_id');
+                      }}
                       onBlur={() => {
                         const v = labourForm.aadhar_id.trim();
-                        if (v && !/^\d{12}$/.test(v))
-                          setFormErrors((prev) => ({ ...prev, aadhar_id: 'Aadhaar ID must be exactly 12 digits.' }));
+                        const isInd = !labourForm.country_id || Number(labourForm.country_id) === 1;
+                        if (v && isInd && !/^\d{12}$/.test(v))
+                          setFormErrors((prev) => ({ ...prev, aadhar_id: 'Aadhaar ID must be exactly 12 digits for Indian workers.' }));
                         else clearFieldError('aadhar_id');
                       }}
                       className="form-input"

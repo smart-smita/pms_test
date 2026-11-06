@@ -59,7 +59,10 @@ export class LabourService {
     data: {
       name: string;
       contact_number?: string | null;
+      phone_country_code?: string | null;
       aadhar_id?: string | null;
+      national_id_type?: string | null;
+      national_id_value?: string | null;
       labour_type?: 'contractor' | 'direct_labour';
       contractor_id?: number | null;
       assigned_project_id?: number | null;
@@ -129,15 +132,18 @@ export class LabourService {
       }
     }
 
-    // Clean & validate Aadhaar (optional, but 12 digits if provided)
-    const cleanAadhar = data.aadhar_id ? data.aadhar_id.trim() : null;
-    if (cleanAadhar) {
-      if (!/^\d{12}$/.test(cleanAadhar)) {
-        throw new Error('Aadhaar ID must be exactly 12 digits.');
+    // Clean & validate National ID / Aadhaar
+    const rawNationalId = data.national_id_value || data.aadhar_id;
+    const cleanNationalId = rawNationalId ? rawNationalId.trim() : null;
+    const isIndia = !data.country_id || Number(data.country_id) === 1;
+
+    if (cleanNationalId) {
+      if (isIndia && !/^\d{12}$/.test(cleanNationalId)) {
+        throw new Error('Aadhaar ID must be exactly 12 digits for Indian workers.');
       }
-      const existingAadhar = await this.labourRepo.findByAadhar(cleanAadhar);
+      const existingAadhar = await this.labourRepo.findByAadhar(cleanNationalId);
       if (existingAadhar) {
-        const err: any = new Error(`Labour with Aadhaar ID '${cleanAadhar}' already exists (${existingAadhar.name}).`);
+        const err: any = new Error(`Labour with ID '${cleanNationalId}' already exists (${existingAadhar.name}).`);
         err.existingLabour = existingAadhar;
         err.statusCode = 409;
         throw err;
@@ -160,12 +166,15 @@ export class LabourService {
     const labourId = await this.labourRepo.create({
       name: data.name.trim(),
       contact_number: cleanContact,
-      aadhar_id: cleanAadhar,
+      phone_country_code: data.phone_country_code || (isIndia ? '+91' : '+1'),
+      aadhar_id: cleanNationalId,
+      national_id_type: data.national_id_type || (isIndia ? 'Aadhaar' : 'National ID'),
+      national_id_value: cleanNationalId,
       labour_type: data.labour_type || 'direct_labour',
       contractor_id: data.contractor_id ? Number(data.contractor_id) : null,
       assigned_project_id: data.assigned_project_id ? Number(data.assigned_project_id) : null,
       nationality_id: data.nationality_id ? Number(data.nationality_id) : null,
-      country_id: data.country_id ? Number(data.country_id) : null,
+      country_id: data.country_id ? Number(data.country_id) : 1,
       emreads_id: cleanEmreads,
       email: data.email ? data.email.trim() : null,
       status: data.status || 'active',
@@ -265,7 +274,10 @@ export class LabourService {
     data: {
       name?: string;
       contact_number?: string | null;
+      phone_country_code?: string | null;
       aadhar_id?: string | null;
+      national_id_type?: string | null;
+      national_id_value?: string | null;
       labour_type?: 'contractor' | 'direct_labour';
       contractor_id?: number | null;
       assigned_project_id?: number | null;
@@ -301,16 +313,20 @@ export class LabourService {
       }
     }
 
-    let cleanAadhar: string | null | undefined = undefined;
-    if (data.aadhar_id !== undefined) {
-      cleanAadhar = data.aadhar_id ? data.aadhar_id.trim() : null;
-      if (cleanAadhar) {
-        if (!/^\d{12}$/.test(cleanAadhar)) {
-          throw new Error('Aadhaar ID must be exactly 12 digits.');
+    let cleanNationalId: string | null | undefined = undefined;
+    const rawNationalId = data.national_id_value !== undefined ? data.national_id_value : data.aadhar_id;
+    if (rawNationalId !== undefined) {
+      cleanNationalId = rawNationalId ? rawNationalId.trim() : null;
+      const targetCountryId = data.country_id !== undefined ? data.country_id : labour.country_id;
+      const isIndia = !targetCountryId || Number(targetCountryId) === 1;
+
+      if (cleanNationalId) {
+        if (isIndia && !/^\d{12}$/.test(cleanNationalId)) {
+          throw new Error('Aadhaar ID must be exactly 12 digits for Indian workers.');
         }
-        const existingAadhar = await this.labourRepo.findByAadhar(cleanAadhar, id);
+        const existingAadhar = await this.labourRepo.findByAadhar(cleanNationalId, id);
         if (existingAadhar) {
-          const err: any = new Error(`Another labour with Aadhaar ID '${cleanAadhar}' already exists (${existingAadhar.name}).`);
+          const err: any = new Error(`Another labour with ID '${cleanNationalId}' already exists (${existingAadhar.name}).`);
           err.existingLabour = existingAadhar;
           err.statusCode = 409;
           throw err;
@@ -335,7 +351,7 @@ export class LabourService {
     await this.labourRepo.update(id, {
       ...data,
       ...(cleanContact !== undefined ? { contact_number: cleanContact } : {}),
-      ...(cleanAadhar !== undefined ? { aadhar_id: cleanAadhar } : {}),
+      ...(cleanNationalId !== undefined ? { aadhar_id: cleanNationalId, national_id_value: cleanNationalId } : {}),
       ...(cleanEmreads !== undefined ? { emreads_id: cleanEmreads } : {}),
     });
 

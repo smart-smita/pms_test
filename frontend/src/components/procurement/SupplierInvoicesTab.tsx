@@ -62,6 +62,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
 
   // Selected Vendor Profile in Form
   const [selectedVendorProfile, setSelectedVendorProfile] = useState<any | null>(null);
+  const [availableWbsList, setAvailableWbsList] = useState<any[]>([]);
 
   // Invoice Form State
   const [formState, setFormState] = useState<{
@@ -74,13 +75,21 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
     project_name: string;
     wbs_id: string;
     wbs_name: string;
+    project_taxes?: Array<{
+      tax_id: number;
+      tax_name: string;
+      tax_code: string;
+      tax_type: string;
+      tax_percentage: number;
+    }>;
+    project_total_tax_percentage?: number;
     invoice_number: string;
     reference_number: string;
     invoice_date: string;
     due_date: string;
     payment_terms: string;
     currency: string;
-    tax_type: 'AUTO' | 'CGST_SGST' | 'IGST';
+    tax_type: 'AUTO' | 'CGST_SGST' | 'IGST' | 'VAT' | 'SALES_TAX' | 'EXEMPT';
     other_charges: number;
     notes: string;
     terms_conditions: string;
@@ -113,6 +122,8 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
     project_name: '',
     wbs_id: '',
     wbs_name: '',
+    project_taxes: [],
+    project_total_tax_percentage: 18,
     invoice_number: '',
     reference_number: '',
     invoice_date: new Date().toISOString().slice(0, 10),
@@ -304,6 +315,78 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
     fetchPurchaseOrders(String(v.vendor_id));
   };
 
+  // Fetch WBS list for a project
+  const fetchProjectWbsList = async (projectId: string | number) => {
+    try {
+      const res = await apiRequest<any[]>(`/projects/${projectId}/wbs`);
+      if (res.success && res.data) {
+        setAvailableWbsList(res.data);
+      }
+    } catch (err: any) {
+      console.warn('Failed to load project WBS:', err.message);
+      setAvailableWbsList([]);
+    }
+  };
+
+  // Handle Project Change in Form
+  const handleProjectChange = async (projectId: string) => {
+    const selectedProj = projects.find((p) => String(p.project_id) === projectId);
+    if (!selectedProj) {
+      setFormState((prev) => ({
+        ...prev,
+        project_id: '',
+        project_name: '',
+        wbs_id: '',
+        wbs_name: '',
+        project_taxes: [],
+        project_total_tax_percentage: 18,
+      }));
+      setAvailableWbsList([]);
+      return;
+    }
+
+    let projectTaxes: any[] = [];
+    let taxRate = 18;
+    try {
+      const taxRes = await apiRequest<any>(`/procurement/supplier-invoices/project-taxes/${projectId}`);
+      if (taxRes.success && taxRes.data) {
+        projectTaxes = taxRes.data.taxes || [];
+        taxRate = Number(taxRes.data.total_tax_percentage || 18);
+      }
+    } catch (err: any) {
+      console.warn('Failed to fetch project taxes:', err.message);
+    }
+
+    fetchProjectWbsList(projectId);
+
+    setFormState((prev) => {
+      const updatedItems = prev.items.map((it) => ({
+        ...it,
+        tax_percentage: taxRate,
+      }));
+      const next = {
+        ...prev,
+        project_id: projectId,
+        project_name: selectedProj.project_name || '',
+        project_taxes: projectTaxes,
+        project_total_tax_percentage: taxRate,
+        items: updatedItems,
+      };
+      triggerCalculation(next);
+      return next;
+    });
+  };
+
+  // Handle WBS Change in Form
+  const handleWbsChange = (wbsId: string) => {
+    const foundWbs = availableWbsList.find((w) => String(w.id || w.wbs_id) === wbsId);
+    setFormState((prev) => ({
+      ...prev,
+      wbs_id: wbsId,
+      wbs_name: foundWbs ? (foundWbs.wbs_name || foundWbs.name) : 'General',
+    }));
+  };
+
   // Handle PO Selection in Form
   const handlePoSelect = async (poId: string) => {
     if (!poId) {
@@ -321,6 +404,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
       const res = await apiRequest<any>(`/procurement/supplier-invoices/po-details/${poId}`);
       if (res.success && res.data) {
         const po = res.data;
+        const projectTaxRate = Number(po.project_total_tax_percentage || 18);
         const initialItems = (po.items || []).map((it: any) => ({
           material_id: it.material_id,
           material_code: it.material_code || '',
@@ -331,7 +415,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
           unit: it.unit || 'Nos',
           rate: Number(it.unit_rate || 0),
           discount_amount: Number(it.discount_amount || 0),
-          tax_percentage: Number(it.tax_percentage || 18),
+          tax_percentage: Number(it.tax_percentage || projectTaxRate),
         }));
 
         setFormState((prev) => {
@@ -343,11 +427,17 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
             project_name: po.project_name || '',
             wbs_id: String(po.wbs_id || 1),
             wbs_name: po.wbs_name || 'General Procurement',
+            project_taxes: po.project_taxes || [],
+            project_total_tax_percentage: projectTaxRate,
             items: initialItems,
           };
           triggerCalculation(next);
           return next;
         });
+
+        if (po.project_id) {
+          fetchProjectWbsList(po.project_id);
+        }
       }
     } catch (err: any) {
       showError(err.message || 'Failed to fetch PO details');
@@ -391,6 +481,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
 
   // Add Empty Line Item
   const handleAddItem = () => {
+    const defaultTax = Number(formState.project_total_tax_percentage || 18);
     const newItem = {
       material_id: null,
       material_code: '',
@@ -401,7 +492,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
       unit: 'Nos',
       rate: 0,
       discount_amount: 0,
-      tax_percentage: 18,
+      tax_percentage: defaultTax,
     };
     const nextState = {
       ...formState,
@@ -731,29 +822,60 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
       header: 'Actions',
       accessor: (r) => r.vendor_invoice_id,
       render: (r) => (
-        <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', gap: '0.45rem', justifyContent: 'flex-end', alignItems: 'center' }}>
           <button
-            className="action-btn"
+            className="action-btn view"
             title="View Details & Email History"
             onClick={() => handleOpenDetails(r.vendor_invoice_id, 'details')}
-            style={{ padding: '0.35rem 0.5rem' }}
+            style={{
+              padding: '0.35rem 0.5rem',
+              color: '#38bdf8',
+              background: 'rgba(56, 189, 248, 0.15)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
             <Eye size={15} />
           </button>
           <button
-            className="action-btn"
+            className="action-btn preview"
             title="Preview PDF"
             onClick={() => handleOpenDetails(r.vendor_invoice_id, 'preview')}
-            style={{ padding: '0.35rem 0.5rem' }}
+            style={{
+              padding: '0.35rem 0.5rem',
+              color: '#c084fc',
+              background: 'rgba(192, 132, 252, 0.15)',
+              border: '1px solid rgba(192, 132, 252, 0.35)',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
             <FileText size={15} />
           </button>
           <button
-            className="action-btn"
+            className="action-btn download"
             title="Download PDF"
             onClick={() => handleDownloadPdf(r.vendor_invoice_id, r.invoice_number)}
             disabled={isDownloadingPdf === r.vendor_invoice_id}
-            style={{ padding: '0.35rem 0.5rem' }}
+            style={{
+              padding: '0.35rem 0.5rem',
+              color: '#34d399',
+              background: 'rgba(52, 211, 153, 0.15)',
+              border: '1px solid rgba(52, 211, 153, 0.35)',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: isDownloadingPdf === r.vendor_invoice_id ? 0.6 : 1,
+            }}
           >
             {isDownloadingPdf === r.vendor_invoice_id ? (
               <RefreshCw size={15} className="spin" />
@@ -763,20 +885,40 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
           </button>
           {hasPermission('vendor_invoices', 'send_email') && (
             <button
-              className="action-btn"
+              className="action-btn email"
               title="Send / Resend Email to Supplier"
               onClick={() => handleOpenEmailModal(r)}
-              style={{ padding: '0.35rem 0.5rem', color: '#3b82f6' }}
+              style={{
+                padding: '0.35rem 0.5rem',
+                color: '#60a5fa',
+                background: 'rgba(96, 165, 250, 0.15)',
+                border: '1px solid rgba(96, 165, 250, 0.35)',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
               <Mail size={15} />
             </button>
           )}
           {r.payment_status === 'unpaid' && hasPermission('vendor_invoices', 'cancel') && (
             <button
-              className="action-btn"
+              className="action-btn cancel"
               title="Cancel Invoice"
               onClick={() => handleCancelInvoice(r)}
-              style={{ padding: '0.35rem 0.5rem', color: '#ef4444' }}
+              style={{
+                padding: '0.35rem 0.5rem',
+                color: '#f87171',
+                background: 'rgba(248, 113, 113, 0.15)',
+                border: '1px solid rgba(248, 113, 113, 0.35)',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
               <XCircle size={15} />
             </button>
@@ -928,6 +1070,7 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
           columns={columns}
           data={invoices}
           isLoading={isLoading}
+          keyExtractor={(inv, idx) => `inv-${inv.vendor_invoice_id || idx}`}
           emptyMessage="No supplier invoices found matching current filters."
         />
       </div>
@@ -941,8 +1084,8 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
             No supplier invoices found matching current filters.
           </div>
         ) : (
-          invoices.map((inv) => (
-            <div key={inv.vendor_invoice_id} className="procurement-card-item">
+          invoices.map((inv, idx) => (
+            <div key={`inv-card-${inv.vendor_invoice_id || idx}`} className="procurement-card-item">
               <div className="procurement-card-header">
                 <div>
                   <div style={{ fontWeight: 700, color: '#3b82f6', fontSize: '0.95rem' }}>{inv.invoice_number}</div>
@@ -1072,15 +1215,62 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
               </div>
             </div>
 
-            {/* Selected Supplier & Project Details Summary */}
+            {/* Selected Supplier Details Summary */}
             {selectedVendorProfile && (
               <div style={{ marginTop: '0.85rem', padding: '0.75rem', background: 'var(--bg-primary)', borderRadius: '6px', fontSize: '0.78rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.5rem' }}>
                 <div><strong>GSTIN:</strong> {selectedVendorProfile.gst_number || 'Unregistered'}</div>
                 <div><strong>Contact:</strong> {selectedVendorProfile.contact_person || 'N/A'} ({selectedVendorProfile.phone || 'N/A'})</div>
                 <div><strong>Email:</strong> {selectedVendorProfile.email || 'N/A'}</div>
-                <div><strong>Project:</strong> {formState.project_name || 'N/A'} [{formState.wbs_name || 'General'}]</div>
+                <div><strong>Linked PO:</strong> {formState.po_number || 'Direct Invoice'}</div>
               </div>
             )}
+
+            {/* Project & WBS Selection */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginTop: '0.85rem' }}>
+              <div>
+                <label className="form-label" style={{ fontWeight: 600 }}>Project Allocation *</label>
+                <SearchableSelect
+                  options={projects.map((p) => ({
+                    value: String(p.project_id),
+                    label: `${p.project_name} (${p.project_code || 'PRJ'})`,
+                  }))}
+                  value={formState.project_id}
+                  onChange={handleProjectChange}
+                  placeholder="Select Project..."
+                />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ fontWeight: 600 }}>Project WBS / Discipline *</label>
+                <SearchableSelect
+                  options={availableWbsList.map((w) => ({
+                    value: String(w.id || w.wbs_id),
+                    label: `${w.wbs_name || w.name} (${w.wbs_code || 'WBS'})`,
+                  }))}
+                  value={formState.wbs_id}
+                  onChange={handleWbsChange}
+                  placeholder={availableWbsList.length > 0 ? "Select WBS..." : (formState.project_id ? "General WBS" : "Select Project First...")}
+                />
+              </div>
+            </div>
+
+            {/* Applicable Project Taxes Banner */}
+            {formState.project_taxes && formState.project_taxes.length > 0 ? (
+              <div style={{ marginTop: '0.85rem', padding: '0.65rem 0.85rem', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '6px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: '#10b981' }}>
+                  <CheckCircle2 size={16} />
+                  <span><strong>Project Selected Taxes:</strong> {formState.project_taxes.map((t) => `${t.tax_name} (${t.tax_percentage}%)`).join(' + ')}</span>
+                </div>
+                <div style={{ background: '#10b981', color: '#ffffff', padding: '0.2rem 0.55rem', borderRadius: '4px', fontWeight: 700, fontSize: '0.78rem' }}>
+                  Total Tax Rate: {formState.project_total_tax_percentage}% (Applied to Line Items)
+                </div>
+              </div>
+            ) : formState.project_id ? (
+              <div style={{ marginTop: '0.85rem', padding: '0.55rem 0.85rem', background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.25)', borderRadius: '6px', fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <Check size={14} style={{ color: '#6366f1' }} />
+                <span>Standard GST 18% applied (No custom master taxes configured on selected project)</span>
+              </div>
+            ) : null}
           </div>
 
           {/* Section 2: Invoice Metadata */}
@@ -1149,9 +1339,12 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
                     triggerCalculation(next);
                   }}
                 >
-                  <option value="AUTO">Auto Detect (By GST State)</option>
-                  <option value="CGST_SGST">Intra-State (CGST + SGST)</option>
-                  <option value="IGST">Inter-State (IGST)</option>
+                  <option value="AUTO">Auto Detect (By Jurisdiction / State)</option>
+                  <option value="CGST_SGST">India Intra-State (CGST + SGST)</option>
+                  <option value="IGST">India Inter-State (IGST)</option>
+                  <option value="VAT">International VAT (UAE / UK / EU / Saudi)</option>
+                  <option value="SALES_TAX">State / Provincial Sales Tax (USA / Canada)</option>
+                  <option value="EXEMPT">Exempt / Zero-Rated / SEZ</option>
                 </select>
               </div>
             </div>

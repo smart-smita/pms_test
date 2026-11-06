@@ -79,18 +79,77 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = (module: string, action: string): boolean => {
     if (!user) return false;
-    // Admin / Super Admin has full permission
-    if (user.role_name === 'Admin' || user.role_name === 'Super Admin') return true;
     
-    // View actions: All employees get view access to their personal modules
-    if (action === 'view') {
-      if (['attendance', 'tasks', 'payments', 'reports', 'settings', 'support', 'profile', 'dashboard'].includes(module)) {
+    const role = user.role_name;
+
+    // 1. Super Admin & Admin: Full unconditional enterprise access
+    if (role === 'Admin' || role === 'Super Admin') return true;
+
+    // 2. Manager: Comprehensive operational access to Builder ERP workflows
+    if (role === 'Manager') {
+      // Core company-wide master configuration (Taxes, Currencies) requires explicit permission
+      if (module === 'masters' && action === 'manage') {
+        return user.permissions ? user.permissions.includes('masters_manage') : false;
+      }
+      // Sensitive direct stock balance adjustments require explicit permission
+      if (module === 'stock' && (action === 'adjust' || action === 'override')) {
+        return user.permissions ? user.permissions.includes(`${module}_${action}`) : false;
+      }
+      // Allowed Builder workflows for Manager
+      const managerAllowedModules = [
+        'projects',
+        'planning',
+        'tasks',
+        'customers',
+        'vendors',
+        'quotations',
+        'invoices',
+        'stock',
+        'grn',
+        'purchase_orders',
+        'material_issue',
+        'materials',
+        'labours',
+        'labour_work_logs',
+        'labour_payments',
+        'timesheets',
+        'attendance',
+        'equipment',
+        'reports',
+        'settings',
+        'support',
+        'profile',
+        'dashboard',
+      ];
+      if (managerAllowedModules.includes(module)) {
         return true;
       }
-      if (module === 'projects' && user.role_name === 'Manager') return true;
-      if (module === 'employees' && user.role_name === 'Manager') return true;
     }
-    
+
+    // 3. Employee / Staff: Restricted strictly to assigned task execution & attendance
+    if (role === 'Employee') {
+      // External entity masters, commercial financial modules, and company masters are strictly forbidden
+      const forbiddenForStaff = ['customers', 'vendors', 'quotations', 'invoices', 'masters'];
+      if (forbiddenForStaff.includes(module)) {
+        return false;
+      }
+      // Financial P&L and cost reports forbidden for staff
+      if (module === 'reports' && ['profit-loss', 'collections-spending', 'invoice-aging', 'cost'].includes(action)) {
+        return false;
+      }
+      // Allowed basic view modules
+      if (action === 'view') {
+        if (['attendance', 'tasks', 'payments', 'reports', 'settings', 'support', 'profile', 'dashboard', 'projects', 'materials'].includes(module)) {
+          return true;
+        }
+      }
+      // Field actions: attendance checkin/checkout, task completion update, timesheet logging
+      if (['attendance', 'tasks', 'timesheets', 'labour_work_logs'].includes(module) && ['create', 'update'].includes(action)) {
+        return true;
+      }
+    }
+
+    // Fallback: check database-seeded role permissions array
     return user.permissions ? user.permissions.includes(`${module}_${action}`) : false;
   };
 

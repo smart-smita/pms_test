@@ -7,6 +7,7 @@ import { apiService } from '../services/api';
 import { showSuccess, showError } from '../utils/toast';
 import { useConfirm } from '../context/ConfirmationContext';
 import { TaskCombobox } from '../components/common/TaskCombobox';
+import { MultiSelectDropdown } from '../components/common/MultiSelectDropdown';
 
 export interface Timesheet {
   timesheet_id: number;
@@ -61,6 +62,7 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
   // Modal State
   const [showModal, setShowModal] = useState(false);
   const [editingTs, setEditingTs] = useState<Timesheet | null>(null);
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [form, setForm] = useState({
     project_id: '',
     wbs_id: '',
@@ -161,6 +163,7 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
       onNavigate(`project/workspace/${projectId}/timesheets/new`);
     } else {
       setEditingTs(null);
+      setSelectedEmployeeIds(isEmployee && user ? [String(user.employee_id)] : []);
       setForm({
         project_id: projectId ? String(projectId) : '',
         wbs_id: '',
@@ -179,6 +182,7 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
       onNavigate(`project/workspace/${projectId}/timesheets/${ts.timesheet_id}/edit`);
     } else {
       setEditingTs(ts);
+      setSelectedEmployeeIds([String(ts.employee_id)]);
       setForm({
         project_id: String(ts.project_id),
         wbs_id: ts.wbs_id ? String(ts.wbs_id) : '',
@@ -195,26 +199,35 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.task_id && !form.project_id) return showError('Please select a project or a task');
-    if (!form.employee_id) return showError('Employee is required');
+
     const today = getTodayStr();
     if (!editingTs && form.log_date && form.log_date < today) {
       return showError('Log date cannot be a past date');
     }
+
+    const empIds = editingTs
+      ? (form.employee_id ? [form.employee_id] : [])
+      : (selectedEmployeeIds.length > 0 ? selectedEmployeeIds : (form.employee_id ? [form.employee_id] : []));
+
+    if (empIds.length === 0) return showError('At least one employee is required');
+
     setIsSubmitting(true);
 
     try {
-      const payload = {
+      const basePayload = {
         project_id: form.project_id ? Number(form.project_id) : undefined,
         wbs_id: form.wbs_id ? Number(form.wbs_id) : undefined,
         task_id: form.task_id ? Number(form.task_id) : undefined,
-        employee_id: Number(form.employee_id),
         log_date: form.log_date,
         working_hours: Number(form.working_hours),
         comment: form.comment,
       };
 
       if (editingTs) {
-        const res = await apiService.put(`/timesheets/${editingTs.timesheet_id}`, payload);
+        const res = await apiService.put(`/timesheets/${editingTs.timesheet_id}`, {
+          ...basePayload,
+          employee_id: Number(empIds[0]),
+        });
         if (res.success) {
           showSuccess('Timesheet updated successfully');
           setShowModal(false);
@@ -223,13 +236,20 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
           showError(res.message || 'Update failed');
         }
       } else {
-        const res = await apiService.post('/timesheets', payload);
-        if (res.success) {
-          showSuccess('Timesheet logged successfully');
+        const promises = empIds.map((empId) =>
+          apiService.post('/timesheets', {
+            ...basePayload,
+            employee_id: Number(empId),
+          })
+        );
+        const results = await Promise.all(promises);
+        const successCount = results.filter((r) => r.success).length;
+        if (successCount > 0) {
+          showSuccess(`Timesheet logged successfully for ${successCount} employee(s)`);
           setShowModal(false);
           fetchTimesheets();
         } else {
-          showError(res.message || 'Log failed');
+          showError('Failed to log timesheets for selected employees');
         }
       }
     } catch (err: any) {
@@ -486,18 +506,38 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
                 {/* Row 3: Employee (admin/manager only) */}
                 {!isEmployee && (
                   <div className="form-group" style={{ marginBottom: '1rem' }}>
-                    <label className="form-label">Employee <span style={{ color: 'var(--danger)' }}>*</span></label>
-                    <select
-                      required
-                      value={form.employee_id}
-                      onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
-                      className="form-select"
-                    >
-                      <option value="">-- Choose Employee --</option>
-                      {employees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>{emp.name}</option>
-                      ))}
-                    </select>
+                    {editingTs ? (
+                      <>
+                        <label className="form-label">Employee <span style={{ color: 'var(--danger)' }}>*</span></label>
+                        <select
+                          required
+                          value={form.employee_id}
+                          onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+                          className="form-select"
+                        >
+                          <option value="">-- Choose Employee --</option>
+                          {employees.map((emp) => (
+                            <option key={emp.id} value={emp.id}>{emp.name}</option>
+                          ))}
+                        </select>
+                      </>
+                    ) : (
+                      <MultiSelectDropdown
+                        label="Employee(s) *"
+                        placeholder="Select employee(s)..."
+                        options={employees.map((emp) => ({
+                          value: emp.id,
+                          label: emp.name,
+                        }))}
+                        selectedValues={selectedEmployeeIds.map(Number)}
+                        onChange={(vals) => {
+                          setSelectedEmployeeIds(vals.map(String));
+                          if (vals.length > 0) {
+                            setForm((prev) => ({ ...prev, employee_id: String(vals[0]) }));
+                          }
+                        }}
+                      />
+                    )}
                   </div>
                 )}
 

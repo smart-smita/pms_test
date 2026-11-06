@@ -26,6 +26,13 @@ import {
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
+import {
+  CountrySelect,
+  InternationalPhoneInput,
+  CountryAddressBlock,
+  CountryStatutoryBlock,
+} from '../components/common/i18n';
+import { getCountryConfig, CountryConfig } from '../utils/countryConfig';
 
 export const Customers: React.FC = () => {
   const { user } = useAuth();
@@ -42,6 +49,8 @@ export const Customers: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [countryConfig, setCountryConfig] = useState<CountryConfig>(getCountryConfig('IN'));
+  const [isRegisteredBusiness, setIsRegisteredBusiness] = useState(true);
 
   // Modal State for View Profile Details
   const [viewingCustomer, setViewingCustomer] = useState<Customer | null>(null);
@@ -53,13 +62,20 @@ export const Customers: React.FC = () => {
     customer_name: '',
     contact_person: '',
     contact_number: '',
+    phone_country_code: '+91',
     email: '',
-    country_id: '',
+    country_id: '1',
+    country_code: 'IN',
     state: '',
     city: '',
+    postal_code: '',
     community_id: '',
     nationality_id: '',
     address: '',
+    tax_identifier_type: 'GSTIN',
+    tax_identifier_value: '',
+    business_reg_type: 'PAN',
+    business_reg_value: '',
     gst_number: '',
     pan_number: '',
     billing_state: '',
@@ -100,6 +116,18 @@ export const Customers: React.FC = () => {
     fetchMasters();
   }, []);
 
+  const handleCountrySelect = (code: string, config: CountryConfig) => {
+    setCountryConfig(config);
+    setFormData((prev) => ({
+      ...prev,
+      country_id: String(config.country_id),
+      country_code: code,
+      phone_country_code: config.phone_code,
+      tax_identifier_type: config.tax_id_label.split(' ')[0] || 'TAX_ID',
+      business_reg_type: config.business_reg_label.split(' ')[0] || 'REG_NO',
+    }));
+  };
+
   // Validation function
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -116,8 +144,11 @@ export const Customers: React.FC = () => {
     const trimmedPhone = formData.contact_number.trim();
     if (!trimmedPhone) {
       newErrors.contact_number = 'Contact number is compulsory';
-    } else if (trimmedPhone.replace(/[^0-9]/g, '').length < 7) {
-      newErrors.contact_number = 'Please enter a valid phone number (at least 7 digits)';
+    } else {
+      const cleanDigits = trimmedPhone.replace(/[^0-9]/g, '');
+      if (cleanDigits.length < 7 || cleanDigits.length > 15) {
+        newErrors.contact_number = 'Please enter a valid phone number (7-15 digits)';
+      }
     }
 
     // Email (Compulsory)
@@ -141,6 +172,30 @@ export const Customers: React.FC = () => {
       newErrors.status = 'Status is required';
     }
 
+    // Tax Identifier Validation
+    const taxVal = formData.tax_identifier_value.trim();
+    if (taxVal && countryConfig.tax_id_regex) {
+      if (!countryConfig.tax_id_regex.test(taxVal)) {
+        newErrors.tax_identifier = `Invalid ${countryConfig.tax_id_label} format. (${countryConfig.tax_id_placeholder})`;
+      }
+    }
+
+    // Business Registration Validation
+    const regVal = formData.business_reg_value.trim();
+    if (regVal && countryConfig.business_reg_regex) {
+      if (!countryConfig.business_reg_regex.test(regVal)) {
+        newErrors.business_reg = `Invalid ${countryConfig.business_reg_label} format.`;
+      }
+    }
+
+    // Postal Code Validation
+    const postal = formData.postal_code.trim();
+    if (postal && countryConfig.postal_code_regex) {
+      if (!countryConfig.postal_code_regex.test(postal)) {
+        newErrors.postal_code = `Invalid ${countryConfig.postal_code_label} format.`;
+      }
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -158,18 +213,28 @@ export const Customers: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingCustomer(null);
+    const initialConfig = getCountryConfig('IN');
+    setCountryConfig(initialConfig);
+    setIsRegisteredBusiness(true);
     setFormData({
       customer_code: '',
       customer_name: '',
       contact_person: '',
       contact_number: '',
+      phone_country_code: initialConfig.phone_code,
       email: '',
-      country_id: '',
+      country_id: String(initialConfig.country_id),
+      country_code: initialConfig.country_code,
       state: '',
       city: '',
+      postal_code: '',
       community_id: '',
       nationality_id: '',
       address: '',
+      tax_identifier_type: 'GSTIN',
+      tax_identifier_value: '',
+      business_reg_type: 'PAN',
+      business_reg_value: '',
       gst_number: '',
       pan_number: '',
       billing_state: '',
@@ -182,20 +247,34 @@ export const Customers: React.FC = () => {
 
   const openEditModal = (cust: Customer) => {
     setEditingCustomer(cust);
+    const resolvedCountry = cust.country_code || cust.country_id || 'IN';
+    const config = getCountryConfig(resolvedCountry);
+    setCountryConfig(config);
+    const taxVal = cust.tax_identifier_value || cust.gst_number || '';
+    const regVal = cust.business_reg_value || cust.pan_number || '';
+    setIsRegisteredBusiness(Boolean(taxVal || regVal));
+
     setFormData({
       customer_code: cust.customer_code || '',
       customer_name: cust.customer_name || '',
       contact_person: cust.contact_person || '',
       contact_number: cust.contact_number || '',
+      phone_country_code: cust.phone_country_code || config.phone_code,
       email: cust.email || '',
-      country_id: cust.country_id ? String(cust.country_id) : '',
+      country_id: cust.country_id ? String(cust.country_id) : String(config.country_id),
+      country_code: cust.country_code || config.country_code,
       state: cust.state || '',
       city: cust.city || '',
+      postal_code: cust.postal_code || '',
       community_id: cust.community_id ? String(cust.community_id) : '',
       nationality_id: cust.nationality_id ? String(cust.nationality_id) : '',
       address: cust.address || '',
-      gst_number: cust.gst_number || '',
-      pan_number: cust.pan_number || '',
+      tax_identifier_type: cust.tax_identifier_type || (config.country_code === 'IN' ? 'GSTIN' : 'TAX_ID'),
+      tax_identifier_value: taxVal,
+      business_reg_type: cust.business_reg_type || (config.country_code === 'IN' ? 'PAN' : 'REG_NO'),
+      business_reg_value: regVal,
+      gst_number: cust.gst_number || taxVal,
+      pan_number: cust.pan_number || regVal,
       billing_state: cust.billing_state || '',
       currency_id: cust.currency_id ? String(cust.currency_id) : '',
       status: cust.status || 'active',
@@ -218,19 +297,30 @@ export const Customers: React.FC = () => {
     }
 
     setIsSubmitting(true);
+    const taxVal = formData.tax_identifier_value.trim();
+    const regVal = formData.business_reg_value.trim();
     const payload = {
       ...formData,
       customer_name: formData.customer_name.trim(),
       customer_code: formData.customer_code.trim(),
       contact_person: formData.contact_person.trim() || null,
       contact_number: formData.contact_number.trim(),
+      phone_country_code: formData.phone_country_code,
       email: formData.email.trim(),
       state: formData.state.trim() || null,
       city: formData.city.trim() || null,
+      postal_code: formData.postal_code.trim() || null,
       address: formData.address.trim() || null,
       country_id: formData.country_id ? Number(formData.country_id) : null,
       community_id: formData.community_id ? Number(formData.community_id) : null,
       nationality_id: formData.nationality_id ? Number(formData.nationality_id) : null,
+      tax_identifier_type: formData.tax_identifier_type,
+      tax_identifier_value: taxVal || null,
+      business_reg_type: formData.business_reg_type,
+      business_reg_value: regVal || null,
+      // Bi-directional compatibility for GST / PAN queries
+      gst_number: formData.country_code === 'IN' || !formData.gst_number ? (taxVal || null) : formData.gst_number,
+      pan_number: formData.country_code === 'IN' || !formData.pan_number ? (regVal || null) : formData.pan_number,
     };
 
     const endpoint = editingCustomer ? `/customers/${editingCustomer.customer_id}` : '/customers';
@@ -548,7 +638,7 @@ export const Customers: React.FC = () => {
       >
         <form onSubmit={handleSubmit} noValidate>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Section 1: Company Profile */}
+            {/* Section 1: Company Profile & Jurisdiction */}
             <div
               style={{
                 background: 'var(--border-color)',
@@ -571,7 +661,7 @@ export const Customers: React.FC = () => {
                 }}
               >
                 <Building2 size={16} color="var(--accent-primary)" />
-                <span>1. Company & Account Details</span>
+                <span>1. Company & Operating Jurisdiction</span>
               </div>
 
               <div
@@ -579,12 +669,22 @@ export const Customers: React.FC = () => {
                   display: 'grid',
                   gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
                   gap: '0.85rem',
+                  marginBottom: '1rem',
                 }}
               >
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <CountrySelect
+                    value={formData.country_code}
+                    onChange={handleCountrySelect}
+                    label="Customer Country / Jurisdiction"
+                    required
+                  />
+                </div>
+
                 <div>
                   <FormInput
                     label="Customer / Company Name"
-                    placeholder="e.g. Al-Noor Enterprises LLC"
+                    placeholder={countryConfig.country_code === 'IN' ? 'e.g. Reliance Projects Ltd.' : 'e.g. Apex Global Construction LLC'}
                     value={formData.customer_name}
                     onChange={(e) => handleFieldChange('customer_name', e.target.value)}
                     error={errors.customer_name}
@@ -615,25 +715,34 @@ export const Customers: React.FC = () => {
                     ]}
                   />
                 </div>
-
-                <div>
-                  <FormInput
-                    label="GSTIN Number (Statutory)"
-                    placeholder="15-digit GSTIN (e.g. 27AAACH1234F1Z5)"
-                    value={formData.gst_number}
-                    onChange={(e) => handleFieldChange('gst_number', e.target.value.toUpperCase())}
-                  />
-                </div>
-
-                <div>
-                  <FormInput
-                    label="PAN Number"
-                    placeholder="10-digit PAN (e.g. AAACH1234F)"
-                    value={formData.pan_number}
-                    onChange={(e) => handleFieldChange('pan_number', e.target.value.toUpperCase())}
-                  />
-                </div>
               </div>
+
+              {/* Dynamic Statutory Block for Customer */}
+              <CountryStatutoryBlock
+                countryConfig={countryConfig}
+                taxIdentifier={formData.tax_identifier_value}
+                businessRegIdentifier={formData.business_reg_value}
+                onTaxIdentifierChange={(val) =>
+                  setFormData((p) => ({
+                    ...p,
+                    tax_identifier_value: val,
+                    gst_number: p.country_code === 'IN' || !p.gst_number ? val : p.gst_number,
+                  }))
+                }
+                onBusinessRegChange={(val) =>
+                  setFormData((p) => ({
+                    ...p,
+                    business_reg_value: val,
+                    pan_number: p.country_code === 'IN' || !p.pan_number ? val : p.pan_number,
+                  }))
+                }
+                isRegisteredBusiness={isRegisteredBusiness}
+                onRegistrationTypeChange={setIsRegisteredBusiness}
+                errors={{
+                  taxIdentifier: errors.tax_identifier,
+                  businessReg: errors.business_reg,
+                }}
+              />
             </div>
 
             {/* Section 2: Contact Information */}
@@ -680,23 +789,24 @@ export const Customers: React.FC = () => {
 
                 <div>
                   <FormInput
-                    label="Contact Phone Number"
-                    placeholder="e.g. +971 50 123 4567"
-                    value={formData.contact_number}
-                    onChange={(e) => handleFieldChange('contact_number', e.target.value)}
-                    error={errors.contact_number}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <FormInput
                     label="Email Address"
                     type="email"
                     placeholder="e.g. procurement@company.com"
                     value={formData.email}
                     onChange={(e) => handleFieldChange('email', e.target.value)}
                     error={errors.email}
+                    required
+                  />
+                </div>
+
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <InternationalPhoneInput
+                    label="Contact Phone Number"
+                    phoneCountryCode={formData.phone_country_code}
+                    phoneNumber={formData.contact_number}
+                    onPhoneChange={(raw, _e164) => handleFieldChange('contact_number', raw)}
+                    onCodeChange={(code) => handleFieldChange('phone_country_code', code)}
+                    error={errors.contact_number}
                     required
                   />
                 </div>
@@ -729,58 +839,37 @@ export const Customers: React.FC = () => {
                 <span>3. Regional & Billing Address</span>
               </div>
 
+              <CountryAddressBlock
+                countryConfig={countryConfig}
+                address={formData.address}
+                city={formData.city}
+                state={formData.state}
+                postalCode={formData.postal_code}
+                onAddressChange={(val) => handleFieldChange('address', val)}
+                onCityChange={(val) => handleFieldChange('city', val)}
+                onStateChange={(val, stateObj) => {
+                  handleFieldChange('state', val);
+                  if (stateObj?.state_name) {
+                    handleFieldChange('billing_state', stateObj.state_name);
+                  }
+                }}
+                onPostalCodeChange={(val) => handleFieldChange('postal_code', val)}
+                errors={{
+                  address: errors.address,
+                  city: errors.city,
+                  state: errors.state,
+                  postalCode: errors.postal_code,
+                }}
+              />
+
               <div
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
                   gap: '0.85rem',
-                  marginBottom: '0.85rem',
+                  marginTop: '1rem',
                 }}
               >
-                <div>
-                  <FormSelect
-                    label="Country"
-                    value={formData.country_id}
-                    onChange={(e) => handleFieldChange('country_id', e.target.value)}
-                    error={errors.country_id}
-                    required
-                    options={[
-                      { value: '', label: '-- Select Country (Compulsory) --' },
-                      ...countries.map((c) => ({
-                        value: String(c.country_id),
-                        label: `${c.country_name} (${c.country_code})`,
-                      })),
-                    ]}
-                  />
-                </div>
-
-                <div>
-                  <FormInput
-                    label="State / Province"
-                    placeholder="e.g. Maharashtra, Karnataka, etc."
-                    value={formData.state}
-                    onChange={(e) => handleFieldChange('state', e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <FormInput
-                    label="Billing State (GST Place of Supply)"
-                    placeholder="e.g. Maharashtra"
-                    value={formData.billing_state}
-                    onChange={(e) => handleFieldChange('billing_state', e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <FormInput
-                    label="City"
-                    placeholder="e.g. Dubai"
-                    value={formData.city}
-                    onChange={(e) => handleFieldChange('city', e.target.value)}
-                  />
-                </div>
-
                 <div>
                   <FormSelect
                     label="Community"
@@ -810,28 +899,6 @@ export const Customers: React.FC = () => {
                     ]}
                   />
                 </div>
-              </div>
-
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '0.85rem',
-                    fontWeight: 500,
-                    color: 'var(--text-secondary)',
-                    marginBottom: '0.4rem',
-                  }}
-                >
-                  Billing / Registered Address
-                </label>
-                <textarea
-                  className="form-input"
-                  rows={2}
-                  placeholder="Full office, tower, street address, or PO Box..."
-                  value={formData.address}
-                  onChange={(e) => handleFieldChange('address', e.target.value)}
-                  style={{ resize: 'vertical' }}
-                />
               </div>
             </div>
           </div>
@@ -1080,6 +1147,58 @@ export const Customers: React.FC = () => {
                         Nationality:
                       </span>
                       <span style={{ color: 'var(--text-primary)' }}>{viewingCustomer.nationality_name}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Statutory & Tax Card */}
+              <div
+                style={{
+                  background: 'var(--border-color)',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '1rem',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
+                    marginBottom: '0.75rem',
+                    borderBottom: '1px solid var(--border-color)',
+                    paddingBottom: '0.4rem',
+                  }}
+                >
+                  <Building2 size={15} color="var(--accent-primary)" /> Statutory & Tax Information
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.85rem' }}>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                      {viewingCustomer.tax_identifier_type || (viewingCustomer.country_id === 1 ? 'GSTIN Number' : 'Tax ID / VAT')}:
+                    </span>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                      {viewingCustomer.tax_identifier_value || viewingCustomer.gst_number || 'Not registered / exempt'}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                      {viewingCustomer.business_reg_type || (viewingCustomer.country_id === 1 ? 'PAN Number' : 'Business Reg / EIN')}:
+                    </span>
+                    <span style={{ color: 'var(--text-primary)' }}>
+                      {viewingCustomer.business_reg_value || viewingCustomer.pan_number || 'N/A'}
+                    </span>
+                  </div>
+                  {viewingCustomer.postal_code && (
+                    <div>
+                      <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                        Postal / PIN Code:
+                      </span>
+                      <span style={{ color: 'var(--text-primary)' }}>{viewingCustomer.postal_code}</span>
                     </div>
                   )}
                 </div>

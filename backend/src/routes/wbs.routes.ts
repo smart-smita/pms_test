@@ -9,9 +9,11 @@ const wbsController = new WbsController();
 router.use(authenticateJwt);
 
 router.get('/', wbsController.getMasterList);
+router.get('/project-type-wise', wbsController.getProjectTypeWiseWbs);
 router.post('/project-wbs', requirePermission('projects', 'create'), wbsController.addProjectWbs);
 router.get('/project-wbs/:id/dependencies', requirePermission('projects', 'view'), wbsController.getDependencies);
 router.put('/project-wbs/:id', requirePermission('projects', 'update'), wbsController.updateProjectWbs);
 router.delete('/project-wbs/:id', requirePermission('projects', 'delete'), wbsController.deleteProjectWbs);
+router.post('/cascade-schedule', requirePermission('projects', 'update'), wbsController.cascadeSchedule);
 
 export default router;

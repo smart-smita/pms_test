@@ -13,6 +13,7 @@ router.use(authenticateJwt);
 
 // Read endpoints
 router.get('/countries', ctrl.getCountries);
+router.get('/states', ctrl.getStates);
 router.get('/nationalities', ctrl.getNationalities);
 router.get('/communities', ctrl.getCommunities);
 router.get('/project-types', ctrl.getProjectTypes);

@@ -7,6 +7,23 @@ export interface CountryRow {
   country_code: string;
   country_name: string;
   phone_code: string | null;
+  currency_code?: string | null;
+  currency_symbol?: string | null;
+  flag_emoji?: string | null;
+  tax_id_label?: string | null;
+  tax_id_placeholder?: string | null;
+  business_reg_label?: string | null;
+  postal_code_label?: string | null;
+  status: number;
+}
+
+// ─── State / Province ────────────────────────────────────────────────────────
+export interface StateRow {
+  state_id: number;
+  country_id: number;
+  state_code: string;
+  state_name: string;
+  tin_code?: string | null;
   status: number;
 }
 
@@ -98,6 +115,19 @@ export class MasterRepository {
       : `SELECT * FROM countries ORDER BY country_name ASC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql);
     return rows as CountryRow[];
+  }
+
+  // ── States / Provinces / Regions ──────────────────────────────────────────
+  async findAllStates(countryId?: number): Promise<StateRow[]> {
+    let sql = `SELECT * FROM states WHERE status = 1`;
+    const params: any[] = [];
+    if (countryId) {
+      sql += ` AND country_id = ?`;
+      params.push(countryId);
+    }
+    sql += ` ORDER BY state_name ASC`;
+    const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
+    return rows as StateRow[];
   }
 
   // ── Nationalities ─────────────────────────────────────────────────────────

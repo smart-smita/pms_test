@@ -3,230 +3,275 @@ import { Response } from 'express';
 import { InvoiceRow, InvoiceItemRow } from '../repositories/invoice.repository';
 import fs from 'fs';
 import path from 'path';
+import { numberToIndianWords } from './numberToWords';
 
 export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   const rawSymbol = (invoice as any).currency_symbol || (invoice as any).symbol || (invoice as any).currency_code || 'INR';
-  // Built-in PDFKit fonts (Helvetica) use WinAnsiEncoding which does not contain '₹' (U+20B9)
   const currencySymbol = rawSymbol === '₹' ? 'Rs.' : rawSymbol;
-  const invoiceTypeTitle = invoice.invoice_type === 'labour'
-    ? 'LABOUR INVOICE'
-    : (invoice.invoice_type === 'material' ? 'MATERIAL INVOICE' : 'MONTHLY INVOICE');
+  const invoiceTypeTitle = 'CUSTOMER TAX INVOICE';
 
-  // ── Header ───────────────────────────────────────────────────────────────
+  // ── Top Header Band ────────────────────────────────────────────────────────
+  doc.rect(40, 35, 515, 5).fill('#1e3a8a');
+
+  // Title & Invoice Meta (Right Aligned)
   doc
-    .fontSize(18)
+    .fontSize(16)
     .font('Helvetica-Bold')
-    .fillColor('#2563eb')
-    .text(invoiceTypeTitle, { align: 'right' })
-    .moveDown(0.2);
+    .fillColor('#1e3a8a')
+    .text(invoiceTypeTitle, 40, 48, { align: 'right' })
+    .moveDown(0.1);
+
+  const invDateStr = invoice.invoice_date ? new Date(invoice.invoice_date).toLocaleDateString('en-IN') : new Date().toLocaleDateString('en-IN');
+  const dueDateStr = invoice.due_date ? new Date(invoice.due_date).toLocaleDateString('en-IN') : 'Net 30 Days';
 
   doc
-    .fontSize(9)
+    .fontSize(8.5)
     .font('Helvetica')
     .fillColor('#64748b')
-    .text(`Tax Invoice #${invoice.invoice_number}`, { align: 'right' })
-    .moveDown(0.5);
+    .text(`Invoice No: ${invoice.invoice_number}`, 40, 68, { align: 'right' })
+    .text(`Invoice Date: ${invDateStr} | Due: ${dueDateStr}`, 40, 80, { align: 'right' })
+    .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 40, 92, { align: 'right' });
 
-  // Company Information
+  // Company Information (Left Aligned)
+  const compName = (invoice as any).company_name || 'PMS Construction & Infrastructure Ltd.';
+  const compAddress = (invoice as any).company_address || 'Plot 42, Sector 18, Commercial Hub, Kharadi';
+  const compCityState = (invoice as any).company_city_state || 'Pune, Maharashtra - 411014';
+  const compGst = (invoice as any).company_gstin || (invoice as any).company_gst || '27AABCP1234F1Z9';
+  const compPan = (invoice as any).company_pan || 'AABCP1234F';
+
   doc
     .fillColor('#0f172a')
-    .fontSize(12)
+    .fontSize(11)
     .font('Helvetica-Bold')
-    .text('PMS ERP & Construction Ltd.', 50, 50)
-    .fontSize(8.5)
+    .text(compName, 40, 48, { width: 300 })
+    .fontSize(8)
     .font('Helvetica')
     .fillColor('#475569')
-    .text('Workforce & Project Management System', 50, 66)
-    .text('Engineering, Infrastructure & Contracting Division', 50, 78)
-    .text('GSTIN / TRN: 27AABCP1234F1Z9', 50, 90);
+    .text(compAddress, 40, 62, { width: 300 })
+    .text(compCityState, 40, 73, { width: 300 })
+    .text(`GSTIN: ${compGst} | PAN: ${compPan}`, 40, 84, { width: 300 })
+    .text(`Billing Period: ${(invoice as any).billing_month || 'Current Schedule'}`, 40, 95, { width: 300 });
 
-  doc.moveTo(50, 110).lineTo(550, 110).strokeColor('#e2e8f0').stroke();
+  doc.moveTo(40, 112).lineTo(555, 112).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
 
-  // ── Invoice Details & Bill To ──────────────────────────────────────────────
-  const detailsTop = 122;
+  // ── Two Column Meta Boxes (Billed To Customer & Project Details) ───────────
+  const metaTop = 120;
 
-  // Left Column: Invoice Meta
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1e293b').text('Invoice Metadata', 50, detailsTop);
-    const invDateStr = invoice.invoice_date ? new Date(invoice.invoice_date).toLocaleDateString() : 'N/A';
-    const dueDateStr = invoice.due_date ? new Date(invoice.due_date).toLocaleDateString() : 'N/A';
+  // Box 1: Customer Details
+  doc.rect(40, metaTop, 250, 75).fillAndStroke('#f8fafc', '#e2e8f0');
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e3a8a').text('BILLED TO (CUSTOMER DETAILS)', 48, metaTop + 6);
 
-    doc.font('Helvetica').fontSize(8.5).fillColor('#334155')
-      .text(`Invoice No: `, 50, detailsTop + 14, { continued: true })
-      .font('Helvetica-Bold').text(invoice.invoice_number || '')
-      .font('Helvetica')
-      .text(`Date: ${invDateStr}`, 50, detailsTop + 27)
-      .text(`Due Date: ${dueDateStr}`, 50, detailsTop + 40)
-      .text(`Billing Period: ${(invoice as any).billing_month || 'Current Schedule'}`, 50, detailsTop + 53)
-      .text(`Invoice Type: `, 50, detailsTop + 66, { continued: true })
-      .font('Helvetica-Bold').text((invoice.invoice_type || 'Combined').toUpperCase())
-      .font('Helvetica')
-      .text(`Status: `, 50, detailsTop + 79, { continued: true })
-      .font('Helvetica-Bold').fillColor(invoice.status === 'paid' ? '#16a34a' : (invoice.status === 'approved' ? '#2563eb' : '#d97706'))
-      .text((invoice.status || 'draft').toUpperCase());
+  const customerName = invoice.customer_name || `Customer #${invoice.customer_id}`;
+  const customerAddress = invoice.customer_address || 'Registered Office / Site Address';
+  const customerGst = (invoice as any).customer_gstin || (invoice as any).customer_gst_number || (invoice as any).customer_pan || 'Registered Client';
+  const customerContact = `${invoice.customer_email || 'client@domain.com'}${invoice.customer_phone ? ` | ${invoice.customer_phone}` : ''}`;
 
-  // ── Bill To ─────────────────────────────────────────────────────────────
-  doc.font('Helvetica-Bold').text('Bill To', 300, detailsTop);
-  doc.font('Helvetica')
-    .text(`Customer: ${invoice.customer_name || `Customer #${invoice.customer_id}`}`, 300, detailsTop + 15, { width: 220 })
-    .text(`Project: ${invoice.project_name || `Project #${invoice.project_id}`}`, 300, detailsTop + 30, { width: 220 });
+  doc.font('Helvetica').fontSize(7.8).fillColor('#334155')
+    .text('Customer Name: ', 48, metaTop + 19, { continued: true })
+    .font('Helvetica-Bold').text(customerName)
+    .font('Helvetica')
+    .text('Billing Address: ', 48, metaTop + 30, { continued: true })
+    .font('Helvetica-Bold').text(customerAddress, { width: 235, height: 10, ellipsis: true })
+    .font('Helvetica')
+    .text('GSTIN / Tax ID: ', 48, metaTop + 42, { continued: true })
+    .font('Helvetica-Bold').text(customerGst)
+    .font('Helvetica')
+    .text('Contact: ', 48, metaTop + 54, { continued: true })
+    .font('Helvetica-Bold').text(customerContact, { width: 235, ellipsis: true });
 
-  // ── Table Header ────────────────────────────────────────────────────────
-  let tableTop = 230;
+  // Box 2: Project Information
+  doc.rect(305, metaTop, 250, 75).fillAndStroke('#f8fafc', '#e2e8f0');
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e3a8a').text('PROJECT & CONTRACT INFORMATION', 313, metaTop + 6);
+
+  const projectName = invoice.project_name || `Project #${invoice.project_id}`;
+  const projectCode = invoice.project_code || `PRJ-${invoice.project_id}`;
+  const quotationRef = (invoice as any).quotation_code || (invoice as any).quotation_number || '-';
+
+  doc.font('Helvetica').fontSize(7.8).fillColor('#334155')
+    .text('Project Name: ', 313, metaTop + 19, { continued: true })
+    .font('Helvetica-Bold').text(projectName)
+    .font('Helvetica')
+    .text('Project Code: ', 313, metaTop + 30, { continued: true })
+    .font('Helvetica-Bold').text(projectCode)
+    .font('Helvetica')
+    .text('Quotation / Contract: ', 313, metaTop + 42, { continued: true })
+    .font('Helvetica-Bold').text(quotationRef)
+    .font('Helvetica')
+    .text('Billing Schedule: ', 313, metaTop + 54, { continued: true })
+    .font('Helvetica-Bold').text(`Schedule #${invoice.schedule_id || 1} • ${(invoice as any).billing_month || 'Progress Billing'}`);
+
+  // ── WBS-Wise Consolidated Billing Summary Table ───────────────────────────
+  let tableTop = 205;
+  doc.rect(40, tableTop, 515, 18).fill('#1e3a8a');
+
   doc
-    .rect(50, tableTop, 500, 22)
-    .fill('#f1f5f9')
-    .strokeColor('#cbd5e1')
-    .stroke();
-
-  doc
-    .fillColor('#1e293b')
+    .fillColor('#ffffff')
     .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .text('#', 55, tableTop + 6, { width: 20 })
-    .text('Description / Task & WBS', 80, tableTop + 6, { width: 220 })
-    .text('Type', 305, tableTop + 6, { width: 55 })
-    .text('Qty / Hrs', 365, tableTop + 6, { width: 45, align: 'right' })
-    .text('Rate', 415, tableTop + 6, { width: 55, align: 'right' })
-    .text('Amount', 475, tableTop + 6, { width: 70, align: 'right' });
+    .fontSize(7.5)
+    .text('#', 48, tableTop + 5, { width: 25 })
+    .text('WBS Name / Scope Description', 78, tableTop + 5, { width: 345 })
+    .text(`Amount (${currencySymbol})`, 425, tableTop + 5, { width: 120, align: 'right' });
 
-  // ── Table Content ───────────────────────────────────────────────────────
-  doc.font('Helvetica');
-  let itemTop = tableTop + 30;
+  // Consolidate raw items into WBS-level summaries
+  const rawItems: InvoiceItemRow[] = invoice.items || [];
+  const wbsMap = new Map<string, { wbsName: string; amount: number }>();
 
-  const items: InvoiceItemRow[] = invoice.items || [];
-  let labourSubtotal = 0;
-  let materialSubtotal = 0;
-
-  if (items.length === 0) {
-    doc.text(`Monthly Billing Schedule #${invoice.schedule_id}`, 60, itemTop);
-    const subtotalText = `${currencySymbol} ${Number(invoice.subtotal_amount).toFixed(2)}`;
-    doc.fillColor('#0f172a').text(subtotalText, 475, itemTop, { width: 70, align: 'right' });
-    itemTop += 22;
+  if (rawItems.length === 0) {
+    const defaultName = (invoice as any).milestone_name || 'Project Work & Execution Milestones';
+    wbsMap.set(defaultName, {
+      wbsName: defaultName,
+      amount: Number(invoice.subtotal_amount || 0),
+    });
   } else {
-    items.forEach((item, index) => {
-      if (itemTop > 690) {
-        doc.addPage();
-        tableTop = 40;
-        doc
-          .rect(50, tableTop, 500, 22)
-          .fill('#f1f5f9')
-          .strokeColor('#cbd5e1')
-          .stroke();
-        doc
-          .fillColor('#1e293b')
-          .font('Helvetica-Bold')
-          .fontSize(8.5)
-          .text('#', 55, tableTop + 6, { width: 20 })
-          .text('Description / Task & WBS', 80, tableTop + 6, { width: 220 })
-          .text('Type', 305, tableTop + 6, { width: 55 })
-          .text('Qty / Hrs', 365, tableTop + 6, { width: 45, align: 'right' })
-          .text('Rate', 415, tableTop + 6, { width: 55, align: 'right' })
-          .text('Amount', 475, tableTop + 6, { width: 70, align: 'right' });
-        itemTop = tableTop + 28;
-        doc.font('Helvetica').fontSize(8);
+    rawItems.forEach((item) => {
+      let key = (item.wbs_name || '').trim();
+      if (!key) {
+        key = (item.discipline_name || '').trim();
+      }
+      if (!key) {
+        const rawDesc = item.description || '';
+        if (rawDesc.startsWith('Labour:') || rawDesc.startsWith('Material:')) {
+          if ((item as any).task_name) {
+            key = (item as any).task_name;
+          } else {
+            key = 'Project Execution & Construction Work';
+          }
+        } else {
+          key = rawDesc.split('-')[0].trim() || 'Work Breakdown Structure';
+        }
       }
 
-      const isLabour = (item as any).item_type === 'labour' || item.description.startsWith('Labour:');
-      const isMaterial = (item as any).item_type === 'material' || item.description.startsWith('Material:');
       const itemAmt = Number(item.amount || 0);
-      if (isLabour) labourSubtotal += itemAmt;
-      if (isMaterial) materialSubtotal += itemAmt;
-
-      const typeLabel = isLabour ? 'LABOUR' : (isMaterial ? 'MATERIAL' : 'GENERAL');
-      const qtyStr = (item as any).quantity ? String(Number((item as any).quantity)) : '-';
-      const rateStr = (item as any).rate ? `${currencySymbol} ${Number((item as any).rate).toFixed(2)}` : '-';
-
-      doc.fillColor('#64748b').text(String(index + 1), 55, itemTop, { width: 20 });
-      doc.fillColor('#0f172a').text(item.description || '', 80, itemTop, { width: 220 });
-      doc.fillColor('#475569').text(typeLabel, 305, itemTop, { width: 55 });
-      doc.text(qtyStr, 365, itemTop, { width: 45, align: 'right' });
-      doc.text(rateStr, 415, itemTop, { width: 55, align: 'right' });
-      doc.fillColor('#0f172a').font('Helvetica-Bold')
-        .text(`${currencySymbol} ${itemAmt.toFixed(2)}`, 475, itemTop, { width: 70, align: 'right' });
-      doc.font('Helvetica');
-
-      // Thin separator line
-      doc.moveTo(50, itemTop + 18).lineTo(550, itemTop + 18).strokeColor('#f1f5f9').stroke();
-      itemTop += 22;
+      const existing = wbsMap.get(key);
+      if (existing) {
+        existing.amount += itemAmt;
+      } else {
+        wbsMap.set(key, {
+          wbsName: key,
+          amount: itemAmt,
+        });
+      }
     });
   }
 
-  // ── Totals ──────────────────────────────────────────────────────────────
-  let totalTop = itemTop + 30;
+  const consolidatedList = Array.from(wbsMap.values());
+  let rowY = tableTop + 20;
 
-  doc.moveTo(350, totalTop - 10).lineTo(550, totalTop - 10).stroke();
+  consolidatedList.forEach((line, index) => {
+    if (rowY > 640) {
+      doc.addPage();
+      tableTop = 40;
+      doc.rect(40, tableTop, 515, 18).fill('#1e3a8a');
+      doc
+        .fillColor('#ffffff')
+        .font('Helvetica-Bold')
+        .fontSize(7.5)
+        .text('#', 48, tableTop + 5, { width: 25 })
+        .text('WBS Name / Scope Description', 78, tableTop + 5, { width: 345 })
+        .text(`Amount (${currencySymbol})`, 425, tableTop + 5, { width: 120, align: 'right' });
+      rowY = tableTop + 20;
+    }
 
-  // Category Subtotals if both or either exists
-  if (labourSubtotal > 0 && materialSubtotal > 0) {
-    doc.fontSize(8.5).font('Helvetica').fillColor('#64748b')
-      .text('Labour Subtotal:', 300, totalTop)
-      .text(`${currencySymbol} ${labourSubtotal.toFixed(2)}`, 450, totalTop, { width: 95, align: 'right' });
-    totalTop += 15;
+    const isEven = index % 2 === 0;
+    if (isEven) {
+      doc.rect(40, rowY - 2, 515, 18).fill('#f8fafc');
+    }
 
-    doc.text('Material Subtotal:', 300, totalTop)
-      .text(`${currencySymbol} ${materialSubtotal.toFixed(2)}`, 450, totalTop, { width: 95, align: 'right' });
-    totalTop += 15;
-  }
+    doc
+      .fillColor('#1e293b')
+      .font('Helvetica')
+      .fontSize(7.5)
+      .text(`${index + 1}`, 48, rowY + 3, { width: 25 })
+      .font('Helvetica-Bold')
+      .text(line.wbsName, 78, rowY + 3, { width: 345, ellipsis: true })
+      .text(`${currencySymbol} ${line.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 425, rowY + 3, { width: 120, align: 'right' });
 
-  // Gross Subtotal
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1e293b')
-    .text('Subtotal:', 300, totalTop)
-    .text(`${currencySymbol} ${Number(invoice.subtotal_amount).toFixed(2)}`, 450, totalTop, { width: 95, align: 'right' });
-  totalTop += 16;
+    rowY += 19;
+  });
 
-  // Tax breakdown
+  // Divider
+  doc.moveTo(40, rowY + 3).lineTo(555, rowY + 3).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
+  rowY += 8;
+
+  // ── Financial Totals & Amount in Words ────────────────────────────────────
+  const subtotal = Number(invoice.subtotal_amount || 0);
+  const taxAmount = Number(invoice.tax_amount || 0);
+  const totalAmount = Number(invoice.total_amount || (subtotal + taxAmount));
+  const paidAmt = Number((invoice as any).paid_amount || 0);
+  const balanceDue = Math.max(0, totalAmount - paidAmt);
+  const wordsStr = numberToIndianWords(totalAmount);
+
+  // Left Box: Words, Bank Details, Remittance Terms
+  doc.rect(40, rowY, 305, 100).fillAndStroke('#f8fafc', '#e2e8f0');
+  doc.fillColor('#1e3a8a').font('Helvetica-Bold').fontSize(7.5).text('AMOUNT IN WORDS', 48, rowY + 6);
+  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5).text(wordsStr, 48, rowY + 17, { width: 290 });
+
+  doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+    .text('Bank Remittance Details:', 48, rowY + 38)
+    .text(`Bank: ${(invoice as any).bank_name || 'HDFC Bank Ltd.'} | A/c No: ${(invoice as any).bank_account || '50200098765432'}`, 48, rowY + 48)
+    .text(`IFSC: ${(invoice as any).bank_ifsc || 'HDFC0000123'} | Branch: ${(invoice as any).bank_branch || 'Industrial Finance Branch'}`, 48, rowY + 58)
+    .text(`Beneficiary: ${compName}`, 48, rowY + 68)
+    .text(`Payment Terms: Net 30 days. Please quote Invoice #${invoice.invoice_number} on remittance advice.`, 48, rowY + 79, { width: 290 });
+
+  // Right Box: Consolidated Calculation Summary
+  doc.rect(355, rowY, 200, 100).fillAndStroke('#ffffff', '#cbd5e1');
+  let sumY = rowY + 6;
+
+  doc.font('Helvetica').fontSize(7.5).fillColor('#475569')
+    .text('WBS Subtotal:', 363, sumY)
+    .text(`${currencySymbol} ${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+  sumY += 13;
+
   const cgst = Number(invoice.cgst_amount || 0);
   const sgst = Number(invoice.sgst_amount || 0);
   const igst = Number(invoice.igst_amount || 0);
-  const taxPct = (invoice as any).tax_percentage || 0;
-  const taxLabel = (invoice as any).tax_name ? `Tax (${(invoice as any).tax_name}):` : `Tax (${taxPct}%):`;
-  const taxText = `${currencySymbol} ${Number(invoice.tax_amount).toFixed(2)}`;
 
-  doc.font('Helvetica-Bold').text(taxLabel, 350, totalTop + 20);
-  doc.font('Helvetica').text(taxText, 450, totalTop + 20, { width: 90, align: 'right' });
-
-  doc.moveTo(350, totalTop + 40).lineTo(550, totalTop + 40).stroke();
-
-  const totalText = `${currencySymbol} ${Number(invoice.total_amount).toFixed(2)}`;
-  doc.font('Helvetica-Bold').text('Total:', 350, totalTop + 50);
-  doc.font('Helvetica-Bold').text(totalText, 450, totalTop + 50, { width: 90, align: 'right' });
-
-  const paidAmt = Number((invoice as any).paid_amount || 0);
-  if (paidAmt > 0) {
-    const paidText = `${currencySymbol} ${paidAmt.toFixed(2)}`;
-    doc.font('Helvetica-Bold').text('Paid Amount:', 350, totalTop + 70);
-    doc.font('Helvetica').text(paidText, 450, totalTop + 70, { width: 90, align: 'right' });
-
-    const balanceAmt = Math.max(0, Number(invoice.total_amount) - paidAmt);
-    const balanceText = `${currencySymbol} ${balanceAmt.toFixed(2)}`;
-    doc.font('Helvetica-Bold').text('Balance Due:', 350, totalTop + 90);
-    doc.font('Helvetica-Bold').text(balanceText, 450, totalTop + 90, { width: 90, align: 'right' });
+  if (cgst > 0 || sgst > 0) {
+    doc.text(`CGST:`, 363, sumY)
+      .text(`${currencySymbol} ${cgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 12;
+    doc.text(`SGST:`, 363, sumY)
+      .text(`${currencySymbol} ${sgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 12;
+  } else if (igst > 0) {
+    doc.text(`IGST:`, 363, sumY)
+      .text(`${currencySymbol} ${igst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 12;
+  } else if (taxAmount > 0) {
+    const taxPct = (invoice as any).tax_percentage || 0;
+    doc.text(`Applicable Tax (${taxPct}%):`, 363, sumY)
+      .text(`${currencySymbol} ${taxAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 12;
   }
 
-  // ── Footer & Bank Details ────────────────────────────────────────────────
-  const footerTop = 715;
-  const prevBottom = doc.page.margins.bottom;
-  doc.page.margins.bottom = 0;
+  if (paidAmt > 0) {
+    doc.text('Previous Payments:', 363, sumY)
+      .text(`- ${currencySymbol} ${paidAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 12;
+  }
 
-  doc.moveTo(50, footerTop).lineTo(550, footerTop).strokeColor('#e2e8f0').stroke();
+  // Grand Total Highlighted Box
+  doc.rect(355, rowY + 68, 200, 32).fill('#1e3a8a');
+  doc.font('Helvetica-Bold').fontSize(9).fillColor('#ffffff')
+    .text(paidAmt > 0 ? 'BALANCE DUE:' : 'GRAND TOTAL:', 363, rowY + 78)
+    .text(`${currencySymbol} ${(paidAmt > 0 ? balanceDue : totalAmount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, rowY + 78, { width: 108, align: 'right' });
 
-  doc.fontSize(8)
-    .font('Helvetica')
-    .fillColor('#94a3b8')
-    .text(
-      'Payment terms: 30 days net. Please quote the invoice number when making payment.',
-      50,
-      footerTop + 8,
-      { align: 'center', width: 500 }
-    )
-    .text(
-      'PMS ERP Systems • Generated on ' + new Date().toLocaleString(),
-      50,
-      footerTop + 20,
-      { align: 'center', width: 500 }
-    );
+  rowY += 112;
 
-  doc.page.margins.bottom = prevBottom;
+  // ── Authorized Signatory Section ──────────────────────────────────────────
+  if (rowY > 700) {
+    doc.addPage();
+    rowY = 40;
+  }
+
+  doc.rect(40, rowY, 515, 45).fillAndStroke('#fafafa', '#e2e8f0');
+  doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+    .text('Declaration: This is a computer-generated tax invoice issued under the applicable Goods and Services Tax Act. No physical signature is required.', 48, rowY + 8, { width: 310 })
+    .text('Interest @ 18% p.a. will be charged on all overdue invoices past the agreed payment schedule.', 48, rowY + 22, { width: 310 });
+
+  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5).text(`FOR ${compName.toUpperCase()}`, 380, rowY + 8, { align: 'right', width: 165 });
+  doc.font('Helvetica').fontSize(6.8).fillColor('#64748b').text('Authorized Signatory', 380, rowY + 20, { align: 'right', width: 165 });
+  doc.text('(Official Corporate Seal & Stamp)', 380, rowY + 32, { align: 'right', width: 165 });
 };
 
 export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => {

@@ -324,14 +324,26 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       console.error(e);
     }
 
-    // Currency Synchronization: Quotation -> Project -> Invoice
+    // Currency & Tax Synchronization: Project Master -> Invoice
     const targetProj = projects.find(p => String(p.project_id) === String(projId));
+    let projectTaxes = (targetProj as any)?.taxes || [];
+    if (projectTaxes.length === 0) {
+      try {
+        const pRes = await apiRequest<any>(`/projects/${projId}`);
+        if (pRes.success && pRes.data?.taxes && pRes.data.taxes.length > 0) {
+          projectTaxes = pRes.data.taxes;
+        }
+      } catch (_e) {}
+    }
+
     const projectCurrency = (targetProj?.currency_id ? currencies.find(c => c.currency_id === targetProj.currency_id) : null)
       || currencies.find(c => c.is_base === 1)
       || currencies[0];
     const curSym = projectCurrency?.symbol || '₹';
 
-    const defaultTax = taxes[0];
+    const defaultTax = projectTaxes.length > 0
+      ? (taxes.find(t => t.tax_id === projectTaxes[0].tax_id) || projectTaxes[0])
+      : taxes[0];
     const taxRate = defaultTax ? Number(defaultTax.tax_percentage) : 0;
     const isSplit = defaultTax ? Boolean(defaultTax.is_split || defaultTax.tax_type === 'CGST_SGST') : false;
     const cgstPct = defaultTax && isSplit ? Number(defaultTax.cgst_percentage || taxRate / 2) : 0;
@@ -341,27 +353,30 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     if (fetchedCosts && (fetchedCosts.labour_items?.length > 0 || fetchedCosts.material_items?.length > 0)) {
       items = [
         ...fetchedCosts.labour_items.map((l: any) => ({
-          discipline_id: l.wbs_id || null,
+          discipline_id: l.wbs_id || l.project_wbs_id || null,
           description: `Labour: ${l.labour_name} (${l.labour_type === 'direct_labour' ? 'Direct' : 'Contractor'}) - ${l.work_description || l.task_name} [${l.work_date}]`,
           amount: Number(l.amount || 0),
           is_extra_work: false,
           item_type: 'labour' as const,
-          project_wbs_id: l.wbs_id || null,
+          project_wbs_id: l.wbs_id || l.project_wbs_id || null,
           task_id: l.task_id || null,
           quantity: Number(l.total_working_hours || 0),
           rate: Number(l.rate || 0),
         })),
-        ...fetchedCosts.material_items.map((m: any) => ({
-          discipline_id: m.wbs_id || null,
-          description: `Material: ${m.material_name} (${Number(m.quantity)} ${m.unit} @ ${curSym}${Number(m.rate).toFixed(2)}) - ${m.task_name}`,
-          amount: Number(m.amount || 0),
-          is_extra_work: false,
-          item_type: 'material' as const,
-          project_wbs_id: m.wbs_id || null,
-          task_id: m.task_id || null,
-          quantity: Number(m.quantity || 0),
-          rate: Number(m.rate || 0),
-        })),
+        ...fetchedCosts.material_items.map((m: any) => {
+          const isEq = Boolean((m.notes && m.notes.toLowerCase().includes('equipment')) || m.material_name?.toLowerCase().includes('equipment') || (m.unit && m.unit.toLowerCase().includes('hour')));
+          return {
+            discipline_id: m.wbs_id || m.project_wbs_id || null,
+            description: `${isEq ? 'Equipment' : 'Material'}: ${m.material_name} (${Number(m.quantity)} ${m.unit || 'Nos'} @ ${curSym}${Number(m.rate).toFixed(2)}) - ${m.task_name || 'Task'}`,
+            amount: Number(m.amount || 0),
+            is_extra_work: false,
+            item_type: isEq ? ('equipment' as const) : ('material' as const),
+            project_wbs_id: m.wbs_id || m.project_wbs_id || null,
+            task_id: m.task_id || null,
+            quantity: Number(m.quantity || 0),
+            rate: Number(m.rate || 0),
+          };
+        }),
       ];
     } else {
       const sub = Number(cw ? cw.approved_amount : (targetSchedule?.expected_amount || 0));
@@ -423,17 +438,20 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
         quantity: Number(l.total_working_hours || 0),
         rate: Number(l.rate || 0),
       })),
-      ...projectCosts.material_items.map((m: any) => ({
-        discipline_id: m.wbs_id || null,
-        description: `Material: ${m.material_name} (${Number(m.quantity)} ${m.unit} @ ${sym}${Number(m.rate).toFixed(2)}) - ${m.task_name}`,
-        amount: Number(m.amount || 0),
-        is_extra_work: false,
-        item_type: 'material' as const,
-        project_wbs_id: m.wbs_id || null,
-        task_id: m.task_id || null,
-        quantity: Number(m.quantity || 0),
-        rate: Number(m.rate || 0),
-      })),
+      ...projectCosts.material_items.map((m: any) => {
+        const isEq = Boolean((m.notes && m.notes.toLowerCase().includes('equipment')) || m.material_name?.toLowerCase().includes('equipment') || (m.unit && m.unit.toLowerCase().includes('hour')));
+        return {
+          discipline_id: m.wbs_id || m.project_wbs_id || null,
+          description: `${isEq ? 'Equipment' : 'Material'}: ${m.material_name} (${Number(m.quantity)} ${m.unit || 'Nos'} @ ${sym}${Number(m.rate).toFixed(2)}) - ${m.task_name || 'Task'}`,
+          amount: Number(m.amount || 0),
+          is_extra_work: false,
+          item_type: isEq ? ('equipment' as const) : ('material' as const),
+          project_wbs_id: m.wbs_id || m.project_wbs_id || null,
+          task_id: m.task_id || null,
+          quantity: Number(m.quantity || 0),
+          rate: Number(m.rate || 0),
+        };
+      }),
     ];
     setInvoiceForm(prev => ({ ...prev, invoice_type: 'combined' }));
     updateInvoiceItems(newItems);
@@ -442,12 +460,12 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   const handlePopulateLabourOnly = () => {
     if (!projectCosts) return;
     const newItems: InvoiceItem[] = projectCosts.labour_items.map((l: any) => ({
-      discipline_id: l.wbs_id || null,
+      discipline_id: l.wbs_id || l.project_wbs_id || null,
       description: `Labour: ${l.labour_name} (${l.labour_type === 'direct_labour' ? 'Direct' : 'Contractor'}) - ${l.work_description || l.task_name} [${l.work_date}]`,
       amount: Number(l.amount || 0),
       is_extra_work: false,
       item_type: 'labour' as const,
-      project_wbs_id: l.wbs_id || null,
+      project_wbs_id: l.wbs_id || l.project_wbs_id || null,
       task_id: l.task_id || null,
       quantity: Number(l.total_working_hours || 0),
       rate: Number(l.rate || 0),
@@ -460,17 +478,20 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     if (!projectCosts) return;
     const cur = currencies.find(c => String(c.currency_id) === invoiceForm.currency_id) || currencies[0];
     const sym = cur?.symbol || '₹';
-    const newItems: InvoiceItem[] = projectCosts.material_items.map((m: any) => ({
-      discipline_id: m.wbs_id || null,
-      description: `Material: ${m.material_name} (${Number(m.quantity)} ${m.unit} @ ${sym}${Number(m.rate).toFixed(2)}) - ${m.task_name}`,
-      amount: Number(m.amount || 0),
-      is_extra_work: false,
-      item_type: 'material' as const,
-      project_wbs_id: m.wbs_id || null,
-      task_id: m.task_id || null,
-      quantity: Number(m.quantity || 0),
-      rate: Number(m.rate || 0),
-    }));
+    const newItems: InvoiceItem[] = projectCosts.material_items.map((m: any) => {
+      const isEq = Boolean((m.notes && m.notes.toLowerCase().includes('equipment')) || m.material_name?.toLowerCase().includes('equipment') || (m.unit && m.unit.toLowerCase().includes('hour')));
+      return {
+        discipline_id: m.wbs_id || m.project_wbs_id || null,
+        description: `${isEq ? 'Equipment' : 'Material'}: ${m.material_name} (${Number(m.quantity)} ${m.unit || 'Nos'} @ ${sym}${Number(m.rate).toFixed(2)}) - ${m.task_name || 'Task'}`,
+        amount: Number(m.amount || 0),
+        is_extra_work: false,
+        item_type: isEq ? ('equipment' as const) : ('material' as const),
+        project_wbs_id: m.wbs_id || m.project_wbs_id || null,
+        task_id: m.task_id || null,
+        quantity: Number(m.quantity || 0),
+        rate: Number(m.rate || 0),
+      };
+    });
     setInvoiceForm(prev => ({ ...prev, invoice_type: 'material' }));
     updateInvoiceItems(newItems);
   };
@@ -1201,6 +1222,19 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       ),
     },
     {
+      header: 'Type',
+      accessor: (r) => {
+        const type = (r as any).invoice_type || 'combined';
+        if (type === 'labour') {
+          return <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#059669', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>👷 Labour</span>;
+        }
+        if (type === 'material') {
+          return <span style={{ background: 'rgba(217, 119, 6, 0.15)', color: '#d97706', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>🧱 Material</span>;
+        }
+        return <span style={{ background: 'rgba(37, 99, 235, 0.15)', color: '#2563eb', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>⚡ Combined</span>;
+      },
+    },
+    {
       header: 'Status',
       accessor: (r) => {
         const variantMap: Record<string, 'success' | 'warning' | 'info' | 'danger' | 'secondary'> = {
@@ -1929,12 +1963,25 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                     </button>
                   </div>
 
-                  <Button type="button" variant="secondary" onClick={() => {
-                    const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
-                    updateInvoiceItems(newItems);
-                  }} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <Plus size={14} /> Add Extra Work
-                  </Button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'var(--bg-secondary)', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Invoice Type:</span>
+                      <span style={{
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        color: invoiceForm.invoice_type === 'labour' ? '#059669' : (invoiceForm.invoice_type === 'material' ? '#d97706' : '#2563eb'),
+                      }}>
+                        {invoiceForm.invoice_type === 'labour' ? '👷 Labour Only' : (invoiceForm.invoice_type === 'material' ? '🧱 Materials & Equipment Only' : '⚡ Combined (Labour & Material)')}
+                      </span>
+                    </div>
+
+                    <Button type="button" variant="secondary" onClick={() => {
+                      const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
+                      updateInvoiceItems(newItems);
+                    }} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Plus size={14} /> Add Extra Work
+                    </Button>
+                  </div>
                 </div>
 
                 {/* Line Items Table with Dedicated Horizontal Scroll Container */}
@@ -1949,11 +1996,12 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                   <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                     <thead style={{ background: 'var(--bg-primary)', borderBottom: '2px solid var(--border-color)' }}>
                       <tr>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '22%', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '40%', fontWeight: 600, color: 'var(--text-secondary)' }}>Description *</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '12%', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Type</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '20%', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '6%', fontWeight: 600, color: 'var(--text-secondary)' }}></th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '20%', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '36%', fontWeight: 600, color: 'var(--text-secondary)' }}>Description *</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '13%', fontWeight: 600, color: 'var(--text-secondary)' }}>Cost Type</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '11%', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Type</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '15%', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
+                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '5%', fontWeight: 600, color: 'var(--text-secondary)' }}></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1988,6 +2036,21 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                               placeholder="Line item description"
                               required
                             />
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                            {(() => {
+                              const itType = (item as any).item_type || (item.description.startsWith('Labour:') ? 'labour' : (item.description.startsWith('Equipment:') ? 'equipment' : (item.description.startsWith('Material:') ? 'material' : 'milestone')));
+                              if (itType === 'labour') {
+                                return <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#059669', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>👷 Labour</span>;
+                              }
+                              if (itType === 'equipment') {
+                                return <span style={{ background: 'rgba(2, 132, 199, 0.15)', color: '#0284c7', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🚜 Equipment</span>;
+                              }
+                              if (itType === 'material') {
+                                return <span style={{ background: 'rgba(217, 119, 6, 0.15)', color: '#d97706', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🧱 Material</span>;
+                              }
+                              return <span style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#6366f1', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>📋 Milestone</span>;
+                            })()}
                           </td>
                           <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
                             <select

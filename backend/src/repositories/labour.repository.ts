@@ -5,7 +5,10 @@ export interface LabourRow {
   labour_id: number;
   name: string;
   contact_number: string | null;
+  phone_country_code?: string | null;
   aadhar_id: string | null;
+  national_id_type?: string | null;
+  national_id_value?: string | null;
   labour_type: 'contractor' | 'direct_labour';
   contractor_id?: number | null;
   contractor_name?: string | null;
@@ -15,6 +18,8 @@ export interface LabourRow {
   nationality_name?: string | null;
   country_id?: number | null;
   country_name?: string | null;
+  country_code?: string | null;
+  flag_emoji?: string | null;
   emreads_id?: string | null;
   email?: string | null;
   status?: 'active' | 'inactive';
@@ -26,13 +31,16 @@ export interface LabourRow {
 export class LabourRepository {
   async findAll(search?: string, labourType?: string, projectId?: number, countryId?: number): Promise<LabourRow[]> {
     let sql = `
-      SELECT l.labour_id, l.name, l.contact_number, l.aadhar_id, l.labour_type, l.contractor_id,
+      SELECT l.labour_id, l.name, l.contact_number, l.phone_country_code, l.aadhar_id,
+             l.national_id_type, l.national_id_value, l.labour_type, l.contractor_id,
              l.assigned_project_id, l.nationality_id, l.country_id, l.emreads_id, l.email,
              IFNULL(l.status, 'active') AS status, l.created_at, l.updated_at,
              c.name AS contractor_name,
              p.project_name AS assigned_project_name,
              n.nationality_name,
              co.country_name,
+             co.country_code,
+             co.flag_emoji,
              (SELECT COUNT(*) FROM labours sub WHERE sub.contractor_id = l.labour_id) AS sub_worker_count
       FROM labours l
       LEFT JOIN labours c ON l.contractor_id = c.labour_id
@@ -72,13 +80,16 @@ export class LabourRepository {
 
   async findById(id: number): Promise<LabourRow | null> {
     const [rows] = await dbPool.query<RowDataPacket[]>(
-      `SELECT l.labour_id, l.name, l.contact_number, l.aadhar_id, l.labour_type, l.contractor_id,
+      `SELECT l.labour_id, l.name, l.contact_number, l.phone_country_code, l.aadhar_id,
+              l.national_id_type, l.national_id_value, l.labour_type, l.contractor_id,
               l.assigned_project_id, l.nationality_id, l.country_id, l.emreads_id, l.email,
               IFNULL(l.status, 'active') AS status, l.created_at, l.updated_at,
               c.name AS contractor_name,
               p.project_name AS assigned_project_name,
               n.nationality_name,
-              co.country_name
+              co.country_name,
+              co.country_code,
+              co.flag_emoji
        FROM labours l
        LEFT JOIN labours c ON l.contractor_id = c.labour_id
        LEFT JOIN projects p ON l.assigned_project_id = p.project_id
@@ -104,8 +115,8 @@ export class LabourRepository {
 
   async findByAadhar(aadhar: string, excludeId?: number): Promise<LabourRow | null> {
     if (!aadhar || !aadhar.trim()) return null;
-    let sql = `SELECT * FROM labours WHERE aadhar_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)`;
-    const params: any[] = [aadhar.trim()];
+    let sql = `SELECT * FROM labours WHERE (aadhar_id = ? OR national_id_value = ?) AND (is_deleted = 0 OR is_deleted IS NULL)`;
+    const params: any[] = [aadhar.trim(), aadhar.trim()];
     if (excludeId) {
       sql += ` AND labour_id != ?`;
       params.push(excludeId);
@@ -141,7 +152,10 @@ export class LabourRepository {
   async create(data: {
     name: string;
     contact_number?: string | null;
+    phone_country_code?: string | null;
     aadhar_id?: string | null;
+    national_id_type?: string | null;
+    national_id_value?: string | null;
     labour_type?: string;
     contractor_id?: number | null;
     assigned_project_id?: number | null;
@@ -151,20 +165,26 @@ export class LabourRepository {
     email?: string | null;
     status?: string;
   }): Promise<number> {
+    const nationalId = data.national_id_value || data.aadhar_id || null;
+    const aadharId = data.aadhar_id || data.national_id_value || null;
+
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO labours
-        (name, contact_number, aadhar_id, labour_type, contractor_id,
-         assigned_project_id, nationality_id, country_id, emreads_id, email, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (name, contact_number, phone_country_code, aadhar_id, national_id_type, national_id_value,
+         labour_type, contractor_id, assigned_project_id, nationality_id, country_id, emreads_id, email, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.name,
         data.contact_number || null,
-        data.aadhar_id || null,
+        data.phone_country_code || '+91',
+        aadharId,
+        data.national_id_type || 'Aadhaar',
+        nationalId,
         data.labour_type || 'direct_labour',
         data.contractor_id || null,
         data.assigned_project_id || null,
         data.nationality_id || null,
-        data.country_id || null,
+        data.country_id || 1,
         data.emreads_id || null,
         data.email || null,
         data.status || 'active',
@@ -176,7 +196,10 @@ export class LabourRepository {
   async update(id: number, data: {
     name?: string;
     contact_number?: string | null;
+    phone_country_code?: string | null;
     aadhar_id?: string | null;
+    national_id_type?: string | null;
+    national_id_value?: string | null;
     labour_type?: string;
     contractor_id?: number | null;
     assigned_project_id?: number | null;
@@ -191,7 +214,13 @@ export class LabourRepository {
 
     if (data.name !== undefined) { fields.push('name = ?'); params.push(data.name); }
     if (data.contact_number !== undefined) { fields.push('contact_number = ?'); params.push(data.contact_number || null); }
-    if (data.aadhar_id !== undefined) { fields.push('aadhar_id = ?'); params.push(data.aadhar_id || null); }
+    if (data.phone_country_code !== undefined) { fields.push('phone_country_code = ?'); params.push(data.phone_country_code || '+91'); }
+    if (data.national_id_value !== undefined || data.aadhar_id !== undefined) {
+      const val = data.national_id_value !== undefined ? data.national_id_value : data.aadhar_id;
+      fields.push('national_id_value = ?'); params.push(val || null);
+      fields.push('aadhar_id = ?'); params.push(val || null);
+    }
+    if (data.national_id_type !== undefined) { fields.push('national_id_type = ?'); params.push(data.national_id_type || null); }
     if (data.labour_type !== undefined) { fields.push('labour_type = ?'); params.push(data.labour_type); }
     if (data.contractor_id !== undefined) { fields.push('contractor_id = ?'); params.push(data.contractor_id || null); }
     if (data.assigned_project_id !== undefined) { fields.push('assigned_project_id = ?'); params.push(data.assigned_project_id || null); }

@@ -44,6 +44,16 @@ export class SupplierInvoiceController {
     }
   };
 
+  getProjectTaxes = async (req: Request, res: Response) => {
+    try {
+      const projectId = Number(req.params.projectId);
+      const data = await this.svc.getProjectTaxes(projectId);
+      return sendSuccess(res, 'Project taxes retrieved successfully', data);
+    } catch (err: any) {
+      return sendError(res, err.message, [], 500);
+    }
+  };
+
   calculate = async (req: Request, res: Response) => {
     try {
       const calc = this.svc.calculateInvoice(req.body);

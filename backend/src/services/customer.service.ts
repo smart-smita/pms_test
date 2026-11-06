@@ -20,10 +20,16 @@ export class CustomerService {
       customer_name: string;
       contact_person?: string | null;
       contact_number?: string | null;
+      phone_country_code?: string | null;
       email?: string | null;
       country_id?: number | null;
       state?: string | null;
       city?: string | null;
+      postal_code?: string | null;
+      tax_identifier_type?: string | null;
+      tax_identifier_value?: string | null;
+      business_reg_type?: string | null;
+      business_reg_value?: string | null;
       community_id?: number | null;
       nationality_id?: number | null;
       address?: string | null;

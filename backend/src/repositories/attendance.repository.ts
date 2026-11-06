@@ -3,7 +3,8 @@ import { dbPool } from '../config/db';
 import { AttendanceRow } from '../types';
 
 export class AttendanceRepository {
-  async findOpenCheckInByEmployee(employeeId: number): Promise<AttendanceRow | null> {
+  async findOpenCheckInByEmployee(employeeId: number | null | undefined): Promise<AttendanceRow | null> {
+    if (!employeeId) return null;
     const [rows] = await dbPool.execute<RowDataPacket[]>(
       `SELECT * FROM attendance_logs 
        WHERE employee_id = ? AND status = 'open' AND (is_deleted = 0 OR is_deleted IS NULL)`,

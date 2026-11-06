@@ -419,6 +419,14 @@ export class TaskRepository {
         [taskId, projectId, wbsId || null, m.material_id || null, name, qty, m.unit || 'Nos', rate, amount, m.used_date || null, m.notes || null]
       );
     }
+    // Sync task used materials to project_materials
+    try {
+      const { MaterialRepository } = await import('./material.repository');
+      const matRepo = new MaterialRepository();
+      await matRepo.syncTaskUsedMaterialsToProject(projectId, wbsId || undefined);
+    } catch (e) {
+      console.error('Failed to sync task used materials to project_materials:', e);
+    }
   }
 
   async softDelete(id: number, deleted_by: number): Promise<boolean> {

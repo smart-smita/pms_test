@@ -1,5 +1,5 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { DataTable, Column } from '../components/common/DataTable';
 import { Modal } from '../components/common/Modal';
 import { Button } from '../components/common/Button';
@@ -11,7 +11,7 @@ import { apiRequest, parseApiErrors, apiService } from '../services/api';
 import { Task, Project, Employee } from '../types';
 import { showSuccess, showError, showWarning } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
-import { Plus, Edit, Trash2, RefreshCw, Eye, Calendar, Filter, RotateCcw, Package, AlertTriangle, FileText, Clock, ExternalLink, MapPin } from 'lucide-react';
+import { Plus, Edit, Trash2, RefreshCw, Eye, Calendar, Filter, RotateCcw, Package, AlertTriangle, FileText, Clock, ExternalLink, MapPin, DollarSign } from 'lucide-react';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { RequirePermission } from '../components/common/RequirePermission';
 import { LogHistoryModal } from '../components/common/LogHistoryModal';
@@ -37,6 +37,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [labours, setLabours] = useState<any[]>([]);
   const [materialsMaster, setMaterialsMaster] = useState<any[]>([]);
+  const [equipmentMaster, setEquipmentMaster] = useState<any[]>([]);
   const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
   const [isLoading, setIsLoading] = useState(true);
 
@@ -103,17 +104,76 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     setEditingMaterialIndex(null);
   };
 
+  // Combined Materials & Equipment Master Options
+  const combinedMaterialOptions = useMemo(() => {
+    const list: Array<{
+      key: string;
+      id?: number;
+      name: string;
+      type: 'material' | 'equipment';
+      code: string;
+      unit: string;
+      rate: number;
+      available_stock?: number | string;
+      status?: string;
+      label: string;
+    }> = [];
+
+    if (Array.isArray(materialsMaster)) {
+      materialsMaster.forEach((m: any) => {
+        const rate = Number(m.billing_rate ?? m.rate ?? m.purchase_rate ?? 0);
+        list.push({
+          key: `mat-${m.material_id}`,
+          id: m.material_id,
+          name: m.material_name,
+          type: 'material',
+          code: m.material_code || '',
+          unit: m.unit || 'Nos',
+          rate: rate,
+          available_stock: m.available_stock ?? 0,
+          label: `[Material] ${m.material_name} (${m.material_code || 'MAT'}) | Stock: ${m.available_stock ?? 0} ${m.unit || 'Nos'} | Rate: ₹${rate}`,
+        });
+      });
+    }
+
+    if (Array.isArray(equipmentMaster)) {
+      equipmentMaster.forEach((eq: any) => {
+        const rate = Number(eq.rental_rate || eq.internal_hourly_rate || 0);
+        const unit = eq.rental_rate_unit || 'Hours';
+        list.push({
+          key: `eq-${eq.id}`,
+          id: eq.id,
+          name: eq.equipment_name,
+          type: 'equipment',
+          code: eq.equipment_code || '',
+          unit: unit,
+          rate: rate,
+          status: eq.status || 'available',
+          label: `[Equipment] ${eq.equipment_name} (${eq.equipment_code || 'EQP'}) | Status: ${eq.status || 'Available'} | Rate: ₹${rate}/${unit}`,
+        });
+      });
+    }
+
+    return list;
+  }, [materialsMaster, equipmentMaster]);
+
   const handleMaterialSelect = (val: string) => {
-    const matched = materialsMaster.find(
-      (m: any) => m.material_name.toLowerCase() === val.trim().toLowerCase() || String(m.material_id) === val
+    const trimmed = val.trim().toLowerCase();
+    const matched = combinedMaterialOptions.find(
+      (opt: any) => opt.name.toLowerCase() === trimmed ||
+               opt.label.toLowerCase() === trimmed ||
+               (opt.code && opt.code.toLowerCase() === trimmed) ||
+               (opt.id && String(opt.id) === val.trim())
     );
+
     if (matched) {
       setMaterialForm(prev => ({
         ...prev,
-        material_name: matched.material_name,
-        material_id: String(matched.material_id),
+        material_name: matched.name,
+        material_id: matched.type === 'material' && matched.id ? String(matched.id) : '',
         unit: matched.unit || prev.unit || 'Nos',
-        rate: String(matched.billing_rate ?? matched.rate ?? matched.purchase_rate ?? prev.rate ?? ''),
+        rate: String(matched.rate || prev.rate || ''),
+        notes: matched.type === 'equipment' ? (prev.notes ? prev.notes : `Equipment: ${matched.name} (${matched.code})`) : prev.notes,
       }));
     } else {
       setMaterialForm(prev => ({
@@ -124,9 +184,9 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     }
   };
 
-  const selectedMasterMaterial = materialsMaster.find(
-    (m: any) => (materialForm.material_id && String(m.material_id) === String(materialForm.material_id)) ||
-                (materialForm.material_name && m.material_name.toLowerCase() === materialForm.material_name.trim().toLowerCase())
+  const selectedMasterOption = combinedMaterialOptions.find(
+    (opt: any) => (materialForm.material_id && opt.type === 'material' && String(opt.id) === String(materialForm.material_id)) ||
+             (materialForm.material_name && opt.name.toLowerCase() === materialForm.material_name.trim().toLowerCase())
   );
 
   // Auto-calculate Worker Count based on allocated labour workers count
@@ -147,6 +207,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   // Log Timesheet Modal State
   const [isTimesheetModalOpen, setIsTimesheetModalOpen] = useState(false);
   const [timesheetTask, setTimesheetTask] = useState<Task | null>(null);
+  const [timesheetEmployeeIds, setTimesheetEmployeeIds] = useState<string[]>([]);
   const [timesheetForm, setTimesheetForm] = useState({
     employee_id: user?.employee_id || (user as any)?.id || '',
     log_date: new Date().toISOString().split('T')[0],
@@ -210,13 +271,14 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const parsedWorkingHours = Number(workingHours) || 0;
   const isHoursExceeded = wbsTotalHours > 0 && parsedWorkingHours > wbsTotalHours;
 
-  const totalLabourCost = allocations.reduce((sum, a) => sum + Number(a.amount || 0), 0);
-  const totalMaterialCost = usedMaterials.reduce((sum, m) => sum + Number(m.amount || 0), 0);
+  // Global work category dynamic costing
+  const totalLabourCost = isLabourEnabled ? allocations.reduce((sum, a) => sum + Number(a.amount || 0), 0) : 0;
+  const totalMaterialCost = isMaterialEnabled ? usedMaterials.reduce((sum, m) => sum + Number(m.amount || 0), 0) : 0;
   const totalTaskCost = totalLabourCost + totalMaterialCost;
   const isCostExceeded = wbsBudgetAmount > 0 && totalTaskCost > wbsBudgetAmount;
 
-  const totalMaterialQty = usedMaterials.reduce((sum, m) => sum + Number(m.quantity || 0), 0);
-  const isQtyExceeded = wbsPlannedQty > 0 && totalMaterialQty > wbsPlannedQty;
+  const totalMaterialQty = isMaterialEnabled ? usedMaterials.reduce((sum, m) => sum + Number(m.quantity || 0), 0) : 0;
+  const isQtyExceeded = isMaterialEnabled && wbsPlannedQty > 0 && totalMaterialQty > wbsPlannedQty;
 
   const fetchData = async () => {
     setIsLoading(true);
@@ -226,15 +288,17 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       apiRequest<Employee[]>('/employees'),
       apiRequest<any[]>('/labours'),
       apiRequest<any[]>('/materials/master'),
+      apiRequest<any[]>('/equipment'),
     ];
 
-    const [tRes, pRes, eRes, lRes, matRes] = await Promise.all(promises);
+    const [tRes, pRes, eRes, lRes, matRes, eqRes] = await Promise.all(promises);
 
     if (tRes.success && tRes.data) setTasks(tRes.data);
     if (pRes?.success && pRes.data) setProjects(pRes.data);
     if (eRes?.success && eRes.data) setEmployees(eRes.data.filter((e: Employee) => e.status === 'active'));
     if (lRes?.success && lRes.data) setLabours(lRes.data);
     if (matRes?.success && matRes.data) setMaterialsMaster(matRes.data);
+    if (eqRes?.success && eqRes.data) setEquipmentMaster(eqRes.data);
 
     setIsLoading(false);
   };
@@ -320,9 +384,10 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     setEditingTask(t);
     setProjectId(t.project_id);
     setWbsId(t.wbs_id || 0);
+    setFormErrors({});
     
     // Support multiple employees (initial fast populate from row)
-    if ((t as any).assigned_employees && Array.isArray((t as any).assigned_employees)) {
+    if ((t as any).assigned_employees && Array.isArray((t as any).assigned_employees) && (t as any).assigned_employees.length > 0) {
       setAssignedEmployeeIds((t as any).assigned_employees.map((e: any) => String(e.employee_id)));
     } else if (t.assigned_employee_id) {
       setAssignedEmployeeIds([String(t.assigned_employee_id)]);
@@ -330,74 +395,44 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       setAssignedEmployeeIds([]);
     }
     
-    setAllocations([]);
+    // Initial populate from row
     const initialUsedMaterials = (t as any).used_materials || (t as any).materials || [];
     setUsedMaterials(Array.isArray(initialUsedMaterials) ? initialUsedMaterials : []);
-    resetMaterialForm();
 
-    // Fetch fresh complete task details from backend to ensure all assignments and materials are up to date
-    apiRequest<any>(`/tasks/${t.task_id}`).then(res => {
-      if (res.success && res.data) {
-        const fresh = res.data;
-        if (fresh.assigned_employees && Array.isArray(fresh.assigned_employees)) {
-          setAssignedEmployeeIds(fresh.assigned_employees.map((e: any) => String(e.employee_id)));
-        }
-        const freshMats = fresh.used_materials || fresh.materials;
-        if (Array.isArray(freshMats)) {
-          setUsedMaterials(freshMats);
-        }
-        if (fresh.allocations && Array.isArray(fresh.allocations) && fresh.allocations.length > 0) {
-          setAllocations(fresh.allocations.map((a: any) => ({
-            work_log_id: a.work_log_id,
-            labour_id: a.labour_id || '',
-            work_date: a.work_date ? a.work_date.split('T')[0] : '',
-            amount: a.amount || '',
-            work_description: a.work_description || '',
-            payment_status: a.payment_status?.toLowerCase() || 'pending',
-          })));
-        }
-      }
-    }).catch(console.error);
-
-    apiService.get<any[]>(`/tasks/${t.task_id}/allocations`).then(res => {
-      if (res.success && res.data) {
-        const task = t;
-        setAllocations(
-          task.allocations?.map((a: any) => ({
-            work_log_id: a.work_log_id,
-            labour_id: a.labour_id || '',
-            work_date: a.work_date ? a.work_date.split('T')[0] : '',
-            amount: a.amount || '',
-            work_description: a.work_description || '',
-            payment_status: a.payment_status?.toLowerCase() || 'pending',
-          })) || res.data.map((a: any) => ({
-            work_log_id: a.work_log_id,
-            labour_id: a.labour_id || '',
-            work_date: a.work_date ? a.work_date.split('T')[0] : '',
-            amount: a.amount || '',
-            work_description: a.work_description || '',
-            payment_status: a.payment_status?.toLowerCase() || 'pending',
-          })) || []
-        );
-        resetAllocationForm();
-      }
-    }).catch(console.error);
-
-    apiService.get<any[]>(`/tasks/${t.task_id}/dependencies`).then(res => {
-      if (res.success && res.data) {
-        setDependencies(res.data.map((d: any) => ({
-          predecessor_task_id: d.predecessor_task_id,
-          dependency_type: d.dependency_type || 'FS',
-          lag_days: d.lag_days || 0
-        })));
-      } else {
-        setDependencies([]);
-      }
-    }).catch(console.error);
+    if (Array.isArray(t.allocations) && t.allocations.length > 0) {
+      setAllocations(t.allocations.map((a: any) => ({
+        work_log_id: a.work_log_id,
+        labour_id: String(a.labour_id || ''),
+        work_date: a.work_date ? a.work_date.split('T')[0] : '',
+        amount: String(a.amount ?? ''),
+        work_description: a.work_description || '',
+        payment_status: a.payment_status?.toLowerCase() || 'pending',
+      })));
+    } else {
+      setAllocations([]);
+    }
 
     setTaskCode(t.task_code || '');
     setTaskName(t.task_name);
-    setDescription(t.description || '');
+
+    // Parse and extract clean human-readable description if stored as JSON
+    let cleanDesc = t.description || '';
+    if (cleanDesc.trim().startsWith('{') || cleanDesc.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(cleanDesc.trim());
+        if (typeof parsed === 'object' && parsed !== null) {
+          cleanDesc = parsed.note || parsed.description || parsed.work_description || '';
+          if (!cleanDesc) {
+            cleanDesc = Object.entries(parsed)
+              .filter(([_, v]) => typeof v === 'string' || typeof v === 'number')
+              .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`)
+              .join(', ');
+          }
+        }
+      } catch (_e) {}
+    }
+    setDescription(cleanDesc);
+
     setWorkerCount(t.required_worker_count);
     setWorkingHours(Number(t.estimated_hours));
     setStartDate(t.start_date ? t.start_date.split('T')[0] : '');
@@ -405,13 +440,67 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     setTargetDate(t.target_date ? t.target_date.split('T')[0] : '');
     setTargetTime(t.target_time || '');
     setPriority((t as any).priority || 'medium');
-    setProgressPercentage(t.progress_percentage || 0);
+
+    // Automatic progress calculation from actual vs estimated hours if available
+    const est = Number(t.estimated_hours || 0);
+    const act = Number(t.actual_hours || 0);
+    const autoP = est > 0 ? Math.min(100, Math.round((act / est) * 100)) : 0;
+    setProgressPercentage(t.progress_percentage !== undefined && t.progress_percentage !== null && t.progress_percentage > 0 ? t.progress_percentage : autoP);
+
     setTaskAddress((t as any).task_address || '');
     setLatitude((t as any).latitude || '');
     setLongitude((t as any).longitude || '');
     setStatus(t.status as any);
-    setFormErrors({});
+
+    resetMaterialForm();
+    resetAllocationForm();
     setIsModalOpen(true);
+
+    // Concurrently fetch complete saved data from server to ensure 100% data fidelity (no race conditions)
+    try {
+      const [taskRes, allocRes, depRes] = await Promise.all([
+        apiRequest<any>(`/tasks/${t.task_id}`),
+        apiService.get<any[]>(`/tasks/${t.task_id}/allocations`),
+        apiService.get<any[]>(`/tasks/${t.task_id}/dependencies`),
+      ]);
+
+      if (taskRes.success && taskRes.data) {
+        const fresh = taskRes.data;
+        if (fresh.assigned_employees && Array.isArray(fresh.assigned_employees) && fresh.assigned_employees.length > 0) {
+          setAssignedEmployeeIds(fresh.assigned_employees.map((e: any) => String(e.employee_id)));
+        } else if (fresh.assigned_employee_id) {
+          setAssignedEmployeeIds([String(fresh.assigned_employee_id)]);
+        }
+
+        const freshMats = fresh.used_materials || fresh.materials;
+        if (Array.isArray(freshMats)) {
+          setUsedMaterials(freshMats);
+        }
+      }
+
+      if (allocRes.success && Array.isArray(allocRes.data)) {
+        setAllocations(
+          allocRes.data.map((a: any) => ({
+            work_log_id: a.work_log_id,
+            labour_id: String(a.labour_id || ''),
+            work_date: a.work_date ? a.work_date.split('T')[0] : '',
+            amount: String(a.amount ?? ''),
+            work_description: a.work_description || '',
+            payment_status: a.payment_status?.toLowerCase() || 'pending',
+          }))
+        );
+      }
+
+      if (depRes.success && Array.isArray(depRes.data)) {
+        setDependencies(depRes.data.map((d: any) => ({
+          predecessor_task_id: d.predecessor_task_id,
+          dependency_type: d.dependency_type || 'FS',
+          lag_days: d.lag_days || 0
+        })));
+      }
+    } catch (err) {
+      console.error('Error fetching full task edit details:', err);
+    }
   };
 
   const openStatusModal = (t: Task) => {
@@ -424,6 +513,84 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const openViewLogs = (t: Task) => {
     setHistoryTaskId(t.task_id);
     setIsHistoryModalOpen(true);
+  };
+
+  const renderFormattedDescription = (desc?: string) => {
+    if (!desc || !desc.trim()) {
+      return <span style={{ color: 'var(--text-muted)' }}>No detailed scope of work provided for this task.</span>;
+    }
+    const trimmed = desc.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed === 'string') return <span style={{ whiteSpace: 'pre-wrap' }}>{parsed}</span>;
+        if (typeof parsed === 'object' && parsed !== null) {
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {parsed.note && (
+                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+                  {parsed.note}
+                </div>
+              )}
+              {parsed.description && (
+                <div style={{ color: 'var(--text-primary)' }}>
+                  {parsed.description}
+                </div>
+              )}
+              {parsed.work_description && (
+                <div style={{ color: 'var(--text-primary)' }}>
+                  {parsed.work_description}
+                </div>
+              )}
+              {Object.entries(parsed)
+                .filter(([k]) => !['note', 'description', 'work_description'].includes(k))
+                .map(([key, val]: [string, any]) => {
+                  if (Array.isArray(val)) {
+                    if (val.length === 0) return null;
+                    return (
+                      <div key={key} style={{ background: 'var(--bg-card)', padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.75rem', textTransform: 'uppercase', color: '#6366f1', marginBottom: '0.35rem' }}>
+                          {key.replace(/_/g, ' ')} ({val.length})
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                          {val.map((item: any, i: number) => {
+                            const label = typeof item === 'object' && item !== null
+                              ? (item.name || item.material_name || item.labour_name || item.contractor_name || item.role || item.title || JSON.stringify(item))
+                              : String(item);
+                            const qty = typeof item === 'object' && item !== null && (item.quantity || item.hours)
+                              ? ` (${item.quantity || item.hours} ${item.unit || 'hrs'})`
+                              : '';
+                            return (
+                              <span key={i} style={{ background: 'rgba(99,102,241,0.12)', color: 'var(--text-primary)', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 500 }}>
+                                {label}{qty}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (typeof val === 'object' && val !== null) {
+                    return (
+                      <div key={key} style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        <strong style={{ textTransform: 'capitalize', color: 'var(--text-muted)' }}>{key.replace(/_/g, ' ')}: </strong>
+                        <span>{JSON.stringify(val)}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={key} style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      <strong style={{ textTransform: 'capitalize', color: 'var(--text-muted)' }}>{key.replace(/_/g, ' ')}: </strong>
+                      <span style={{ color: 'var(--text-primary)' }}>{String(val)}</span>
+                    </div>
+                  );
+                })}
+            </div>
+          );
+        }
+      } catch (_e) {}
+    }
+    return <span style={{ whiteSpace: 'pre-wrap' }}>{desc}</span>;
   };
 
   const openViewDetails = async (t: Task) => {
@@ -444,8 +611,12 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
   const openLogTimesheetModal = (t: Task) => {
     setTimesheetTask(t);
+    const assigned = (t as any).assigned_employee_ids && Array.isArray((t as any).assigned_employee_ids)
+      ? (t as any).assigned_employee_ids.map(String)
+      : ((t as any).assigned_to ? [String((t as any).assigned_to)] : (user?.employee_id ? [String(user.employee_id)] : []));
+    setTimesheetEmployeeIds(assigned.length > 0 ? assigned : (employees[0] ? [String(employees[0].employee_id)] : []));
     setTimesheetForm({
-      employee_id: user?.employee_id || (user as any)?.id || (employees[0]?.employee_id || ''),
+      employee_id: assigned[0] || '',
       log_date: new Date().toISOString().split('T')[0],
       working_hours: '',
       comment: '',
@@ -456,8 +627,8 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const handleSaveTimesheet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!timesheetTask) return;
-    if (!timesheetForm.employee_id) {
-      showError('Please select an employee');
+    if (timesheetEmployeeIds.length === 0) {
+      showError('Please select at least one employee');
       return;
     }
     const hrs = Number(timesheetForm.working_hours);
@@ -474,23 +645,28 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
     setIsLoggingTimesheet(true);
     try {
-      const res = await apiService.post('/timesheets', {
-        project_id: timesheetTask.project_id,
-        wbs_id: timesheetTask.wbs_id || null,
-        task_id: timesheetTask.task_id,
-        employee_id: Number(timesheetForm.employee_id),
-        log_date: timesheetForm.log_date,
-        working_hours: hrs,
-        comment: timesheetForm.comment || null,
-      });
+      const promises = timesheetEmployeeIds.map((empId) =>
+        apiService.post('/timesheets', {
+          project_id: timesheetTask.project_id,
+          wbs_id: timesheetTask.wbs_id || null,
+          task_id: timesheetTask.task_id,
+          employee_id: Number(empId),
+          log_date: timesheetForm.log_date,
+          working_hours: hrs,
+          comment: timesheetForm.comment || null,
+        })
+      );
 
-      if (res.success) {
-        showSuccess('Timesheet logged successfully for task');
+      const results = await Promise.all(promises);
+      const successCount = results.filter((r) => r.success).length;
+
+      if (successCount > 0) {
+        showSuccess(`Timesheet logged successfully for ${successCount} employee(s)`);
         setIsTimesheetModalOpen(false);
         setTimesheetTask(null);
         fetchData();
       } else {
-        showError(res.message || 'Failed to log timesheet');
+        showError('Failed to log timesheets for selected employees');
       }
     } catch (err: any) {
       showError(err.message || 'Failed to log timesheet');
@@ -549,15 +725,15 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       return;
     }
 
-    // Material availability validation
-    if (selectedMasterMaterial) {
-      const availStock = Number(selectedMasterMaterial.available_stock || 0);
+    // Material stock availability validation (for physical materials with inventory)
+    if (selectedMasterOption && selectedMasterOption.type === 'material') {
+      const availStock = Number(selectedMasterOption.available_stock || 0);
       if (availStock <= 0) {
-        showError(`Material "${selectedMasterMaterial.material_name}" is currently out of stock (Available: 0 ${selectedMasterMaterial.unit || 'Nos'}). Cannot add to task.`);
+        showError(`Material "${selectedMasterOption.name}" is currently out of stock (Available: 0 ${selectedMasterOption.unit || 'Nos'}). Cannot add to task.`);
         return;
       }
       if (qty > availStock) {
-        showError(`Requested quantity (${qty}) exceeds available stock (${availStock} ${selectedMasterMaterial.unit || 'Nos'}).`);
+        showError(`Requested quantity (${qty}) exceeds available stock (${availStock} ${selectedMasterOption.unit || 'Nos'}).`);
         return;
       }
     }
@@ -634,7 +810,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       .map(id => parseInt(id, 10))
       .filter(id => !isNaN(id) && id > 0);
 
-    if (sanitizedEmployeeIds.length === 0 && allocations.length === 0) {
+    if (isLabourEnabled && sanitizedEmployeeIds.length === 0 && allocations.length === 0) {
       setFormErrors({ assigned_employee_ids: 'Please select an employee or add a labour allocation.' });
       return;
     }
@@ -1156,7 +1332,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                   Description & Scope of Work
                 </div>
                 <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  {viewingTask.description || 'No detailed scope of work provided for this task.'}
+                  {renderFormattedDescription(viewingTask.description)}
                 </div>
                 {(viewingTask as any).task_address && (
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -1166,18 +1342,18 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 )}
               </div>
 
-              {/* Used Materials if any */}
-              {viewingTask.used_materials && viewingTask.used_materials.length > 0 && (
+              {/* Used Materials if any (when material category is enabled) */}
+              {isMaterialEnabled && viewingTask.used_materials && viewingTask.used_materials.length > 0 && (
                 <div style={{ padding: '1rem', borderRadius: '8px', background: 'var(--card-bg, #ffffff)', border: '1px solid var(--border-color)' }}>
                   <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Package size={15} color="#d97706" /> Used Materials ({viewingTask.used_materials.length})
+                    <Package size={15} color="#d97706" /> Used Materials & Equipment ({viewingTask.used_materials.length})
                   </div>
                   <div style={{ border: '1px solid var(--border-color)', borderRadius: '6px', overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                       <thead style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
                         <tr>
                           <th style={{ padding: '0.5rem 0.65rem', textAlign: 'left' }}>#</th>
-                          <th style={{ padding: '0.5rem 0.65rem', textAlign: 'left' }}>Material Name</th>
+                          <th style={{ padding: '0.5rem 0.65rem', textAlign: 'left' }}>Item Name</th>
                           <th style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>Date Used</th>
                           <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Qty</th>
                           <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Rate</th>
@@ -1265,19 +1441,15 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               </div>
             </div>
 
-            <FormSelect
-              label="Employee Name *"
-              value={timesheetForm.employee_id}
-              onChange={(e) => setTimesheetForm({ ...timesheetForm, employee_id: e.target.value })}
-              options={[
-                { value: '', label: '-- Select Employee --' },
-                ...employees.map((emp) => ({
-                  value: emp.employee_id,
-                  label: `${emp.name} (${emp.employee_code})`,
-                })),
-              ]}
-              required
-            />
+            <div style={{ marginBottom: '1rem' }}>
+              <EmployeeMultiSelect
+                label="Employee(s) Working on this Task *"
+                placeholder="Search and select employees..."
+                employees={employees}
+                selectedIds={timesheetEmployeeIds}
+                onChange={setTimesheetEmployeeIds}
+              />
+            </div>
 
             <div className="grid-2-col">
               <FormInput
@@ -1474,14 +1646,44 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                   { value: 'urgent', label: 'Urgent' },
                 ]}
               />
-              <FormInput
-                label="Progress % (0-100)"
-                type="number"
-                min="0"
-                max="100"
-                value={progressPercentage}
-                onChange={(e) => setProgressPercentage(parseInt(e.target.value) || 0)}
-              />
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                  <label className="form-label" style={{ marginBottom: 0, fontSize: '0.82rem' }}>Progress % (0-100)</label>
+                  {editingTask && Number(workingHours || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const est = Number(workingHours || 0);
+                        const act = Number(editingTask.actual_hours || 0);
+                        const autoP = est > 0 ? Math.min(100, Math.round((act / est) * 100)) : 0;
+                        setProgressPercentage(autoP);
+                        showSuccess(`Auto-calculated progress: ${autoP}% (${act}h done of ${est}h planned)`);
+                      }}
+                      style={{
+                        background: 'rgba(99, 102, 241, 0.12)',
+                        border: '1px solid rgba(99, 102, 241, 0.3)',
+                        color: 'var(--accent-primary)',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        borderRadius: '4px',
+                        padding: '0.15rem 0.45rem',
+                        cursor: 'pointer',
+                      }}
+                      title="Auto-calculate from actual hours / planned hours"
+                    >
+                      ⚡ Auto: {Number(workingHours || 0) > 0 ? Math.min(100, Math.round((Number(editingTask.actual_hours || 0) / Number(workingHours || 1)) * 100)) : 0}%
+                    </button>
+                  )}
+                </div>
+                <FormInput
+                  label=""
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={progressPercentage}
+                  onChange={(e) => setProgressPercentage(parseInt(e.target.value) || 0)}
+                />
+              </div>
             </div>
           </div>
 
@@ -1645,14 +1847,16 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
             </div>
           </div>
 
-          <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
-            <div style={{ background: '#6366f1', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
-              <Calendar size={16} /> Labour / Contractor Daily Allocation
-            </div>
-            <div style={{ border: '1px solid #e2e8f0', borderTop: 'none', padding: '1.5rem', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px' }}>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-                Add daily work allocation records for workers on this task. Each worker can work multiple dates, and multiple workers can be allocated per date.
-              </p>
+          {/* Labour / Contractor Daily Allocation (respects Global Work Category Settings) */}
+          {isLabourEnabled && (
+            <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
+              <div style={{ background: '#6366f1', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
+                <Calendar size={16} /> Labour / Contractor Daily Allocation
+              </div>
+              <div style={{ border: '1px solid #e2e8f0', borderTop: 'none', padding: '1.5rem', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px' }}>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem' }}>
+                  Add daily work allocation records for workers on this task. Each worker can work multiple dates, and multiple workers can be allocated per date.
+                </p>
 
               {(!startDate || !targetDate) && (
                 <div style={{ padding: '0.75rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', borderRadius: '6px', fontSize: '0.85rem', marginBottom: '1rem' }}>
@@ -1869,15 +2073,17 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               </div>
             </div>
           </div>
+          )}
 
-          {/* Used Materials Allocation */}
+          {/* Used Materials & Equipment Allocation (respects Global Work Category Settings) */}
+          {isMaterialEnabled && (
           <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
             <div style={{ background: '#10b981', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
-              <Package size={16} /> Used Materials Allocation (Quantities & Costs to match Quotation)
+              <Package size={16} /> Used Materials & Equipment Allocation (Quantities & Costs to match Quotation)
             </div>
             <div style={{ border: '1px solid #e2e8f0', borderTop: 'none', padding: '1.5rem', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px' }}>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
-                Add used material records for this task with quantity and rate to match against planned quotation materials.
+                Add used material or equipment records for this task with quantity/duration and rate to match against planned quotation costs.
               </p>
 
               {/* WBS Quantity Exceeded Warning */}
@@ -1904,13 +2110,13 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               <div style={{ background: '#f8fafc', padding: '1.25rem', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Material Name / Master <span style={{ color: '#ef4444' }}>*</span></label>
+                    <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Material / Equipment Master <span style={{ color: '#ef4444' }}>*</span></label>
                     <div style={{ position: "relative" }}>
                       <input 
                         type="text" 
                         list="materialsMasterOptions"
                         className="form-input" 
-                        placeholder="Search material or type new..." 
+                        placeholder="Search material or equipment..." 
                         value={materialForm.material_name} 
                         onChange={(e) => handleMaterialSelect(e.target.value)} 
                         style={{ width: "100%", paddingRight: "2rem", padding: '0.45rem 0.65rem', fontSize: '0.85rem' }}
@@ -1920,22 +2126,26 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                       </div>
                     </div>
                     <datalist id="materialsMasterOptions">
-                      {materialsMaster.map((m: any) => (
-                        <option key={m.material_id} value={m.material_name}>
-                          Available: {m.available_stock ?? 0} {m.unit || 'Nos'} | Rate: ₹{m.billing_rate || m.rate || 0}
+                      {combinedMaterialOptions.map((opt: any) => (
+                        <option key={opt.key} value={opt.name}>
+                          {opt.label}
                         </option>
                       ))}
                     </datalist>
 
-                    {selectedMasterMaterial && (
+                    {selectedMasterOption && (
                       <div style={{ marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                        {Number(selectedMasterMaterial.available_stock || 0) > 0 ? (
+                        {selectedMasterOption.type === 'equipment' ? (
+                          <span style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                            🚜 Equipment ({selectedMasterOption.code}) · Status: {selectedMasterOption.status || 'Available'} · Rate: ₹{selectedMasterOption.rate}/{selectedMasterOption.unit}
+                          </span>
+                        ) : Number(selectedMasterOption.available_stock || 0) > 0 ? (
                           <span style={{ fontSize: '0.75rem', color: '#059669', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                            <Package size={13} /> Available Stock: {Number(selectedMasterMaterial.available_stock)} {selectedMasterMaterial.unit || 'Nos'}
+                            <Package size={13} /> Available Stock: {Number(selectedMasterOption.available_stock)} {selectedMasterOption.unit || 'Nos'}
                           </span>
                         ) : (
                           <span style={{ fontSize: '0.75rem', color: '#dc2626', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                            <AlertTriangle size={13} /> Out of Stock (0 {selectedMasterMaterial.unit || 'Nos'} available)
+                            <AlertTriangle size={13} /> Out of Stock (0 {selectedMasterOption.unit || 'Nos'} available)
                           </span>
                         )}
                       </div>
@@ -2161,6 +2371,58 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                     </tfoot>
                   )}
                 </table>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* Dynamic Task Costing & Category Validation Summary */}
+          <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginTop: '1.25rem', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <DollarSign size={16} color="#10b981" /> Task Costing Summary & Category Status
+              </span>
+              <div style={{ display: 'flex', gap: '0.4rem', fontSize: '0.75rem' }}>
+                <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isLabourEnabled ? 'rgba(99,102,241,0.12)' : 'rgba(239,68,68,0.1)', color: isLabourEnabled ? '#6366f1' : '#ef4444', fontWeight: 600 }}>
+                  Labour: {isLabourEnabled ? 'Enabled' : 'Disabled'}
+                </span>
+                <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isMaterialEnabled ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.1)', color: isMaterialEnabled ? '#10b981' : '#ef4444', fontWeight: 600 }}>
+                  Material & Equipment: {isMaterialEnabled ? 'Enabled' : 'Disabled'}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
+              {isLabourEnabled && (
+                <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Labour / Contractor Cost</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#6366f1', marginTop: '0.15rem' }}>
+                    {currencySymbol}{totalLabourCost.toFixed(2)}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{allocations.length} daily allocations</div>
+                </div>
+              )}
+
+              {isMaterialEnabled && (
+                <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Material & Equipment Cost</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#10b981', marginTop: '0.15rem' }}>
+                    {currencySymbol}{totalMaterialCost.toFixed(2)}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{usedMaterials.length} items logged</div>
+                </div>
+              )}
+
+              <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Total Task Cost</div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 800, color: isCostExceeded ? '#ef4444' : 'var(--text-primary)', marginTop: '0.15rem' }}>
+                  {currencySymbol}{totalTaskCost.toFixed(2)}
+                </div>
+                {wbsBudgetAmount > 0 && (
+                  <div style={{ fontSize: '0.7rem', color: isCostExceeded ? '#ef4444' : '#059669', fontWeight: 600 }}>
+                    {isCostExceeded ? `Exceeds budget by ${currencySymbol}${(totalTaskCost - wbsBudgetAmount).toFixed(2)}` : `Budget: ${currencySymbol}${wbsBudgetAmount.toFixed(2)}`}
+                  </div>
+                )}
               </div>
             </div>
           </div>

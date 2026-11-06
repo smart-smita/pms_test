@@ -33,6 +33,11 @@ export class EmployeeService {
       assigned_wbs_id?: number | null;
       department?: string | null;
       contact_number?: string | null;
+      phone_country_code?: string | null;
+      address?: string | null;
+      city?: string | null;
+      state?: string | null;
+      postal_code?: string | null;
       nationality_id?: number | null;
       country_id?: number | null;
       emreads_id?: string | null;
@@ -86,6 +91,11 @@ export class EmployeeService {
       assigned_wbs_id: data.assigned_wbs_id,
       department: data.department || null,
       contact_number: data.contact_number || null,
+      phone_country_code: data.phone_country_code || '+91',
+      address: data.address || null,
+      city: data.city || null,
+      state: data.state || null,
+      postal_code: data.postal_code || null,
       nationality_id: data.nationality_id ? Number(data.nationality_id) : null,
       country_id: data.country_id ? Number(data.country_id) : null,
       emreads_id: data.emreads_id || null,
@@ -216,6 +226,11 @@ export class EmployeeService {
     if (data.assigned_wbs_id !== undefined) updatePayload.assigned_wbs_id = data.assigned_wbs_id;
     if (data.department !== undefined) updatePayload.department = data.department;
     if (data.contact_number !== undefined) updatePayload.contact_number = data.contact_number;
+    if (data.phone_country_code !== undefined) updatePayload.phone_country_code = data.phone_country_code;
+    if (data.address !== undefined) updatePayload.address = data.address;
+    if (data.city !== undefined) updatePayload.city = data.city;
+    if (data.state !== undefined) updatePayload.state = data.state;
+    if (data.postal_code !== undefined) updatePayload.postal_code = data.postal_code;
     if (data.nationality_id !== undefined) updatePayload.nationality_id = data.nationality_id ? Number(data.nationality_id) : null;
     if (data.country_id !== undefined) updatePayload.country_id = data.country_id ? Number(data.country_id) : null;
     if (data.emreads_id !== undefined) updatePayload.emreads_id = data.emreads_id;

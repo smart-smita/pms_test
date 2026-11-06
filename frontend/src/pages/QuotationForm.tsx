@@ -99,6 +99,41 @@ export interface WbsMaterialItem {
   end_date?: string;
 }
 
+export interface WbsContractorItem {
+  id: string;
+  contractor_id?: number | null;
+  contractor_name: string;
+  work_description: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  start_date?: string;
+  end_date?: string;
+}
+
+export interface WbsEquipmentItem {
+  id: string;
+  equipment_id?: number | null;
+  equipment_name: string;
+  usage_duration: number;
+  rate: number;
+  amount: number;
+  start_date?: string;
+  end_date?: string;
+  remarks?: string;
+}
+
+export interface WbsOtherExpenseItem {
+  id: string;
+  expense_category: string;
+  description: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  start_date?: string;
+  end_date?: string;
+}
+
 export interface QuotationWbsItem {
   id: string; // unique client id
   wbs_id?: number | null;
@@ -109,6 +144,9 @@ export interface QuotationWbsItem {
   end_date: string;
   labours: WbsLabourItem[];
   materials: WbsMaterialItem[];
+  contractors?: WbsContractorItem[];
+  equipment?: WbsEquipmentItem[];
+  other_expenses?: WbsOtherExpenseItem[];
 }
 
 interface UploadedDocItem {
@@ -189,6 +227,54 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
   // Documents
   const [documentsList, setDocumentsList] = useState<UploadedDocItem[]>([]);
+
+  // Dynamic Project Costing Source State (Project → WBS → Task → Costing Type → Costing Details)
+  const [projectCostingSource, setProjectCostingSource] = useState<any | null>(null);
+  const [isLoadingCostingSource, setIsLoadingCostingSource] = useState(false);
+  const [selectedSourceWbsId, setSelectedSourceWbsId] = useState<number | null>(null);
+  const [selectedSourceTaskId, setSelectedSourceTaskId] = useState<number | null>(null);
+  const [selectedCostingTypeTab, setSelectedCostingTypeTab] = useState<string>('');
+  const [selectedSourceRecordIds, setSelectedSourceRecordIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (projectMode === 'existing' && formData.project_id) {
+      setIsLoadingCostingSource(true);
+      apiRequest<any>(`/quotations/project-costing-source/${formData.project_id}`)
+        .then((res) => {
+          if (res.success && res.data) {
+            setProjectCostingSource(res.data);
+            const wbsList = res.data.wbs_list || [];
+            if (wbsList.length > 0) {
+              const firstWbs = wbsList[0];
+              setSelectedSourceWbsId(firstWbs.project_wbs_id);
+              if (firstWbs.tasks && firstWbs.tasks.length > 0) {
+                const firstTask = firstWbs.tasks[0];
+                setSelectedSourceTaskId(firstTask.task_id);
+                if (firstTask.available_costing_types && firstTask.available_costing_types.length > 0) {
+                  setSelectedCostingTypeTab(firstTask.available_costing_types[0]);
+                } else {
+                  setSelectedCostingTypeTab('');
+                }
+              }
+            }
+          } else {
+            setProjectCostingSource(null);
+          }
+        })
+        .catch(() => {
+          setProjectCostingSource(null);
+        })
+        .finally(() => {
+          setIsLoadingCostingSource(false);
+        });
+    } else {
+      setProjectCostingSource(null);
+      setSelectedSourceWbsId(null);
+      setSelectedSourceTaskId(null);
+      setSelectedCostingTypeTab('');
+      setSelectedSourceRecordIds({});
+    }
+  }, [projectMode, formData.project_id]);
 
   // Quick Customer Creation Inline Modal
   const [isQuickCustomerOpen, setIsQuickCustomerOpen] = useState(false);
@@ -295,12 +381,18 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               const mappedItems: QuotationWbsItem[] = q.disciplines.map((d: any, idx: number) => {
                 let parsedLabours = d.labours || [];
                 let parsedMaterials = d.materials || [];
+                let parsedContractors = d.contractors || [];
+                let parsedEquipment = d.equipment || [];
+                let parsedOther = d.other_expenses || [];
 
                 if (d.description && d.description.includes('{"labours"')) {
                   try {
                     const parsed = JSON.parse(d.description);
                     if (!d.labours || d.labours.length === 0) parsedLabours = parsed.labours || [];
                     if (!d.materials || d.materials.length === 0) parsedMaterials = parsed.materials || [];
+                    if (!d.contractors || d.contractors.length === 0) parsedContractors = parsed.contractors || [];
+                    if (!d.equipment || d.equipment.length === 0) parsedEquipment = parsed.equipment || [];
+                    if (!d.other_expenses || d.other_expenses.length === 0) parsedOther = parsed.other_expenses || [];
                   } catch (e) { }
                 }
 
@@ -314,6 +406,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   end_date: d.end_date ? d.end_date.split('T')[0] : '',
                   labours: parsedLabours,
                   materials: parsedMaterials,
+                  contractors: parsedContractors,
+                  equipment: parsedEquipment,
+                  other_expenses: parsedOther,
                 };
               });
               setWbsItems(mappedItems);
@@ -400,18 +495,30 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
   // Calculations Result
   const calculations = useMemo(() => {
     let labourSubtotal = 0;
+    let contractorSubtotal = 0;
     let materialSubtotal = 0;
+    let equipmentSubtotal = 0;
+    let otherExpensesSubtotal = 0;
 
     wbsItems.forEach((item) => {
-      if (isLabourEnabled) {
-        item.labours.forEach(l => labourSubtotal += Number(l.amount || 0));
+      if (isLabourEnabled && item.labours) {
+        item.labours.forEach(l => labourSubtotal += Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))));
       }
-      if (isMaterialEnabled) {
-        item.materials.forEach(m => materialSubtotal += Number(m.amount || 0));
+      if (item.contractors) {
+        item.contractors.forEach(c => contractorSubtotal += Number(c.amount || (Number(c.quantity || 1) * Number(c.rate || 0))));
+      }
+      if (isMaterialEnabled && item.materials) {
+        item.materials.forEach(m => materialSubtotal += Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))));
+      }
+      if (item.equipment) {
+        item.equipment.forEach(eq => equipmentSubtotal += Number(eq.amount || (Number(eq.usage_duration || 1) * Number(eq.rate || 0))));
+      }
+      if (item.other_expenses) {
+        item.other_expenses.forEach(oth => otherExpensesSubtotal += Number(oth.amount || (Number(oth.quantity || 1) * Number(oth.rate || 0))));
       }
     });
 
-    const netSubtotal = labourSubtotal + materialSubtotal;
+    const netSubtotal = labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal;
     const discount = Math.min(netSubtotal, Math.max(0, Number(formData.discount_amount || 0)));
     const taxableAmount = Math.max(0, netSubtotal - discount);
 
@@ -429,7 +536,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
     return {
       labourSubtotal,
+      contractorSubtotal,
       materialSubtotal,
+      equipmentSubtotal,
+      otherExpensesSubtotal,
       netSubtotal,
       discountAmount: discount,
       taxableAmount,
@@ -437,7 +547,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       taxDetails,
       grandTotal,
     };
-  }, [wbsItems, formData.discount_amount, selectedTaxes]);
+  }, [wbsItems, formData.discount_amount, selectedTaxes, isLabourEnabled, isMaterialEnabled]);
 
   // Customer Select Options
   const customerOptions: SearchableOption[] = useMemo(() => {
@@ -740,6 +850,269 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     setWbsItems((prev) => prev.filter((item) => item.id !== id));
   };
 
+  // --- Dynamic Project Costing Handlers ---
+  const handleSelectSourceWbs = (wbsId: number) => {
+    setSelectedSourceWbsId(wbsId);
+    setSelectedSourceRecordIds({});
+    const foundWbs = projectCostingSource?.wbs_list?.find((w: any) => w.project_wbs_id === wbsId);
+    if (foundWbs && foundWbs.tasks && foundWbs.tasks.length > 0) {
+      const firstTask = foundWbs.tasks[0];
+      setSelectedSourceTaskId(firstTask.task_id);
+      if (firstTask.available_costing_types && firstTask.available_costing_types.length > 0) {
+        setSelectedCostingTypeTab(firstTask.available_costing_types[0]);
+      } else {
+        setSelectedCostingTypeTab('');
+      }
+    } else {
+      setSelectedSourceTaskId(null);
+      setSelectedCostingTypeTab('');
+    }
+  };
+
+  const handleSelectSourceTask = (taskId: number) => {
+    setSelectedSourceTaskId(taskId);
+    setSelectedSourceRecordIds({});
+    const currentWbs = projectCostingSource?.wbs_list?.find((w: any) => w.project_wbs_id === selectedSourceWbsId);
+    const foundTask = currentWbs?.tasks?.find((t: any) => t.task_id === taskId);
+    if (foundTask && foundTask.available_costing_types && foundTask.available_costing_types.length > 0) {
+      setSelectedCostingTypeTab(foundTask.available_costing_types[0]);
+    } else {
+      setSelectedCostingTypeTab('');
+    }
+  };
+
+  const handleToggleSourceRecord = (recId: string | number) => {
+    const key = String(recId);
+    setSelectedSourceRecordIds(prev => ({
+      ...prev,
+      [key]: !prev[key]
+    }));
+  };
+
+  const handleToggleAllSourceRecords = (items: any[]) => {
+    const allSelected = items.length > 0 && items.every(item => selectedSourceRecordIds[String(item.id || item.source_record_id)]);
+    const nextState: Record<string, boolean> = { ...selectedSourceRecordIds };
+    items.forEach(item => {
+      const key = String(item.id || item.source_record_id);
+      nextState[key] = !allSelected;
+    });
+    setSelectedSourceRecordIds(nextState);
+  };
+
+  const handleImportSelectedCostingToQuotation = () => {
+    const currentWbs = projectCostingSource?.wbs_list?.find((w: any) => w.project_wbs_id === selectedSourceWbsId);
+    const currentTask = currentWbs?.tasks?.find((t: any) => t.task_id === selectedSourceTaskId);
+    if (!currentWbs || !currentTask || !selectedCostingTypeTab) return;
+
+    const sourceItems: any[] = currentTask[selectedCostingTypeTab] || [];
+    const chosenItems = sourceItems.filter(item => selectedSourceRecordIds[String(item.id || item.source_record_id)]);
+
+    if (chosenItems.length === 0) {
+      showWarning('Please select at least one record to add into Quotation.');
+      return;
+    }
+
+    setWbsItems((prev) => {
+      let targetIdx = prev.findIndex(item =>
+        (item.wbs_id && item.wbs_id === currentWbs.project_wbs_id && item.discipline_name === currentTask.task_name) ||
+        item.discipline_name === currentTask.task_name
+      );
+
+      let updatedList = [...prev];
+      let targetItem: QuotationWbsItem;
+
+      if (targetIdx >= 0) {
+        targetItem = { ...updatedList[targetIdx] };
+      } else {
+        targetItem = {
+          id: `wbs_auto_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          wbs_id: currentWbs.project_wbs_id,
+          wbs_template_id: null,
+          wbs_template_name: currentWbs.wbs_name,
+          discipline_name: currentTask.task_name,
+          start_date: currentTask.start_date || '',
+          end_date: currentTask.end_date || '',
+          labours: [],
+          materials: [],
+          contractors: [],
+          equipment: [],
+          other_expenses: []
+        };
+        targetIdx = updatedList.length;
+        updatedList.push(targetItem);
+      }
+
+      targetItem.labours = targetItem.labours ? [...targetItem.labours] : [];
+      targetItem.materials = targetItem.materials ? [...targetItem.materials] : [];
+      targetItem.contractors = targetItem.contractors ? [...targetItem.contractors] : [];
+      targetItem.equipment = targetItem.equipment ? [...targetItem.equipment] : [];
+      targetItem.other_expenses = targetItem.other_expenses ? [...targetItem.other_expenses] : [];
+
+      if (selectedCostingTypeTab === 'labour') {
+        chosenItems.forEach(item => {
+          const newLabour: WbsLabourItem = {
+            id: `lab_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            labour_id: item.labour_type === 'employee' ? null : (item.labour_id || null),
+            labour_name: item.name || 'Labour Worker',
+            labour_type: item.labour_type || 'Skilled',
+            hours: Number(item.hours || 8),
+            rate: Number(item.rate || 0),
+            amount: Number(item.amount || (Number(item.hours || 8) * Number(item.rate || 0))),
+            start_date: item.start_date || undefined,
+            end_date: item.end_date || undefined,
+          };
+          targetItem.labours.push(newLabour);
+        });
+      } else if (selectedCostingTypeTab === 'contractor') {
+        chosenItems.forEach(item => {
+          const newContractor: WbsContractorItem = {
+            id: `ctr_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            contractor_id: item.labour_id || null,
+            contractor_name: item.contractor_name || 'Subcontractor',
+            work_description: item.work_description || 'Contractor Work Execution',
+            quantity: Number(item.quantity || 1),
+            rate: Number(item.rate || 0),
+            amount: Number(item.amount || (Number(item.quantity || 1) * Number(item.rate || 0))),
+            start_date: item.start_date || undefined,
+            end_date: item.end_date || undefined,
+          };
+          targetItem.contractors!.push(newContractor);
+        });
+      } else if (selectedCostingTypeTab === 'material') {
+        chosenItems.forEach(item => {
+          const newMat: WbsMaterialItem = {
+            id: `mat_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            material_id: item.material_id || null,
+            material_name: item.material_name || 'Material Item',
+            unit: item.unit || 'Nos',
+            quantity: Number(item.quantity || 1),
+            rate: Number(item.rate || 0),
+            amount: Number(item.amount || (Number(item.quantity || 1) * Number(item.rate || 0))),
+            start_date: item.start_date || undefined,
+            end_date: item.end_date || undefined,
+          };
+          targetItem.materials.push(newMat);
+        });
+      } else if (selectedCostingTypeTab === 'equipment') {
+        chosenItems.forEach(item => {
+          const newEq: WbsEquipmentItem = {
+            id: `eq_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            equipment_id: item.equipment_id || null,
+            equipment_name: item.equipment_name || 'Equipment',
+            usage_duration: Number(item.usage_duration || 1),
+            rate: Number(item.rate || 0),
+            amount: Number(item.amount || (Number(item.usage_duration || 1) * Number(item.rate || 0))),
+            start_date: item.start_date || undefined,
+            end_date: item.end_date || undefined,
+            remarks: item.remarks || '',
+          };
+          targetItem.equipment!.push(newEq);
+        });
+      } else if (selectedCostingTypeTab === 'other_expenses') {
+        chosenItems.forEach(item => {
+          const newOth: WbsOtherExpenseItem = {
+            id: `oth_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            expense_category: item.expense_category || 'Other Expense',
+            description: item.description || '',
+            quantity: Number(item.quantity || 1),
+            rate: Number(item.rate || 0),
+            amount: Number(item.amount || (Number(item.quantity || 1) * Number(item.rate || 0))),
+            start_date: item.start_date || undefined,
+            end_date: item.end_date || undefined,
+          };
+          targetItem.other_expenses!.push(newOth);
+        });
+      }
+
+      updatedList[targetIdx] = targetItem;
+      return updatedList;
+    });
+
+    showSuccess(`Added ${chosenItems.length} ${selectedCostingTypeTab} item(s) to "${currentTask.task_name}" in Quotation.`);
+    setSelectedSourceRecordIds({});
+  };
+
+  const handleRemoveContractor = (wbsItemId: string, contractorId: string) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        contractors: (item.contractors || []).filter(c => c.id !== contractorId)
+      };
+    }));
+  };
+
+  const handleUpdateContractor = (wbsItemId: string, contractorId: string, field: keyof WbsContractorItem, value: any) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        contractors: (item.contractors || []).map(c => {
+          if (c.id !== contractorId) return c;
+          const updated = { ...c, [field]: value };
+          if (field === 'quantity' || field === 'rate') {
+            updated.amount = Number(updated.quantity || 0) * Number(updated.rate || 0);
+          }
+          return updated;
+        })
+      };
+    }));
+  };
+
+  const handleRemoveEquipment = (wbsItemId: string, eqId: string) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        equipment: (item.equipment || []).filter(eq => eq.id !== eqId)
+      };
+    }));
+  };
+
+  const handleUpdateEquipment = (wbsItemId: string, eqId: string, field: keyof WbsEquipmentItem, value: any) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        equipment: (item.equipment || []).map(eq => {
+          if (eq.id !== eqId) return eq;
+          const updated = { ...eq, [field]: value };
+          if (field === 'usage_duration' || field === 'rate') {
+            updated.amount = Number(updated.usage_duration || 0) * Number(updated.rate || 0);
+          }
+          return updated;
+        })
+      };
+    }));
+  };
+
+  const handleRemoveOtherExpense = (wbsItemId: string, othId: string) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        other_expenses: (item.other_expenses || []).filter(oth => oth.id !== othId)
+      };
+    }));
+  };
+
+  const handleUpdateOtherExpense = (wbsItemId: string, othId: string, field: keyof WbsOtherExpenseItem, value: any) => {
+    setWbsItems(prev => prev.map(item => {
+      if (item.id !== wbsItemId) return item;
+      return {
+        ...item,
+        other_expenses: (item.other_expenses || []).map(oth => {
+          if (oth.id !== othId) return oth;
+          const updated = { ...oth, [field]: value };
+          if (field === 'quantity' || field === 'rate') {
+            updated.amount = Number(updated.quantity || 0) * Number(updated.rate || 0);
+          }
+          return updated;
+        })
+      };
+    }));
+  };
+
   // Toggle Terms Template
   const handleTermsTemplatesChange = (newIds: (string | number)[]) => {
     const nextIds = newIds.map(Number);
@@ -926,15 +1299,20 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       const disciplinesPayload: any[] = [];
 
       wbsItems.forEach((item) => {
-        const totalLabourHours = item.labours.reduce((sum, l) => sum + Number(l.hours || 0), 0);
-        const totalLabourAmount = item.labours.reduce((sum, l) => sum + Number(l.amount || 0), 0);
+        const totalLabourHours = (item.labours || []).reduce((sum, l) => sum + Number(l.hours || 0), 0);
+        const totalLabourAmount = (item.labours || []).reduce((sum, l) => sum + Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))), 0);
         const avgLabourRate = totalLabourHours > 0 ? totalLabourAmount / totalLabourHours : 0;
 
-        const totalMaterialQty = item.materials.reduce((sum, m) => sum + Number(m.quantity || 0), 0);
-        const totalMaterialAmount = item.materials.reduce((sum, m) => sum + Number(m.amount || 0), 0);
+        const totalMaterialQty = (item.materials || []).reduce((sum, m) => sum + Number(m.quantity || 0), 0);
+        const totalMaterialAmount = (item.materials || []).reduce((sum, m) => sum + Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))), 0);
         const avgMaterialRate = totalMaterialQty > 0 ? totalMaterialAmount / totalMaterialQty : 0;
 
-        const wbsType = (item.labours.length > 0 && item.materials.length > 0) ? 'both' : (item.materials.length > 0 ? 'material' : 'labour');
+        const totalContractorAmount = (item.contractors || []).reduce((sum, c) => sum + Number(c.amount || (Number(c.quantity || 1) * Number(c.rate || 0))), 0);
+        const totalEquipmentAmount = (item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || (Number(eq.usage_duration || 1) * Number(eq.rate || 0))), 0);
+        const totalOtherAmount = (item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || (Number(oth.quantity || 1) * Number(oth.rate || 0))), 0);
+
+        const totalWbsAmount = totalLabourAmount + totalMaterialAmount + totalContractorAmount + totalEquipmentAmount + totalOtherAmount;
+        const wbsType = (item.labours && item.labours.length > 0 && item.materials && item.materials.length > 0) ? 'both' : (item.materials && item.materials.length > 0 ? 'material' : 'labour');
 
         disciplinesPayload.push({
           wbs_id: item.wbs_id || null,
@@ -945,8 +1323,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           end_date: item.end_date || null,
           wbs_type: wbsType,
           quantity: 1,
-          rate: totalLabourAmount + totalMaterialAmount,
-          amount: totalLabourAmount + totalMaterialAmount,
+          rate: totalWbsAmount,
+          amount: totalWbsAmount,
           labour_hours: totalLabourHours,
           labour_rate: avgLabourRate,
           labour_cost: totalLabourAmount,
@@ -954,8 +1332,11 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           material_rate: avgMaterialRate,
           material_cost: totalMaterialAmount,
           description: null,
-          labours: item.labours,
-          materials: item.materials
+          labours: item.labours || [],
+          materials: item.materials || [],
+          contractors: item.contractors || [],
+          equipment: item.equipment || [],
+          other_expenses: item.other_expenses || []
         });
       });
 
@@ -1239,9 +1620,32 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                     <SearchableSelect
                       options={projectOptions}
                       value={formData.project_id}
-                      onChange={(val) => {
-                        setFormData((prev) => ({ ...prev, project_id: String(val) }));
+                      onChange={async (val) => {
+                        const projVal = String(val || '');
+                        setFormData((prev) => ({ ...prev, project_id: projVal }));
                         if (errors.project_id) setErrors((prev) => ({ ...prev, project_id: '' }));
+                        if (projVal) {
+                          const sp = projects.find(p => String(p.project_id) === projVal);
+                          if (sp) {
+                            if (sp.currency_id) {
+                              setFormData(prev => ({ ...prev, currency_id: String(sp.currency_id) }));
+                            }
+                            if (sp.customer_id && !formData.customer_id) {
+                              setFormData(prev => ({ ...prev, customer_id: String(sp.customer_id) }));
+                            }
+                            try {
+                              const pDetails = await apiRequest<any>(`/projects/${projVal}`);
+                              if (pDetails.success && pDetails.data) {
+                                if (pDetails.data.currency_id) {
+                                  setFormData(prev => ({ ...prev, currency_id: String(pDetails.data.currency_id) }));
+                                }
+                                if (pDetails.data.taxes && pDetails.data.taxes.length > 0) {
+                                  setSelectedTaxIds(pDetails.data.taxes.map((t: any) => t.tax_id));
+                                }
+                              }
+                            } catch (_e) {}
+                          }
+                        }
                       }}
                       placeholder="Search existing project..."
                     />
@@ -1400,6 +1804,296 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               />
             </div>
           </div>
+
+          {/* Dynamic Project Costing Source Selector (Project → WBS → WBS Task → Costing Type → Costing Details → Quotation) */}
+          {projectMode === 'existing' && formData.project_id && (
+            <div
+              className="glass-card"
+              style={{
+                padding: '1.25rem',
+                border: '1.5px solid var(--accent-primary)',
+                background: 'rgba(99, 102, 241, 0.03)',
+                boxShadow: '0 4px 14px rgba(99, 102, 241, 0.08)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  marginBottom: '1rem',
+                  paddingBottom: '0.65rem',
+                  borderBottom: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.02rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <Sparkles size={18} color="var(--accent-primary)" />
+                  <span>Dynamic Costing Source from Selected Project</span>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  Dependency: <strong style={{ color: 'var(--accent-primary)' }}>Project → WBS → Task → Costing Type → Details</strong>
+                </div>
+              </div>
+
+              {isLoadingCostingSource ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                  <div className="spinner" style={{ margin: '0 auto 0.5rem auto' }} />
+                  Fetching configured WBS tasks and costing records...
+                </div>
+              ) : !projectCostingSource || !projectCostingSource.wbs_list || projectCostingSource.wbs_list.length === 0 ? (
+                <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem', background: 'var(--bg-secondary)', borderRadius: '8px' }}>
+                  No WBS or task costing configured under this project yet. You can still define quotation line items manually below.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {/* Step 1: Select WBS from Project */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                      Step 1: Select Project WBS / Discipline
+                    </label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      {projectCostingSource.wbs_list.map((w: any) => {
+                        const isWbsActive = selectedSourceWbsId === w.project_wbs_id;
+                        const taskCount = w.tasks?.length || 0;
+                        return (
+                          <button
+                            key={w.project_wbs_id}
+                            type="button"
+                            onClick={() => handleSelectSourceWbs(w.project_wbs_id)}
+                            style={{
+                              padding: '0.45rem 0.85rem',
+                              borderRadius: '6px',
+                              fontSize: '0.82rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              border: isWbsActive ? '1.5px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                              background: isWbsActive ? 'var(--accent-primary)' : 'var(--bg-secondary)',
+                              color: isWbsActive ? '#ffffff' : 'var(--text-primary)',
+                              transition: 'all 0.15s ease',
+                            }}
+                          >
+                            {w.wbs_name} ({taskCount} {taskCount === 1 ? 'task' : 'tasks'})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Step 2: Select Task under Selected WBS */}
+                  {(() => {
+                    const activeWbs = projectCostingSource.wbs_list.find((w: any) => w.project_wbs_id === selectedSourceWbsId);
+                    const tasks = activeWbs?.tasks || [];
+                    if (tasks.length === 0) {
+                      return (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                          No tasks configured under "{activeWbs?.wbs_name}".
+                        </div>
+                      );
+                    }
+
+                    const activeTask = tasks.find((t: any) => t.task_id === selectedSourceTaskId) || tasks[0];
+                    const availableTypes: string[] = activeTask?.available_costing_types || [];
+
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--border-color)' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                            Step 2: Select WBS Task
+                          </label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                            {tasks.map((t: any) => {
+                              const isTaskActive = activeTask?.task_id === t.task_id;
+                              return (
+                                <button
+                                  key={t.task_id}
+                                  type="button"
+                                  onClick={() => handleSelectSourceTask(t.task_id)}
+                                  style={{
+                                    padding: '0.4rem 0.75rem',
+                                    borderRadius: '6px',
+                                    fontSize: '0.8rem',
+                                    fontWeight: 500,
+                                    cursor: 'pointer',
+                                    border: isTaskActive ? '1.5px solid var(--info)' : '1px solid var(--border-color)',
+                                    background: isTaskActive ? 'rgba(6, 182, 212, 0.12)' : 'var(--bg-secondary)',
+                                    color: isTaskActive ? 'var(--info)' : 'var(--text-primary)',
+                                    transition: 'all 0.15s ease',
+                                  }}
+                                >
+                                  {t.task_name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Step 3: Available Costing Types (Strictly dynamically determined - hide empty types!) */}
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                            Step 3: Available Costing Types for "{activeTask.task_name}"
+                          </label>
+
+                          {availableTypes.length === 0 ? (
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
+                              No costing records configured under this task.
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                              {availableTypes.map((typeKey) => {
+                                const isTypeActive = selectedCostingTypeTab === typeKey;
+                                const count = (activeTask[typeKey] || []).length;
+                                const labelMap: Record<string, { label: string; icon: string; color: string }> = {
+                                  labour: { label: 'Labour', icon: '👷', color: 'var(--warning)' },
+                                  contractor: { label: 'Contractor', icon: '🤝', color: '#8b5cf6' },
+                                  material: { label: 'Material', icon: '📦', color: 'var(--info)' },
+                                  equipment: { label: 'Equipment', icon: '🚜', color: '#f59e0b' },
+                                  other_expenses: { label: 'Other Expenses', icon: '💼', color: '#10b981' },
+                                };
+                                const meta = labelMap[typeKey] || { label: typeKey, icon: '•', color: 'var(--text-primary)' };
+
+                                return (
+                                  <button
+                                    key={typeKey}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCostingTypeTab(typeKey);
+                                      setSelectedSourceRecordIds({});
+                                    }}
+                                    style={{
+                                      padding: '0.45rem 0.85rem',
+                                      borderRadius: '6px',
+                                      fontSize: '0.82rem',
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                      border: isTypeActive ? `2px solid ${meta.color}` : '1px solid var(--border-color)',
+                                      background: isTypeActive ? 'var(--bg-primary)' : 'var(--bg-secondary)',
+                                      color: isTypeActive ? meta.color : 'var(--text-primary)',
+                                      boxShadow: isTypeActive ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '0.35rem',
+                                      transition: 'all 0.15s ease',
+                                    }}
+                                  >
+                                    <span>{meta.icon}</span>
+                                    <span>{meta.label}</span>
+                                    <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>({count})</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Step 4: Costing Details Records Table with Checkboxes */}
+                        {selectedCostingTypeTab && (
+                          <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.85rem' }}>
+                            {(() => {
+                              const records: any[] = activeTask[selectedCostingTypeTab] || [];
+                              const selectedCount = records.filter(r => selectedSourceRecordIds[String(r.id || r.source_record_id)]).length;
+                              const allChecked = records.length > 0 && selectedCount === records.length;
+
+                              if (records.length === 0) {
+                                return (
+                                  <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                                    No records found for this costing type.
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={allChecked}
+                                        onChange={() => handleToggleAllSourceRecords(records)}
+                                        style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                                      />
+                                      <span>Select All {selectedCostingTypeTab.replace('_', ' ')} records ({records.length})</span>
+                                    </label>
+
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      disabled={selectedCount === 0}
+                                      onClick={handleImportSelectedCostingToQuotation}
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
+                                    >
+                                      <Plus size={13} />
+                                      Add Selected ({selectedCount}) into Quotation Task
+                                    </Button>
+                                  </div>
+
+                                  <div style={{ overflowX: 'auto' }}>
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                                      <thead>
+                                        <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                                          <th style={{ padding: '0.45rem', width: '36px' }}></th>
+                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Description</th>
+                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Category / Type</th>
+                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Hours / Qty</th>
+                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
+                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {records.map((r: any) => {
+                                          const recId = String(r.id || r.source_record_id);
+                                          const isChecked = Boolean(selectedSourceRecordIds[recId]);
+                                          const name = r.name || r.contractor_name || r.material_name || r.equipment_name || r.expense_category || 'Item';
+                                          const sub = r.role || r.work_description || r.unit || r.equipment_code || r.description || '-';
+                                          const qty = r.hours !== undefined ? r.hours : (r.quantity !== undefined ? r.quantity : (r.usage_duration !== undefined ? r.usage_duration : 1));
+                                          const rate = Number(r.rate || 0);
+                                          const amt = Number(r.amount || (qty * rate));
+
+                                          return (
+                                            <tr
+                                              key={recId}
+                                              onClick={() => handleToggleSourceRecord(recId)}
+                                              style={{
+                                                borderBottom: '1px solid var(--border-color)',
+                                                background: isChecked ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                                                cursor: 'pointer',
+                                              }}
+                                            >
+                                              <td style={{ padding: '0.45rem' }}>
+                                                <input
+                                                  type="checkbox"
+                                                  checked={isChecked}
+                                                  onChange={() => handleToggleSourceRecord(recId)}
+                                                  onClick={e => e.stopPropagation()}
+                                                  style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                                                />
+                                              </td>
+                                              <td style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-primary)' }}>{name}</td>
+                                              <td style={{ padding: '0.45rem', color: 'var(--text-secondary)' }}>{sub}</td>
+                                              <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 500 }}>{qty}</td>
+                                              <td style={{ padding: '0.45rem', textAlign: 'right' }}>{rate.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                                              <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                                                {amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 3. WBS TEMPLATE SELECTION */}
           <div className="glass-card" style={{ padding: '1.25rem' }}>
@@ -1581,21 +2275,33 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                             {item.wbs_template_name}
                           </Badge>
                         )}
-                        {(() => {
-                          const hasL = item.labours.some(l => l.labour_id || l.labour_name || Number(l.hours || 0) > 0 || Number(l.rate || 0) > 0);
-                          const hasM = item.materials.some(m => m.material_id || m.material_name || Number(m.quantity || 0) > 0 || Number(m.rate || 0) > 0);
-                          let type = 'NONE';
-                          let bg = 'rgba(156, 163, 175, 0.15)';
-                          let col = 'var(--text-muted)';
-                          if (hasL && !hasM) { type = 'LABOUR'; bg = 'rgba(245, 158, 11, 0.15)'; col = 'var(--warning)'; }
-                          else if (!hasL && hasM) { type = 'MATERIAL'; bg = 'rgba(6, 182, 212, 0.15)'; col = 'var(--info)'; }
-                          else if (hasL && hasM) { type = 'BOTH'; bg = 'rgba(16, 185, 129, 0.15)'; col = 'var(--success)'; }
-                          return (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: bg, color: col }}>
-                              TYPE: {type}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          {item.labours?.length > 0 && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: 'var(--warning)' }}>
+                              👷 Labour ({item.labours.length})
                             </span>
-                          );
-                        })()}
+                          )}
+                          {(item.contractors?.length || 0) > 0 && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.15)', color: '#8b5cf6' }}>
+                              🤝 Contractor ({item.contractors?.length})
+                            </span>
+                          )}
+                          {item.materials?.length > 0 && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: 'var(--info)' }}>
+                              📦 Material ({item.materials.length})
+                            </span>
+                          )}
+                          {(item.equipment?.length || 0) > 0 && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309' }}>
+                              🚜 Equipment ({item.equipment?.length})
+                            </span>
+                          )}
+                          {(item.other_expenses?.length || 0) > 0 && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>
+                              💼 Other ({item.other_expenses?.length})
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => handleRemoveWbsItem(item.id)}
@@ -2043,6 +2749,267 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                         )}
                       </div>
 
+                      {/* Contractor Section */}
+                      {((item.contractors?.length || 0) > 0) && (
+                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
+                              <span>🤝</span> CONTRACTOR DETAILS ({item.contractors?.length})
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            {item.contractors?.map((c) => (
+                              <div
+                                key={c.id}
+                                style={{
+                                  background: 'var(--bg-secondary)',
+                                  border: '1px solid var(--border-color)',
+                                  borderLeft: '4px solid #8b5cf6',
+                                  borderRadius: '8px',
+                                  padding: '0.85rem',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.75rem',
+                                  position: 'relative',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveContractor(item.id, c.id)}
+                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                  title="Remove Contractor"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+
+                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
+                                    <input
+                                      className="form-input"
+                                      value={c.contractor_name}
+                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'contractor_name', e.target.value)}
+                                      placeholder="Contractor Firm Name"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
+                                    <input
+                                      className="form-input"
+                                      value={c.work_description}
+                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'work_description', e.target.value)}
+                                      placeholder="Scope / Work Execution Details"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.1"
+                                      className="form-input"
+                                      value={c.quantity || ''}
+                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'quantity', Number(e.target.value))}
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className="form-input"
+                                      value={c.rate || ''}
+                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'rate', Number(e.target.value))}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  <span>Calculation: {Number(c.quantity || 1)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
+                                  <span style={{ fontWeight: 600, color: '#8b5cf6' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Equipment Section */}
+                      {((item.equipment?.length || 0) > 0) && (
+                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#b45309' }}>
+                              <span>🚜</span> EQUIPMENT DETAILS ({item.equipment?.length})
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            {item.equipment?.map((eq) => (
+                              <div
+                                key={eq.id}
+                                style={{
+                                  background: 'var(--bg-secondary)',
+                                  border: '1px solid var(--border-color)',
+                                  borderLeft: '4px solid #f59e0b',
+                                  borderRadius: '8px',
+                                  padding: '0.85rem',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.75rem',
+                                  position: 'relative',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveEquipment(item.id, eq.id)}
+                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                  title="Remove Equipment"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+
+                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Equipment Name</label>
+                                    <input
+                                      className="form-input"
+                                      value={eq.equipment_name}
+                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'equipment_name', e.target.value)}
+                                      placeholder="Equipment / Machinery"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Usage Duration (Hrs / Days)</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.5"
+                                      className="form-input"
+                                      value={eq.usage_duration || ''}
+                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'usage_duration', Number(e.target.value))}
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className="form-input"
+                                      value={eq.rate || ''}
+                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'rate', Number(e.target.value))}
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Remarks</label>
+                                    <input
+                                      className="form-input"
+                                      value={eq.remarks || ''}
+                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'remarks', e.target.value)}
+                                      placeholder="Rental notes / meter hours"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  <span>Calculation: {Number(eq.usage_duration || 1)} hrs × {selectedCurrency.symbol} {Number(eq.rate || 0).toFixed(2)}</span>
+                                  <span style={{ fontWeight: 600, color: '#b45309' }}>Subtotal: {selectedCurrency.symbol} {Number(eq.amount || 0).toFixed(2)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Other Expenses Section */}
+                      {((item.other_expenses?.length || 0) > 0) && (
+                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#10b981' }}>
+                              <span>💼</span> OTHER EXPENSES ({item.other_expenses?.length})
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            {item.other_expenses?.map((oth) => (
+                              <div
+                                key={oth.id}
+                                style={{
+                                  background: 'var(--bg-secondary)',
+                                  border: '1px solid var(--border-color)',
+                                  borderLeft: '4px solid #10b981',
+                                  borderRadius: '8px',
+                                  padding: '0.85rem',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.75rem',
+                                  position: 'relative',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveOtherExpense(item.id, oth.id)}
+                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                  title="Remove Expense"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+
+                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Expense Category</label>
+                                    <input
+                                      className="form-input"
+                                      value={oth.expense_category}
+                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'expense_category', e.target.value)}
+                                      placeholder="e.g. Permits / Site Overhead"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Description</label>
+                                    <input
+                                      className="form-input"
+                                      value={oth.description}
+                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'description', e.target.value)}
+                                      placeholder="Description / Reason"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      className="form-input"
+                                      value={oth.quantity || ''}
+                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'quantity', Number(e.target.value))}
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Amount ({selectedCurrency.symbol})</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className="form-input"
+                                      value={oth.rate || ''}
+                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'rate', Number(e.target.value))}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  <span>Calculation: {Number(oth.quantity || 1)} × {selectedCurrency.symbol} {Number(oth.rate || 0).toFixed(2)}</span>
+                                  <span style={{ fontWeight: 600, color: '#10b981' }}>Subtotal: {selectedCurrency.symbol} {Number(oth.amount || 0).toFixed(2)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* WBS Cost Summary */}
                       <div style={{
                         marginTop: '1rem',
@@ -2060,22 +3027,51 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                         }}>
                           <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>WBS Cost Summary</h4>
 
-                          {isLabourEnabled && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.9rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>Labour Cost:</span>
+                          {item.labours?.length > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>👷 Labour Cost:</span>
                               <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.labours.reduce((sum, l) => sum + Number(l.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                             </div>
                           )}
-                          {isMaterialEnabled && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem', fontSize: '0.9rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>Material Cost:</span>
+                          {(item.contractors?.length || 0) > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>🤝 Contractor Cost:</span>
+                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
+                          {item.materials?.length > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>📦 Material Cost:</span>
                               <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.materials.reduce((sum, m) => sum + Number(m.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                             </div>
                           )}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '1.05rem', color: 'var(--text-primary)' }}>
-                            <strong>WBS Total:</strong>
-                            <strong>{selectedCurrency.symbol} {(item.labours.reduce((sum, l) => sum + Number(l.amount || 0), 0) + item.materials.reduce((sum, m) => sum + Number(m.amount || 0), 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
-                          </div>
+                          {(item.equipment?.length || 0) > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>🚜 Equipment Cost:</span>
+                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
+                          {(item.other_expenses?.length || 0) > 0 && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>💼 Other Expenses:</span>
+                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                          )}
+
+                          {(() => {
+                            const lCost = (item.labours || []).reduce((sum, l) => sum + Number(l.amount || 0), 0);
+                            const cCost = (item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0);
+                            const mCost = (item.materials || []).reduce((sum, m) => sum + Number(m.amount || 0), 0);
+                            const eqCost = (item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0);
+                            const othCost = (item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0);
+                            const total = lCost + cCost + mCost + eqCost + othCost;
+                            return (
+                              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '1.05rem', color: 'var(--text-primary)' }}>
+                                <strong>WBS Total:</strong>
+                                <strong style={{ color: 'var(--accent-primary)' }}>{selectedCurrency.symbol} {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -2312,20 +3308,47 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.88rem' }}>
-              {isLabourEnabled && (
+              {calculations.labourSubtotal > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                  <span>Labour Subtotal:</span>
+                  <span>👷 Labour Subtotal:</span>
                   <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
                     {selectedCurrency.symbol} {calculations.labourSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               )}
 
-              {isMaterialEnabled && (
+              {calculations.contractorSubtotal > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                  <span>Material Subtotal:</span>
+                  <span>🤝 Contractor Subtotal:</span>
+                  <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {selectedCurrency.symbol} {calculations.contractorSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              )}
+
+              {calculations.materialSubtotal > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                  <span>📦 Material Subtotal:</span>
                   <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
                     {selectedCurrency.symbol} {calculations.materialSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              )}
+
+              {calculations.equipmentSubtotal > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                  <span>🚜 Equipment Subtotal:</span>
+                  <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {selectedCurrency.symbol} {calculations.equipmentSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              )}
+
+              {calculations.otherExpensesSubtotal > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                  <span>💼 Other Expenses Subtotal:</span>
+                  <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                    {selectedCurrency.symbol} {calculations.otherExpensesSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               )}

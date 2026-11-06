@@ -572,12 +572,31 @@ export class StockService {
   /**
    * Returns current on-hand, reserved, and available-to-allocate balances per material and store.
    */
-  async getStoreBalances(filters?: { store_id?: number; material_id?: number; search?: string }): Promise<any[]> {
+  async getStoreBalances(filters?: { store_id?: number; material_id?: number; project_id?: number; search?: string }): Promise<any[]> {
     let sql = `
       SELECT 
         msb.store_id,
         s.store_name,
         s.store_code,
+        s.project_id,
+        COALESCE(p.project_name, (
+          SELECT p2.project_name 
+          FROM stock_ledger sl2 
+          JOIN projects p2 ON sl2.project_id = p2.project_id 
+          WHERE sl2.material_id = msb.material_id 
+            AND sl2.store_id = msb.store_id 
+            AND sl2.project_id IS NOT NULL 
+          ORDER BY sl2.ledger_id DESC LIMIT 1
+        )) AS project_name,
+        COALESCE(p.project_code, (
+          SELECT p2.project_code 
+          FROM stock_ledger sl2 
+          JOIN projects p2 ON sl2.project_id = p2.project_id 
+          WHERE sl2.material_id = msb.material_id 
+            AND sl2.store_id = msb.store_id 
+            AND sl2.project_id IS NOT NULL 
+          ORDER BY sl2.ledger_id DESC LIMIT 1
+        )) AS project_code,
         msb.material_id,
         m.material_code,
         m.material_name,
@@ -592,6 +611,7 @@ export class StockService {
       FROM material_store_balances msb
       JOIN materials m ON msb.material_id = m.material_id
       JOIN stores s ON msb.store_id = s.store_id
+      LEFT JOIN projects p ON s.project_id = p.project_id
       WHERE 1=1
     `;
     const params: any[] = [];
@@ -604,9 +624,16 @@ export class StockService {
       sql += ` AND msb.material_id = ?`;
       params.push(filters.material_id);
     }
+    if (filters?.project_id) {
+      sql += ` AND (s.project_id = ? OR msb.store_id IN (
+        SELECT DISTINCT sl3.store_id FROM stock_ledger sl3 
+        WHERE sl3.project_id = ? AND sl3.material_id = msb.material_id
+      ))`;
+      params.push(filters.project_id, filters.project_id);
+    }
     if (filters?.search) {
-      sql += ` AND (m.material_name LIKE ? OR m.material_code LIKE ? OR m.category LIKE ?)`;
-      params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`);
+      sql += ` AND (m.material_name LIKE ? OR m.material_code LIKE ? OR m.category LIKE ? OR s.store_name LIKE ? OR p.project_name LIKE ?)`;
+      params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`);
     }
 
     sql += ` ORDER BY m.material_name ASC`;

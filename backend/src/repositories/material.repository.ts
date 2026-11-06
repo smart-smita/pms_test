@@ -368,34 +368,133 @@ export class MaterialRepository {
   }
 
   // ── 5. Project Materials Tracking (Material WBS) ───────────────────────
-  async getProjectMaterials(filters: { project_id?: number; wbs_id?: number; search?: string } = {}): Promise<any[]> {
+  async syncTaskUsedMaterialsToProject(projectId?: number, wbsId?: number): Promise<void> {
+    try {
+      let query = `
+        SELECT 
+          tum.project_id,
+          tum.wbs_id,
+          tum.material_id,
+          tum.material_name,
+          tum.unit,
+          AVG(tum.rate) as avg_rate,
+          SUM(tum.quantity) as total_used_qty,
+          SUM(tum.amount) as total_used_cost
+        FROM task_used_materials tum
+        WHERE 1=1
+      `;
+      const params: any[] = [];
+      if (projectId) {
+        query += ` AND tum.project_id = ?`;
+        params.push(projectId);
+      }
+      if (wbsId) {
+        query += ` AND tum.wbs_id = ?`;
+        params.push(wbsId);
+      }
+      query += ` GROUP BY tum.project_id, tum.wbs_id, tum.material_id, tum.material_name, tum.unit`;
+
+      const [taskMats] = await dbPool.query<RowDataPacket[]>(query, params);
+
+      for (const tm of taskMats) {
+        if (!tm.wbs_id) continue;
+        
+        // Check if project_materials row exists for this project + WBS + material
+        const [existing] = await dbPool.query<RowDataPacket[]>(
+          `SELECT * FROM project_materials 
+           WHERE project_id = ? AND wbs_id = ? 
+             AND ((material_id IS NOT NULL AND material_id = ?) OR material_name = ?)
+           LIMIT 1`,
+          [tm.project_id, tm.wbs_id, tm.material_id || 0, tm.material_name]
+        );
+
+        const usedQty = Number(tm.total_used_qty || 0);
+        const usedCost = Number(tm.total_used_cost || 0);
+
+        if (existing.length > 0) {
+          const row = existing[0];
+          const plannedQty = Number(row.planned_quantity || 0);
+          const rate = Number(row.unit_rate || tm.avg_rate || 0);
+          const remQty = Math.max(0, plannedQty - usedQty);
+          const remCost = remQty * rate;
+          const extraQty = Math.max(0, usedQty - plannedQty);
+
+          await dbPool.query(
+            `UPDATE project_materials
+             SET used_quantity = ?,
+                 actual_cost = ?,
+                 remaining_quantity = ?,
+                 remaining_cost = ?,
+                 extra_quantity = ?
+             WHERE id = ?`,
+            [usedQty, usedCost, remQty, remCost, extraQty, row.id]
+          );
+        } else {
+          // Auto-insert consumed material under this WBS
+          const rate = Number(tm.avg_rate || 0);
+          await dbPool.query(
+            `INSERT INTO project_materials (
+               project_id, wbs_id, material_id, material_name, unit, unit_rate,
+               planned_quantity, received_quantity, used_quantity, remaining_quantity, extra_quantity,
+               planned_cost, actual_cost, remaining_cost, notes
+             ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, 0, ?, 0, 'Used in WBS Task')`,
+            [
+              tm.project_id,
+              tm.wbs_id,
+              tm.material_id || null,
+              tm.material_name,
+              tm.unit || 'Nos',
+              rate,
+              usedQty,
+              usedQty,
+              usedCost
+            ]
+          );
+        }
+      }
+    } catch (err) {
+      console.error('Error syncing task used materials to project_materials:', err);
+    }
+  }
+
+  async getProjectMaterials(filters: { project_id?: number | string; wbs_id?: number | string; project_wbs_id?: number | string; search?: string } = {}): Promise<any[]> {
+    const projId = filters.project_id ? Number(filters.project_id) : undefined;
+    const targetWbsId = filters.wbs_id !== undefined && filters.wbs_id !== '' 
+      ? Number(filters.wbs_id) 
+      : (filters.project_wbs_id !== undefined && filters.project_wbs_id !== '' ? Number(filters.project_wbs_id) : undefined);
+
+    // Sync task used materials so used quantities and actual costs are always 100% up-to-date
+    if (projId) {
+      await this.syncTaskUsedMaterialsToProject(projId, targetWbsId);
+    }
+
     let sql = `
       SELECT 
         pm.*,
         p.project_name,
         p.project_code,
-        w.wbs_name,
-        w.wbs_code,
+        COALESCE(pw.wbs_name, w.wbs_name, 'WBS') AS wbs_name,
+        COALESCE(pw.wbs_code, w.wbs_code, '') AS wbs_code,
         m.material_code,
         m.category
       FROM project_materials pm
       JOIN projects p ON pm.project_id = p.project_id
       JOIN project_wbs pw ON pm.wbs_id = pw.id
-      JOIN work_breakdown_structures w ON pw.wbs_id = w.id
+      LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
       LEFT JOIN materials m ON pm.material_id = m.material_id
       WHERE 1=1
     `;
     const params: any[] = [];
-    if (filters.project_id) {
+    if (projId) {
       sql += ` AND pm.project_id = ?`;
-      params.push(filters.project_id);
+      params.push(projId);
     }
-    if (filters.wbs_id) {
+    if (targetWbsId) {
       sql += ` AND pm.wbs_id = ?`;
-      params.push(filters.wbs_id);
+      params.push(targetWbsId);
     }
     if (filters.search) {
-      sql += ` AND (pm.material_name LIKE ? OR w.wbs_name LIKE ? OR p.project_name LIKE ?)`;
+      sql += ` AND (pm.material_name LIKE ? OR pw.wbs_name LIKE ? OR p.project_name LIKE ?)`;
       params.push(`%${filters.search}%`, `%${filters.search}%`, `%${filters.search}%`);
     }
     sql += ` ORDER BY pm.id DESC`;

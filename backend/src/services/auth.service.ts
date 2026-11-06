@@ -18,6 +18,12 @@ export class AuthService {
       throw new Error('Account is inactive. Please contact administrator.');
     }
 
+    // Single-Company Access Gate: strictly restricted to internal staff roles
+    const allowedCompanyRoles = ['Super Admin', 'Admin', 'Manager', 'Employee'];
+    if (!allowedCompanyRoles.includes(user.role_name)) {
+      throw new Error('Access restricted: Only authorized company staff (Super Admin, Manager, Employee) can access this system.');
+    }
+
     let isMatch = false;
     try {
       isMatch = await bcrypt.compare(password, user.password_hash);

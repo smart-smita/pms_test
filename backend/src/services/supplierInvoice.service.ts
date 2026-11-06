@@ -1,6 +1,7 @@
 import { SupplierInvoiceRepository, SupplierInvoiceInput, SupplierInvoiceItemInput } from '../repositories/supplierInvoice.repository';
 import { generateSupplierInvoicePDFBuffer } from '../utils/supplierInvoicePdf';
 import { numberToIndianWords } from '../utils/numberToWords';
+import { numberToWords } from '../utils/countryConfig';
 import { AuditService } from './audit.service';
 import nodemailer from 'nodemailer';
 
@@ -36,12 +37,13 @@ export class SupplierInvoiceService {
   }
 
   /**
-   * Determine GST tax distribution and calculate invoice amounts with decimal safety.
+   * Determine GST or International Tax distribution and calculate invoice amounts with decimal safety.
    */
   calculateInvoice(payload: {
     vendor_gst_number?: string | null;
     company_gst_number?: string | null;
-    tax_type?: 'CGST_SGST' | 'IGST' | 'AUTO';
+    tax_type?: 'CGST_SGST' | 'IGST' | 'AUTO' | 'VAT' | 'SALES_TAX' | 'EXEMPT';
+    currency_code?: string;
     items: Array<{
       material_id?: number | null;
       material_code?: string;
@@ -56,24 +58,45 @@ export class SupplierInvoiceService {
     }>;
     other_charges?: number;
   }) {
+    const currency = (payload.currency_code || 'INR').toUpperCase();
+    const isInternationalTax = payload.tax_type === 'VAT' || payload.tax_type === 'SALES_TAX' || payload.tax_type === 'EXEMPT' || currency !== 'INR';
+
     const compGst = payload.company_gst_number || '27AAACH1234F1Z5';
     const compStateCode = compGst.length >= 2 ? compGst.substring(0, 2) : '27';
 
     const vendGst = (payload.vendor_gst_number || '').trim();
     const vendStateCode = vendGst.length >= 2 ? vendGst.substring(0, 2) : '';
 
-    // Auto-detect inter-state vs intra-state
+    // Auto-detect tax distribution mode
     let isInterState = false;
-    if (payload.tax_type === 'IGST') {
+    let taxMode: string = 'CGST_SGST';
+
+    if (payload.tax_type === 'VAT') {
+      taxMode = 'VAT';
       isInterState = true;
+    } else if (payload.tax_type === 'SALES_TAX') {
+      taxMode = 'SALES_TAX';
+      isInterState = true;
+    } else if (payload.tax_type === 'EXEMPT') {
+      taxMode = 'EXEMPT';
+      isInterState = false;
+    } else if (payload.tax_type === 'IGST') {
+      isInterState = true;
+      taxMode = 'IGST';
     } else if (payload.tax_type === 'CGST_SGST') {
       isInterState = false;
+      taxMode = 'CGST_SGST';
     } else {
       // AUTO detection
-      if (vendStateCode && vendStateCode !== compStateCode) {
+      if (currency !== 'INR') {
+        taxMode = 'VAT';
         isInterState = true;
+      } else if (vendStateCode && vendStateCode !== compStateCode) {
+        isInterState = true;
+        taxMode = 'IGST';
       } else {
         isInterState = false;
+        taxMode = 'CGST_SGST';
       }
     }
 
@@ -90,7 +113,7 @@ export class SupplierInvoiceService {
       const gross = SupplierInvoiceService.roundDecimal(qty * rate);
       const discount = Math.min(gross, Math.max(0, Number(it.discount_amount || 0)));
       const taxable = SupplierInvoiceService.roundDecimal(gross - discount);
-      const taxPct = Math.max(0, Number(it.tax_percentage || 0));
+      const taxPct = taxMode === 'EXEMPT' ? 0 : Math.max(0, Number(it.tax_percentage || 0));
 
       let cgst = 0;
       let sgst = 0;
@@ -98,7 +121,7 @@ export class SupplierInvoiceService {
       let taxAmount = 0;
 
       if (taxPct > 0) {
-        if (isInterState) {
+        if (taxMode === 'VAT' || taxMode === 'SALES_TAX' || isInterState) {
           igst = SupplierInvoiceService.roundDecimal((taxable * taxPct) / 100);
           taxAmount = igst;
         } else {
@@ -146,11 +169,11 @@ export class SupplierInvoiceService {
     const taxTotal = SupplierInvoiceService.roundDecimal(cgstTotal + sgstTotal + igstTotal);
     const otherCharges = SupplierInvoiceService.roundDecimal(Math.max(0, Number(payload.other_charges || 0)));
     const grandTotal = SupplierInvoiceService.roundDecimal(taxableTotal + taxTotal + otherCharges);
-    const amountInWords = numberToIndianWords(grandTotal);
+    const amountInWords = numberToWords(grandTotal, currency);
 
     return {
       is_inter_state: isInterState,
-      tax_mode: isInterState ? 'IGST' : 'CGST_SGST',
+      tax_mode: taxMode,
       subtotal_amount: subtotal,
       discount_amount: totalDiscount,
       taxable_amount: taxableTotal,
@@ -179,6 +202,10 @@ export class SupplierInvoiceService {
     const data = await this.repo.getPoDetailsForInvoice(poId);
     if (!data) throw new Error('Purchase order not found');
     return data;
+  }
+
+  async getProjectTaxes(projectId: number) {
+    return await this.repo.getProjectTaxes(projectId);
   }
 
   async createInvoice(payload: any, userId: number, reqIp?: string) {

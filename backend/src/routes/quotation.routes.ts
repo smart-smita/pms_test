@@ -8,6 +8,7 @@ const router = Router();
 router.use(authenticateJwt);
 
 router.get('/', requirePermission('quotations', 'view'), QuotationController.getAll);
+router.get('/project-costing-source/:projectId', requirePermission('quotations', 'view'), QuotationController.getProjectCostingSource);
 router.get('/:id', requirePermission('quotations', 'view'), QuotationController.getById);
 router.get('/:id/pdf', requirePermission('quotations', 'view'), QuotationController.downloadPdf);
 router.post('/', requirePermission('quotations', 'create'), QuotationController.create);

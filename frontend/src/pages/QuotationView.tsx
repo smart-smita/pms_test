@@ -525,77 +525,230 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                 No WBS tasks recorded.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                {quotation.disciplines.map((d: any, idx: number) => (
-                  <div
-                    key={d.quotation_discipline_id || idx}
-                    style={{
-                      background: 'var(--border-color)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: 'var(--radius-md)',
-                      padding: '0.85rem 1rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            padding: '0.15rem 0.45rem',
-                            borderRadius: '4px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            color: 'var(--accent-primary)',
-                          }}
-                        >
-                          #{idx + 1}
-                        </span>
-                        <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
-                          {d.discipline_name}
-                        </span>
-                      </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                {quotation.disciplines.map((d: any, idx: number) => {
+                  const hasLabours = Array.isArray(d.labours) && d.labours.length > 0;
+                  const hasMaterials = Array.isArray(d.materials) && d.materials.length > 0;
+                  const hasContractors = Array.isArray(d.contractors) && d.contractors.length > 0;
+                  const hasEquipment = Array.isArray(d.equipment) && d.equipment.length > 0;
+                  const hasOther = Array.isArray(d.other_expenses) && d.other_expenses.length > 0;
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <Badge variant={d.wbs_type === 'material' ? 'info' : 'warning'}>
-                          {d.wbs_type === 'material' ? <Package size={11} style={{ marginRight: '0.2rem' }} /> : <HardHat size={11} style={{ marginRight: '0.2rem' }} />}
-                          {d.wbs_type?.toUpperCase() || 'LABOUR'}
-                        </Badge>
-                        <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
-                          {currencySymbol} {Number(d.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </span>
-                      </div>
-                    </div>
+                  const labourSubtotal = hasLabours
+                    ? d.labours.reduce((acc: number, l: any) => acc + Number(l.amount || 0), 0)
+                    : (d.wbs_type === 'labour' || !d.wbs_type ? Number(d.amount || 0) : 0);
 
-                    {/* Sub-item Details */}
+                  const materialSubtotal = hasMaterials
+                    ? d.materials.reduce((acc: number, m: any) => acc + Number(m.amount || 0), 0)
+                    : (d.wbs_type === 'material' ? Number(d.amount || 0) : 0);
+
+                  const totalDiscAmount = Number(d.amount || 0) > 0
+                    ? Number(d.amount || 0)
+                    : (labourSubtotal + materialSubtotal);
+
+                  return (
                     <div
+                      key={d.quotation_discipline_id || idx}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '1.5rem',
-                        fontSize: '0.8rem',
-                        color: 'var(--text-muted)',
-                        marginTop: '0.5rem',
-                        paddingTop: '0.5rem',
-                        borderTop: '1px dashed var(--border-color)',
+                        background: 'var(--border-color)',
+                        border: '1px solid var(--border-color)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '1rem 1.15rem',
                       }}
                     >
-                      {d.wbs_type === 'material' ? (
-                        <>
-                          <span>Item: <strong style={{ color: 'var(--text-primary)' }}>{d.material_name || d.discipline_name}</strong></span>
-                          <span>Quantity: <strong style={{ color: 'var(--text-primary)' }}>{d.material_quantity || d.quantity || 1} {d.material_unit || d.unit || 'Nos'}</strong></span>
-                          <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.material_rate || d.rate || 0).toFixed(2)}</strong></span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Labour: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_name || d.discipline_name}</strong></span>
-                          <span>Role: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_type || 'Standard'}</strong></span>
-                          <span>Hours: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_hours || d.quantity || 0} hrs</strong></span>
-                          <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.labour_rate || d.rate || 0).toFixed(2)}/hr</strong></span>
-                        </>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              padding: '0.15rem 0.45rem',
+                              borderRadius: '4px',
+                              background: 'rgba(99, 102, 241, 0.15)',
+                              color: 'var(--accent-primary)',
+                            }}
+                          >
+                            #{idx + 1}
+                          </span>
+                          <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.95rem' }}>
+                            {d.discipline_name}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          {hasLabours && (
+                            <Badge variant="warning">
+                              <HardHat size={11} style={{ marginRight: '0.2rem' }} />
+                              Labour ({d.labours.length})
+                            </Badge>
+                          )}
+                          {hasMaterials && (
+                            <Badge variant="info">
+                              <Package size={11} style={{ marginRight: '0.2rem' }} />
+                              Material ({d.materials.length})
+                            </Badge>
+                          )}
+                          {hasContractors && (
+                            <Badge variant="neutral">
+                              <Briefcase size={11} style={{ marginRight: '0.2rem' }} />
+                              Contractor ({d.contractors.length})
+                            </Badge>
+                          )}
+                          {!hasLabours && !hasMaterials && (
+                            <Badge variant={d.wbs_type === 'material' ? 'info' : 'warning'}>
+                              {d.wbs_type === 'material' ? <Package size={11} style={{ marginRight: '0.2rem' }} /> : <HardHat size={11} style={{ marginRight: '0.2rem' }} />}
+                              {d.wbs_type?.toUpperCase() || 'LABOUR'}
+                            </Badge>
+                          )}
+                          <span style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: '1rem', marginLeft: '0.35rem' }}>
+                            {currencySymbol} {totalDiscAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* 1. Labour Items Table */}
+                      {hasLabours ? (
+                        <div style={{ marginTop: '0.6rem', background: 'var(--bg-secondary)', borderRadius: '6px', padding: '0.65rem 0.85rem', border: '1px solid var(--border-color)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <HardHat size={13} /> Labour Breakdown
+                            </span>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                              Subtotal: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {labourSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                            </span>
+                          </div>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
+                              <thead>
+                                <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Labour / Role</th>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Type</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Hours</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Rate ({currencySymbol})</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Amount ({currencySymbol})</th>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Notes</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {d.labours.map((l: any, lIdx: number) => (
+                                  <tr key={l.id || lIdx} style={{ borderBottom: lIdx === d.labours.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
+                                    <td style={{ padding: '0.4rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{l.labour_name || l.role || 'General Labour'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-secondary)' }}>{l.labour_type || 'Direct'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>{Number(l.hours || 0).toLocaleString()} hrs</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>{Number(l.rate || 0).toFixed(2)}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)' }}>{Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))).toFixed(2)}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-muted)', fontSize: '0.75rem' }}>{l.notes || '-'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* 2. Material Items Table */}
+                      {hasMaterials ? (
+                        <div style={{ marginTop: '0.6rem', background: 'var(--bg-secondary)', borderRadius: '6px', padding: '0.65rem 0.85rem', border: '1px solid var(--border-color)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: '#06b6d4', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <Package size={13} /> Material Breakdown
+                            </span>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                              Subtotal: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {materialSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                            </span>
+                          </div>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
+                              <thead>
+                                <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Material Name</th>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Unit</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Quantity</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Rate ({currencySymbol})</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Amount ({currencySymbol})</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {d.materials.map((m: any, mIdx: number) => (
+                                  <tr key={m.id || mIdx} style={{ borderBottom: mIdx === d.materials.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
+                                    <td style={{ padding: '0.4rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{m.material_name || 'Material Item'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-secondary)' }}>{m.unit || 'Nos'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>{Number(m.quantity || 0).toLocaleString()}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>{Number(m.rate || 0).toFixed(2)}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)' }}>{Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))).toFixed(2)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* 3. Contractor Items Table */}
+                      {hasContractors ? (
+                        <div style={{ marginTop: '0.6rem', background: 'var(--bg-secondary)', borderRadius: '6px', padding: '0.65rem 0.85rem', border: '1px solid var(--border-color)' }}>
+                          <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', color: '#8b5cf6', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <Briefcase size={13} /> Contractor Breakdown
+                          </div>
+                          <div style={{ overflowX: 'auto' }}>
+                            <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
+                              <thead>
+                                <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Contractor</th>
+                                  <th style={{ padding: '0.35rem 0.5rem' }}>Scope / Description</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Qty</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Rate ({currencySymbol})</th>
+                                  <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Amount ({currencySymbol})</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {d.contractors.map((c: any, cIdx: number) => (
+                                  <tr key={c.id || cIdx} style={{ borderBottom: cIdx === d.contractors.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
+                                    <td style={{ padding: '0.4rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{c.contractor_name || 'Contractor'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', color: 'var(--text-secondary)' }}>{c.work_description || '-'}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>{Number(c.quantity || 1).toLocaleString()}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>{Number(c.rate || 0).toFixed(2)}</td>
+                                    <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)' }}>{Number(c.amount || 0).toFixed(2)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {/* 4. Fallback for single item line if neither detailed labour nor detailed material was added */}
+                      {!hasLabours && !hasMaterials && !hasContractors && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '1.5rem',
+                            fontSize: '0.8rem',
+                            color: 'var(--text-muted)',
+                            marginTop: '0.5rem',
+                            paddingTop: '0.5rem',
+                            borderTop: '1px dashed var(--border-color)',
+                          }}
+                        >
+                          {d.wbs_type === 'material' ? (
+                            <>
+                              <span>Item: <strong style={{ color: 'var(--text-primary)' }}>{d.material_name || d.discipline_name}</strong></span>
+                              <span>Quantity: <strong style={{ color: 'var(--text-primary)' }}>{d.material_quantity || d.quantity || 1} {d.material_unit || d.unit || 'Nos'}</strong></span>
+                              <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.material_rate || d.rate || 0).toFixed(2)}</strong></span>
+                            </>
+                          ) : (
+                            <>
+                              <span>Labour: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_name || d.discipline_name}</strong></span>
+                              <span>Role: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_type || 'Standard'}</strong></span>
+                              <span>Hours: <strong style={{ color: 'var(--text-primary)' }}>{d.labour_hours || d.quantity || 0} hrs</strong></span>
+                              <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.labour_rate || d.rate || 0).toFixed(2)}/hr</strong></span>
+                            </>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

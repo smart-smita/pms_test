@@ -4,6 +4,25 @@ import { dbPool } from '../config/db';
 export class ProcurementRepository {
   // ── Stores ─────────────────────────────────────────────────────────────
   async getStores(projectId?: number, all?: boolean): Promise<any[]> {
+    // Ensure all active projects have a site store provisioned
+    try {
+      await dbPool.query(`
+        INSERT INTO stores (store_code, store_name, project_id, location, is_active)
+        SELECT 
+          CONCAT('STR-', UPPER(REPLACE(COALESCE(p.project_code, CONCAT('PRJ', p.project_id)), '-', ''))),
+          CONCAT(p.project_name, ' Site Store'),
+          p.project_id,
+          COALESCE(p.project_address, 'On-Site Yard'),
+          1
+        FROM projects p
+        WHERE (p.status != 'deleted' OR p.status IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM stores s WHERE s.project_id = p.project_id)
+        ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP
+      `);
+    } catch (e) {
+      // non-fatal
+    }
+
     let sql = `
       SELECT s.*, p.project_name, p.project_code
       FROM stores s

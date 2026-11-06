@@ -21,6 +21,7 @@ const wbsController = new WbsController();
 router.get('/:projectId/wbs', requirePermission('projects', 'view'), wbsController.getProjectWbs);
 router.post('/wbs', requirePermission('projects', 'create'), wbsController.addProjectWbs);
 router.post('/:projectId/wbs', requirePermission('projects', 'create'), wbsController.addProjectWbs);
+router.post('/:projectId/wbs/cascade-schedule', requirePermission('projects', 'update'), wbsController.cascadeSchedule);
 
 // Multi-Entity Customers & Co-Applicants
 import { MultiCustomerController } from '../controllers/multiCustomer.controller';

@@ -89,10 +89,10 @@ export class SupplierInvoiceRepository {
         (SELECT MAX(sent_at) FROM vendor_invoice_emails WHERE vendor_invoice_id = vi.vendor_invoice_id) AS last_email_sent_at,
         (SELECT delivery_status FROM vendor_invoice_emails WHERE vendor_invoice_id = vi.vendor_invoice_id ORDER BY email_id DESC LIMIT 1) AS last_email_status
       FROM vendor_invoices vi
-      LEFT JOIN vendors v ON (vi.vendor_id = v.vendor_id OR vi.vendor_name = v.vendor_name)
+      LEFT JOIN vendors v ON (vi.vendor_id = v.vendor_id)
       LEFT JOIN projects p ON vi.project_id = p.project_id
       LEFT JOIN currencies curr ON (p.currency_id = curr.currency_id OR curr.currency_code = vi.currency)
-      LEFT JOIN project_wbs pw ON (vi.wbs_id = pw.id OR vi.wbs_id = pw.wbs_id)
+      LEFT JOIN project_wbs pw ON (pw.project_id = vi.project_id AND (vi.wbs_id = pw.id OR vi.wbs_id = pw.wbs_id))
       LEFT JOIN purchase_orders po ON vi.po_id = po.po_id
       LEFT JOIN goods_receipt_notes grn ON vi.grn_id = grn.grn_id
       WHERE 1=1
@@ -164,10 +164,10 @@ export class SupplierInvoiceRepository {
          po.delivery_address AS po_delivery_address,
          grn.grn_number
        FROM vendor_invoices vi
-       LEFT JOIN vendors v ON (vi.vendor_id = v.vendor_id OR vi.vendor_name = v.vendor_name)
+       LEFT JOIN vendors v ON (vi.vendor_id = v.vendor_id)
        LEFT JOIN projects p ON vi.project_id = p.project_id
        LEFT JOIN currencies curr ON (p.currency_id = curr.currency_id OR curr.currency_code = vi.currency)
-       LEFT JOIN project_wbs pw ON (vi.wbs_id = pw.id OR vi.wbs_id = pw.wbs_id)
+       LEFT JOIN project_wbs pw ON (pw.project_id = vi.project_id AND (vi.wbs_id = pw.id OR vi.wbs_id = pw.wbs_id))
        LEFT JOIN purchase_orders po ON vi.po_id = po.po_id
        LEFT JOIN goods_receipt_notes grn ON vi.grn_id = grn.grn_id
        WHERE vi.vendor_invoice_id = ?`,
@@ -263,6 +263,20 @@ export class SupplierInvoiceRepository {
     if (rows.length === 0) return null;
     const po = rows[0];
 
+    // Fetch project applicable taxes configured for this project
+    let projectTaxes: any[] = [];
+    let projectTaxTotal = 0;
+    if (po.project_id) {
+      const [ptRows]: [RowDataPacket[], any] = await dbPool.query(
+        `SELECT tax_id, tax_name, tax_code, tax_type, tax_percentage FROM project_taxes WHERE project_id = ?`,
+        [po.project_id]
+      );
+      projectTaxes = ptRows || [];
+      projectTaxTotal = projectTaxes.reduce((sum: number, t: any) => sum + Number(t.tax_percentage || 0), 0);
+    }
+    po.project_taxes = projectTaxes;
+    po.project_total_tax_percentage = projectTaxTotal > 0 ? projectTaxTotal : 18;
+
     const [items]: [RowDataPacket[], any] = await dbPool.query(
       `SELECT 
          poi.po_item_id,
@@ -293,14 +307,29 @@ export class SupplierInvoiceRepository {
       const ordered = Number(it.ordered_quantity || 0);
       const invoiced = Number(it.previously_invoiced_quantity || 0);
       const remaining = Math.max(0, ordered - invoiced);
+      const defaultTax = Number(it.tax_percentage || 0) > 0 ? Number(it.tax_percentage) : (projectTaxTotal > 0 ? projectTaxTotal : 18);
       return {
         ...it,
+        tax_percentage: defaultTax,
         remaining_quantity: remaining,
         suggested_quantity: remaining > 0 ? remaining : ordered
       };
     });
 
     return { ...po, items: formattedItems };
+  }
+
+  async getProjectTaxes(projectId: number): Promise<{ taxes: any[]; total_tax_percentage: number }> {
+    const [rows]: [RowDataPacket[], any] = await dbPool.query(
+      `SELECT tax_id, tax_name, tax_code, tax_type, tax_percentage FROM project_taxes WHERE project_id = ?`,
+      [projectId]
+    );
+    const taxes = rows || [];
+    const total_tax_percentage = taxes.reduce((sum: number, t: any) => sum + Number(t.tax_percentage || 0), 0);
+    return {
+      taxes,
+      total_tax_percentage: total_tax_percentage > 0 ? total_tax_percentage : 18,
+    };
   }
 
   async checkInvoiceNumberExists(invoiceNumber: string, excludeId?: number): Promise<boolean> {

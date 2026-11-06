@@ -15,6 +15,16 @@ export class WbsController {
     }
   };
 
+  getProjectTypeWiseWbs = async (req: Request, res: Response) => {
+    try {
+      const projectTypeId = req.query.project_type_id ? Number(req.query.project_type_id) : undefined;
+      const data = await this.wbsService.getProjectTypeWiseWbsList(projectTypeId);
+      return sendSuccess(res, 'Project Type wise WBS list retrieved successfully', data);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to fetch project type wise WBS list', [], 500);
+    }
+  };
+
   getProjectWbs = async (req: Request, res: Response) => {
     try {
       const projectId = parseInt(req.params.projectId, 10);
@@ -30,16 +40,18 @@ export class WbsController {
     try {
       const rawProjectId = req.body.project_id || req.params.projectId;
       const {
-        wbs_id, wbs_type, unit, planned_quantity, rate,
+        wbs_id, wbs_code, wbs_name, wbs_type, unit, planned_quantity, rate,
         start_date, end_date, total_hours, actual_start_date, actual_end_date, actual_hours,
         budget_amount, planned_labour_cost, planned_material_cost, note
       } = req.body;
-      if (!rawProjectId || !wbs_id) {
-        return sendError(res, 'project_id and wbs_id are required', [], 400);
+      if (!rawProjectId || (!wbs_id && !wbs_name)) {
+        return sendError(res, 'project_id and wbs_id or wbs_name are required', [], 400);
       }
       const newAllocation = await this.wbsService.addProjectWbsAllocation({
         project_id: Number(rawProjectId),
-        wbs_id: Number(wbs_id),
+        wbs_id: wbs_id ? Number(wbs_id) : undefined,
+        wbs_code,
+        wbs_name,
         wbs_type,
         unit,
         planned_quantity: planned_quantity ? Number(planned_quantity) : undefined,
@@ -90,6 +102,23 @@ export class WbsController {
       return sendSuccess(res, 'Project WBS discipline removed successfully');
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to remove project WBS discipline', [], 400);
+    }
+  };
+
+  cascadeSchedule = async (req: Request, res: Response) => {
+    try {
+      const projectId = parseInt(req.params.projectId || req.body.project_id, 10);
+      if (!projectId) {
+        return sendError(res, 'Valid project_id is required', [], 400);
+      }
+      const { sourceWbsId, delayDays } = req.body;
+      const result = await this.wbsService.cascadeSchedule(projectId, {
+        sourceWbsId: sourceWbsId ? Number(sourceWbsId) : undefined,
+        delayDays: delayDays ? Number(delayDays) : undefined,
+      });
+      return sendSuccess(res, `Sequential schedule aligned successfully (${result.affectedCount} WBS item(s) adjusted)`, result);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to cascade WBS schedule', [], 400);
     }
   };
 }

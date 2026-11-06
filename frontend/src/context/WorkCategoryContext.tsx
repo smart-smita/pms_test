@@ -25,6 +25,11 @@ export const WorkCategoryProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const refreshWorkCategory = useCallback(async () => {
+    const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+    if (!token) {
+      setIsLoading(false);
+      return;
+    }
     try {
       const res = await apiRequest<{ work_category: WorkCategoryType }>('/settings/work-category');
       if (res.success && res.data?.work_category) {

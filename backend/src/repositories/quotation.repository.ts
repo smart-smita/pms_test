@@ -181,6 +181,21 @@ export class QuotationRepository {
     for (let i = 0; i < disciplines.length; i++) {
       disciplines[i].labours = labours.filter((l: any) => l.quotation_discipline_id === disciplines[i].id);
       disciplines[i].materials = materials.filter((m: any) => m.quotation_discipline_id === disciplines[i].id);
+      disciplines[i].contractors = [];
+      disciplines[i].equipment = [];
+      disciplines[i].other_expenses = [];
+
+      if (disciplines[i].description && typeof disciplines[i].description === 'string' && disciplines[i].description.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(disciplines[i].description);
+          if (Array.isArray(parsed.contractors)) disciplines[i].contractors = parsed.contractors;
+          if (Array.isArray(parsed.equipment)) disciplines[i].equipment = parsed.equipment;
+          if (Array.isArray(parsed.other_expenses)) disciplines[i].other_expenses = parsed.other_expenses;
+          if (Array.isArray(parsed.labours) && disciplines[i].labours.length === 0) disciplines[i].labours = parsed.labours;
+          if (Array.isArray(parsed.materials) && disciplines[i].materials.length === 0) disciplines[i].materials = parsed.materials;
+        } catch (_e) {}
+      }
+
       if (disciplines[i].labours.length > 0 && !disciplines[i].labour_name) {
         disciplines[i].labour_name = disciplines[i].labours.map((l: any) => l.labour_name).join(', ');
       }

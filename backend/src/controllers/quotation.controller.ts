@@ -156,4 +156,17 @@ export class QuotationController {
       next(err);
     }
   }
+
+  static async getProjectCostingSource(req: Request, res: Response, next: NextFunction) {
+    try {
+      const projectId = Number(req.params.projectId);
+      if (!projectId || isNaN(projectId)) {
+        return res.status(400).json({ success: false, message: 'Valid Project ID is required' });
+      }
+      const data = await QuotationService.getProjectCostingSource(projectId);
+      return res.json({ success: true, message: 'Project costing source retrieved successfully', data });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

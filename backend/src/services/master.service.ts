@@ -1,4 +1,4 @@
-import { MasterRepository, CountryRow, NationalityRow, CommunityRow, ProjectTypeRow, DocumentTypeRow, DisciplineRow, CurrencyRow, TaxRow } from '../repositories/master.repository';
+import { MasterRepository, CountryRow, StateRow, NationalityRow, CommunityRow, ProjectTypeRow, DocumentTypeRow, DisciplineRow, CurrencyRow, TaxRow } from '../repositories/master.repository';
 import { dbPool } from '../config/db';
 
 export function generateMasterShortCode(name: string, fallback = 'ITEM'): string {
@@ -17,6 +17,11 @@ export class MasterService {
   // ── Countries ────────────────────────────────────────────────────────────
   async getCountries(): Promise<CountryRow[]> {
     return this.repo.findAllCountries(true);
+  }
+
+  // ── States ───────────────────────────────────────────────────────────────
+  async getStates(countryId?: number): Promise<StateRow[]> {
+    return this.repo.findAllStates(countryId);
   }
 
   // ── Nationalities ─────────────────────────────────────────────────────────

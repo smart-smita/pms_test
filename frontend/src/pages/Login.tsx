@@ -49,10 +49,29 @@ export const Login: React.FC<LoginProps> = ({ onForgotPassword }) => {
           >
             H
           </div>
-          <h2 style={{ fontSize: '1.6rem', color: '#f8fafc' }}>PMS GPS Portal</h2>
-          <p style={{ color: '#94a3b8', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Sign in to access Attendance & Task System
+          <h2 style={{ fontSize: '1.6rem', color: '#f8fafc', fontWeight: 800, letterSpacing: '-0.02em' }}>
+            PMS Builder ERP
+          </h2>
+          <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+            Internal Company Portal — Authorized Staff Access
           </p>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.25rem 0.75rem',
+              borderRadius: '9999px',
+              background: 'rgba(99, 102, 241, 0.12)',
+              border: '1px solid rgba(99, 102, 241, 0.25)',
+              color: '#818cf8',
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              marginTop: '0.65rem',
+            }}
+          >
+            🏢 Builders & Staff Only • No External Access
+          </div>
         </div>
 
         {error && (
@@ -112,11 +131,19 @@ export const Login: React.FC<LoginProps> = ({ onForgotPassword }) => {
           </Button>
         </form>
 
-        <div style={{ marginTop: '2rem', padding: '1rem', background: 'var(--border-color)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', fontSize: '0.75rem', color: '#94a3b8' }}>
-          <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: '0.35rem' }}>Demo Seed Credentials:</div>
-          <div>Admin: <code>ADMIN001</code> / <code>Admin@123</code></div>
-          <div>Manager: <code>MGR001</code> / <code>Manager@123</code></div>
-          <div>Employee: <code>EMP001</code> / <code>Employee@123</code></div>
+        <div style={{ marginTop: '1.75rem', padding: '0.9rem', background: 'rgba(255, 255, 255, 0.03)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', fontSize: '0.75rem', color: '#94a3b8' }}>
+          <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>Authorized Company Staff Credentials:</span>
+            <span style={{ fontSize: '0.68rem', color: '#10b981', fontWeight: 600 }}>Active</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '0.35rem' }}>
+            <div>• <strong>Super Admin:</strong> <code>ADMIN001</code> / <code>Admin@123</code></div>
+            <div>• <strong>Project Manager:</strong> <code>MGR001</code> / <code>Manager@123</code></div>
+            <div>• <strong>Field Staff / Employee:</strong> <code>EMP001</code> / <code>Employee@123</code></div>
+          </div>
+          <div style={{ marginTop: '0.65rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '0.68rem', color: '#64748b' }}>
+            🔒 <em>Note: External parties (customers, suppliers, and contractors) are managed as internal master records and do not have platform access.</em>
+          </div>
         </div>
       </div>
     </div>

@@ -481,7 +481,7 @@ export class InvoiceService {
       description: string;
       amount: number;
       is_extra_work: boolean | number;
-      item_type?: 'labour' | 'material' | 'other';
+      item_type?: 'labour' | 'material' | 'equipment' | 'other';
       project_wbs_id?: number | null;
       task_id?: number | null;
       quantity?: number | null;
@@ -576,7 +576,7 @@ export class InvoiceService {
         description: item.description,
         amount: item.amount,
         is_extra_work: item.is_extra_work,
-        item_type: item.item_type || (item.description.startsWith('Labour:') ? 'labour' : (item.description.startsWith('Material:') ? 'material' : 'other')),
+        item_type: item.item_type || (item.description.startsWith('Labour:') ? 'labour' : (item.description.startsWith('Equipment:') ? 'equipment' : (item.description.startsWith('Material:') ? 'material' : 'other'))),
         project_wbs_id: item.project_wbs_id || null,
         task_id: item.task_id || null,
         quantity: item.quantity !== undefined ? item.quantity : null,
