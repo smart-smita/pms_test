@@ -11,7 +11,18 @@ export class ProjectRepository {
         COALESCE(pm.name, '') AS project_manager_name,
         p.customer_id, cust.customer_name,
         p.project_type_id, pt.type_name AS project_type_name,
-        p.start_date, p.end_date, p.currency_id, cur.currency_code, cur.symbol AS currency_symbol,
+        p.start_date, p.end_date, 
+        COALESCE(p.currency_id, q.currency_id, q_plan.currency_id) AS currency_id, 
+        COALESCE(cur.currency_code, cur_q.currency_code, cur_qp.currency_code, 'AED') AS currency_code, 
+        COALESCE(cur.symbol, cur_q.symbol, cur_qp.symbol, 'AED') AS currency_symbol,
+        COALESCE(q.tax_percentage, q_plan.tax_percentage, 5.00) AS tax_percentage,
+        COALESCE(
+          (SELECT GROUP_CONCAT(qt.tax_name SEPARATOR ', ') FROM quotation_taxes qt WHERE qt.quotation_id = COALESCE(q.quotation_id, q_plan.quotation_id)),
+          q.tax_type,
+          q_plan.tax_type,
+          'VAT'
+        ) AS tax_name,
+        COALESCE(q.tax_type, q_plan.tax_type, 'VAT') AS tax_type,
         p.emreads_id, p.contact_email, p.community_id, cm.community_name,
         p.nationality_id, n.nationality_name, p.country_id, co.country_name,
         p.latitude, p.longitude, p.radius_meters, p.project_date, p.status, p.note, p.budget_amount, p.created_at, p.updated_at, p.is_deleted,
@@ -32,6 +43,11 @@ export class ProjectRepository {
       LEFT JOIN communities   cm   ON p.community_id    = cm.community_id
       LEFT JOIN nationalities n    ON p.nationality_id  = n.nationality_id
       LEFT JOIN currencies    cur  ON p.currency_id     = cur.currency_id
+      LEFT JOIN quotations    q    ON p.source_quotation_id = q.quotation_id
+      LEFT JOIN planning      pln  ON p.planning_id     = pln.id
+      LEFT JOIN quotations    q_plan ON pln.quotation_id = q_plan.quotation_id
+      LEFT JOIN currencies    cur_q  ON q.currency_id   = cur_q.currency_id
+      LEFT JOIN currencies    cur_qp ON q_plan.currency_id = cur_qp.currency_id
       LEFT JOIN (
         SELECT pw.project_id,
           COUNT(pw.id) AS total_wbs,

@@ -180,6 +180,8 @@ export class TaskService {
     }
     delete data.end_date;
     delete data.project_id;
+    // Existing tasks cannot change their project or WBS discipline
+    delete data.wbs_id;
 
     // Normalize planned_hours to estimated_hours
     if (data.planned_hours !== undefined && data.estimated_hours === undefined) {

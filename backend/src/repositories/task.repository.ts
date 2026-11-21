@@ -24,10 +24,21 @@ export class TaskRepository {
     let sql = `
       SELECT 
         t.*,
+        COALESCE(NULLIF(t.estimated_hours, 0), pw.total_hours, 0) AS estimated_hours,
+        COALESCE(
+          NULLIF(t.budget_amount, 0),
+          NULLIF(t.planned_labour_cost + t.planned_material_cost + t.planned_other_cost, 0),
+          pw.budget_amount,
+          0
+        ) AS budget_amount,
         p.project_name,
+        COALESCE(cur.currency_code, cur_q.currency_code, 'AED') AS currency_code,
+        COALESCE(cur.symbol, cur_q.symbol, 'AED') AS currency_symbol,
         p.latitude AS project_latitude,
         p.longitude AS project_longitude,
         p.radius_meters AS project_radius_meters,
+        COALESCE(pw.discipline_id, w.discipline_id, pw.wbs_id, pw.id) AS discipline_id,
+        pw.wbs_code,
         COALESCE(w.wbs_name, w_direct.wbs_name) AS wbs_name,
         COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
@@ -50,6 +61,9 @@ export class TaskRepository {
         COUNT(DISTINCT ta.employee_id) AS assigned_worker_count
       FROM tasks t
       JOIN projects p ON t.project_id = p.project_id AND p.is_deleted = 0
+      LEFT JOIN currencies cur ON p.currency_id = cur.currency_id
+      LEFT JOIN quotations q ON p.source_quotation_id = q.quotation_id
+      LEFT JOIN currencies cur_q ON q.currency_id = cur_q.currency_id
       LEFT JOIN project_wbs pw ON (t.wbs_id = pw.id OR (t.wbs_id = pw.wbs_id AND pw.project_id = t.project_id AND pw.deleted_at IS NULL))
       LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
       LEFT JOIN work_breakdown_structures w_direct ON t.wbs_id = w_direct.id

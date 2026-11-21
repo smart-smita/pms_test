@@ -265,7 +265,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
   // Selected project & currency
   const selectedProject = projects.find(p => Number(p.project_id) === Number(projectId));
-  const currencySymbol = (selectedProject as any)?.currency_symbol || (selectedProject as any)?.symbol || '₹';
+  const currencySymbol = (selectedProject as any)?.currency_symbol || (selectedProject as any)?.currency_code || (tasks[0] as any)?.currency_symbol || (tasks[0] as any)?.currency_code || 'AED';
 
   // WBS dependency validation checks
   const selectedWbs = projectWbs.find(w => Number(w.id) === Number(wbsId) || Number(w.wbs_id) === Number(wbsId));
@@ -974,7 +974,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     {
       header: 'Costing & Budget',
       accessor: (r: any) => {
-        const planCost = Number(r.budget_amount || r.cost || 0);
+        const planCost = Number(r.budget_amount || (Number(r.planned_labour_cost || 0) + Number(r.planned_material_cost || 0) + Number(r.planned_other_cost || 0)) || r.cost || 0);
         const actCost = Number(r.actual_cost || 0);
         const isCostExceeded = planCost > 0 && actCost > planCost;
         const isNearCost = planCost > 0 && !isCostExceeded && actCost >= planCost * 0.85;
@@ -1123,7 +1123,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     {
       header: 'Costing & Budget',
       accessor: (r: any) => {
-        const planCost = Number(r.budget_amount || 0);
+        const planCost = Number(r.budget_amount || (Number(r.planned_labour_cost || 0) + Number(r.planned_material_cost || 0) + Number(r.planned_other_cost || 0)) || 0);
         const actCost = Number(r.actual_cost || 0);
         const isCostExceeded = planCost > 0 && actCost > planCost;
         const isNearCost = planCost > 0 && !isCostExceeded && actCost >= planCost * 0.85;

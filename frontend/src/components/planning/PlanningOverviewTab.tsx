@@ -41,6 +41,8 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
     moduleFilter === 'discipline' ||
     clientModuleConfiguration === 'discipline_only';
 
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
+
   const totalLabourCost = Number(planning.total_labour_cost || 0);
   const totalMaterialCost = Number(planning.total_material_cost || 0);
   const subtotalAmount = Number(planning.quotation_subtotal || planning.subtotal_amount || planning.total_budget || 0);
@@ -132,18 +134,18 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
             </div>
           </div>
           <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-            ₹{totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            {curSym} {totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
           {isDisciplineOnly ? (
             <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <span>Sub: ₹{subtotalAmount.toLocaleString()}</span>
-              {discountAmount > 0 && <span style={{ color: 'var(--danger)' }}>Disc: -₹{discountAmount.toLocaleString()}</span>}
-              <span>Tax: +₹{totalTaxAmount.toLocaleString()}</span>
+              <span>Sub: {curSym} {subtotalAmount.toLocaleString()}</span>
+              {discountAmount > 0 && <span style={{ color: 'var(--danger)' }}>Disc: -{curSym} {discountAmount.toLocaleString()}</span>}
+              <span>Tax: +{curSym} {totalTaxAmount.toLocaleString()}</span>
             </div>
           ) : (
             <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem', display: 'flex', gap: '0.8rem' }}>
-              <span>Labour: ₹{totalLabourCost.toLocaleString()}</span>
-              <span>Mat: ₹{totalMaterialCost.toLocaleString()}</span>
+              <span>Labour: {curSym} {totalLabourCost.toLocaleString()}</span>
+              <span>Mat: {curSym} {totalMaterialCost.toLocaleString()}</span>
             </div>
           )}
         </div>
@@ -275,7 +277,7 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
                       {w.start_date ? String(w.start_date).split('T')[0] : 'TBD'} → {w.end_date ? String(w.end_date).split('T')[0] : 'TBD'}
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--success)', fontWeight: 600 }}>
-                      ₹{Number(w.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {curSym} {Number(w.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </div>
                   </div>
                 </div>
@@ -308,7 +310,7 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
                 <strong style={{ color: 'var(--text-primary)' }}>Quotation Date:</strong> {planning.quotation_date ? String(planning.quotation_date).split('T')[0] : 'N/A'}
               </div>
               <div>
-                <strong style={{ color: 'var(--text-primary)' }}>Quotation Total:</strong> ₹{Number(planning.quotation_total || 0).toLocaleString()}
+                <strong style={{ color: 'var(--text-primary)' }}>Quotation Total:</strong> {curSym} {Number(planning.quotation_total || 0).toLocaleString()}
               </div>
             </div>
           </div>
@@ -323,44 +325,44 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Discipline Subtotal:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>₹{subtotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ color: 'var(--text-primary)' }}>{curSym} {subtotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                   </div>
                   {discountAmount > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--danger)' }}>Discount:</span>
-                      <strong style={{ color: 'var(--danger)' }}>-₹{discountAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                      <strong style={{ color: 'var(--danger)' }}>-{curSym} {discountAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                     </div>
                   )}
                   {discountAmount > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--text-secondary)' }}>Taxable Amount:</span>
-                      <strong style={{ color: 'var(--text-primary)' }}>₹{taxableAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                      <strong style={{ color: 'var(--text-primary)' }}>{curSym} {taxableAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                     </div>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Taxes:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>+₹{totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ color: 'var(--text-primary)' }}>+{curSym} {totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                   </div>
                 </>
               ) : (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Labour Cost:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalLabourCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ color: 'var(--text-primary)' }}>{curSym} {totalLabourCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Material Cost:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalMaterialCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ color: 'var(--text-primary)' }}>{curSym} {totalMaterialCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-secondary)' }}>Taxes:</span>
-                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    <strong style={{ color: 'var(--text-primary)' }}>{curSym} {totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
                   </div>
                 </>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.4rem', fontWeight: 700 }}>
                 <span style={{ color: 'var(--text-primary)' }}>Grand Total Budget:</span>
-                <span style={{ color: 'var(--success)' }}>₹{totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span style={{ color: 'var(--success)' }}>{curSym} {totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
             </div>
           </div>

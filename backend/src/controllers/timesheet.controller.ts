@@ -59,6 +59,19 @@ export class TimesheetController {
     try {
       const user = (req as any).user;
       const payload = { ...req.body };
+
+      // Multi-employee batch logging support
+      if (Array.isArray(payload.employee_ids) && payload.employee_ids.length > 0) {
+        const results = [];
+        for (const empId of payload.employee_ids) {
+          const itemPayload = { ...payload, employee_id: Number(empId) };
+          delete itemPayload.employee_ids;
+          const newTs = await this.timesheetService.createTimesheet(itemPayload);
+          results.push(newTs);
+        }
+        return sendSuccess(res, `Timesheets logged successfully for ${results.length} employee(s)`, results, 201);
+      }
+
       if (!payload.employee_id && user) {
         payload.employee_id = user.employee_id || user.id;
       }

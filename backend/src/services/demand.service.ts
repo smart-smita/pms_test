@@ -278,7 +278,25 @@ export class DemandService {
       };
     });
 
-    const taxPct = Number(data.tax_percentage) || 18.0;
+    let taxPct: number;
+    if (data.tax_percentage !== undefined && data.tax_percentage !== null && !isNaN(Number(data.tax_percentage))) {
+      taxPct = Number(data.tax_percentage);
+    } else {
+      // Fetch quotation selected tax for this project
+      const [qRows]: any = await dbPool.query(
+        `SELECT q.tax_percentage, q.tax_type
+         FROM quotations q 
+         WHERE (q.project_id = ? OR q.quotation_id = (SELECT source_quotation_id FROM projects WHERE project_id = ?))
+           AND q.status = 'approved'
+         ORDER BY q.quotation_id DESC LIMIT 1`,
+        [data.project_id, data.project_id]
+      );
+      if (qRows && qRows.length > 0 && qRows[0].tax_percentage !== null) {
+        taxPct = Number(qRows[0].tax_percentage);
+      } else {
+        taxPct = 5.0;
+      }
+    }
     const gstAmt = Number(((basicVal * taxPct) / 100).toFixed(2));
     const grandTotal = Number((basicVal + gstAmt).toFixed(2));
 

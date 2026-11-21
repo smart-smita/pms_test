@@ -523,7 +523,7 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
                       
                       {/* 1. Download Demand Note PDF */}
                       <a
-                        href={`/api/v1/demands/${d.demand_id}/pdf`}
+                        href={`/api/v1/demands/${d.demand_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-outline"
@@ -536,7 +536,7 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
                       {/* 2. Download Survey Report PDF */}
                       {d.survey_id && (
                         <a
-                          href={`/api/v1/demands/${d.demand_id}/survey-pdf`}
+                          href={`/api/v1/demands/${d.demand_id}/survey-pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn btn-outline"

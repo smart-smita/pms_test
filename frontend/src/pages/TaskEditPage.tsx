@@ -265,6 +265,14 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
           <div>
             <FormInput
+              label="Project (Locked)"
+              value={project ? `${project.project_name} (${project.project_code})` : `Project #${projectId}`}
+              disabled
+            />
+          </div>
+
+          <div>
+            <FormInput
               label="Task Code"
               value={taskCode}
               onChange={(e) => setTaskCode(e.target.value)}
@@ -284,20 +292,24 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-              <label style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>WBS *</label>
+              <label style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                WBS / Discipline {taskId ? '(Locked)' : '*'}
+              </label>
               {selectedWbs && <WbsTypeBadge type={wbsType} size="sm" />}
             </div>
             <select
               value={selectedWbsId}
               onChange={(e) => setSelectedWbsId(e.target.value)}
+              disabled={Boolean(taskId)}
               required
               style={{
                 width: '100%',
                 padding: '0.65rem 0.85rem',
                 borderRadius: '8px',
                 border: '1px solid var(--border-color)',
-                background: 'var(--input-bg)',
-                color: 'var(--text-primary)',
+                background: taskId ? 'var(--bg-secondary, rgba(0,0,0,0.04))' : 'var(--input-bg)',
+                color: taskId ? 'var(--text-secondary)' : 'var(--text-primary)',
+                cursor: taskId ? 'not-allowed' : 'default',
                 fontSize: '0.85rem',
               }}
             >
@@ -312,6 +324,11 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
                 </option>
               ))}
             </select>
+            {taskId && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                🔒 Project and Discipline are locked to this task and cannot be modified.
+              </div>
+            )}
           </div>
 
           <div>

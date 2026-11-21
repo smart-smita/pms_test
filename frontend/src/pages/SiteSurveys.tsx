@@ -681,10 +681,20 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                 label="Mapped Discipline *"
                 value={formData.discipline_id}
                 onChange={(e) => setFormData({ ...formData, discipline_id: e.target.value, task_id: '' })}
-                options={[
-                  { value: '', label: '-- Select Discipline --' },
-                  ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
-                ]}
+                options={
+                  projectWbs && projectWbs.length > 0
+                    ? [
+                        { value: '', label: '-- Select Discipline / WBS --' },
+                        ...projectWbs.map((w: any) => ({
+                          value: String(w.discipline_id || w.id || w.wbs_id),
+                          label: `${w.wbs_name || w.discipline_name || 'Discipline'} (${w.wbs_code || w.discipline_code || 'WBS'})`,
+                        })),
+                      ]
+                    : [
+                        { value: '', label: '-- Select Discipline --' },
+                        ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
+                      ]
+                }
               />
 
               <FormSelect
@@ -697,6 +707,7 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                     ...prev,
                     task_id: tId,
                     wbs_id: t ? String(t.wbs_id || '') : prev.wbs_id,
+                    discipline_id: t?.discipline_id ? String(t.discipline_id) : prev.discipline_id,
                     work_scope_title: t ? t.task_name : prev.work_scope_title,
                     location_details: t?.task_address || prev.location_details,
                     observations: t?.description || prev.observations,
@@ -705,9 +716,26 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                 }}
                 options={[
                   { value: '', label: '-- Select Completed Task / Scope --' },
-                  ...projectTasks
-                    .filter((t) => !formData.discipline_id || Number(t.discipline_id) === Number(formData.discipline_id) || Number(t.wbs_id) === Number(formData.wbs_id))
-                    .map((t) => ({ value: String(t.task_id), label: `${t.task_name} (${t.status})` })),
+                  ...(
+                    (() => {
+                      const matched = projectTasks.filter((t) => {
+                        if (!formData.discipline_id) return true;
+                        const matchDisc = Number(t.discipline_id) === Number(formData.discipline_id);
+                        const matchWbs = Number(t.wbs_id) === Number(formData.discipline_id) || (formData.wbs_id && Number(t.wbs_id) === Number(formData.wbs_id));
+                        const selDisc = disciplines.find((d) => String(d.discipline_id) === formData.discipline_id);
+                        const matchName = selDisc && t.wbs_name && (
+                          t.wbs_name.toLowerCase().includes(selDisc.discipline_name.toLowerCase()) ||
+                          selDisc.discipline_name.toLowerCase().includes(t.wbs_name.toLowerCase())
+                        );
+                        return matchDisc || matchWbs || matchName;
+                      });
+                      const displayList = matched.length > 0 ? matched : projectTasks;
+                      return displayList.map((t) => ({
+                        value: String(t.task_id),
+                        label: `${t.task_name} (${t.status || 'Active'}) - ${t.wbs_name || 'General'}`,
+                      }));
+                    })()
+                  ),
                 ]}
               />
 

@@ -40,6 +40,7 @@ import {
   ChevronDown,
   ChevronUp,
   Truck,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { showSuccess, showError, showWarning } from '../utils/toast';
 import { useConfirm } from '../context/ConfirmationContext';
@@ -61,7 +62,9 @@ interface TaxMaster {
   tax_code: string;
   tax_type: string;
   tax_percentage: number;
+  country_id?: number;
   country_name?: string;
+  country_code?: string;
   is_split?: number;
   cgst_percentage?: number;
   sgst_percentage?: number;
@@ -304,6 +307,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
   // Taxes
   const [selectedTaxIds, setSelectedTaxIds] = useState<number[]>([]);
   const [customTaxRates, setCustomTaxRates] = useState<Record<number, number>>({});
+  const [showAllTaxes, setShowAllTaxes] = useState(false);
 
   // Terms & Conditions (Multi-template)
   const [selectedTermsTemplateIds, setSelectedTermsTemplateIds] = useState<number[]>([]);
@@ -420,7 +424,21 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             setFormData((prev) => ({ ...prev, currency_id: String(baseCurr.currency_id) }));
           }
         }
-        if (taxRes.success && taxRes.data) setTaxesList(taxRes.data);
+        if (taxRes.success && taxRes.data) {
+          setTaxesList(taxRes.data);
+          if (!quotationId) {
+            const baseCurr = currRes.success && currRes.data ? (currRes.data.find((c: any) => c.is_base_currency === 1) || currRes.data[0]) : null;
+            const code = baseCurr?.currency_code?.toUpperCase() || 'INR';
+            const defaultTax = taxRes.data.find((t: any) =>
+              code === 'AED' ? (t.tax_percentage === 5 && (t.tax_type === 'VAT' || t.tax_name?.includes('5%'))) :
+                code === 'INR' ? (t.tax_percentage === 18 && (t.tax_type === 'GST' || t.tax_name?.includes('18'))) :
+                  t.status === 1
+            );
+            if (defaultTax) {
+              setSelectedTaxIds([defaultTax.tax_id]);
+            }
+          }
+        }
         if (labRes.success && labRes.data) setLaboursList(labRes.data);
         if (matRes.success && matRes.data) setMaterialsList(matRes.data);
         if (eqRes?.success && eqRes.data) setEquipmentList(eqRes.data);
@@ -668,10 +686,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     const netSubtotal = quotationType === 'labour'
       ? labourSubtotal
       : quotationType === 'materials'
-      ? materialSubtotal
-      : quotationType === 'discipline'
-      ? disciplineSubtotal
-      : (labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal + disciplineSubtotal);
+        ? materialSubtotal
+        : quotationType === 'discipline'
+          ? disciplineSubtotal
+          : (labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal + disciplineSubtotal);
 
     const discount = discountMode === 'percentage'
       ? Math.round(((netSubtotal * Math.min(100, Math.max(0, Number(discountPercent || 0)))) / 100) * 100) / 100
@@ -707,12 +725,197 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     };
   }, [wbsItems, formData.discount_amount, discountMode, discountPercent, quotationType, selectedTaxes, isLabourEnabled, isMaterialEnabled]);
 
+  // Helper to sync/align taxes when currency or country changes
+  const syncTaxesForCurrency = useCallback((currCode: string, countryCodeHint?: string) => {
+    const code = (currCode || '').toUpperCase();
+    const hint = (countryCodeHint || '').toUpperCase();
+
+    const matchingTaxes = taxesList.filter((t) => {
+      const tCountry = (t.country_code || '').toUpperCase();
+      const tName = (t.tax_name || '').toUpperCase();
+      const tType = (t.tax_type || '').toUpperCase();
+
+      if (code === 'AED' || hint === 'AE') {
+        if (tCountry && tCountry !== 'AE') return false;
+        if (tType.includes('GST') || tName.includes('GST')) return false;
+        return tCountry === 'AE' || tType === 'VAT' || tName.includes('VAT');
+      }
+
+      if (code === 'INR' || hint === 'IN') {
+        if (tCountry && tCountry !== 'IN') return false;
+        if (tType === 'VAT' && !tName.includes('GST')) return false;
+        return tCountry === 'IN' || ['GST', 'CGST_SGST', 'IGST'].includes(tType) || tName.includes('GST');
+      }
+
+      if (code === 'GBP' || hint === 'GB') {
+        if (tCountry && tCountry !== 'GB') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'GB' || (tType === 'VAT' && (t.tax_percentage === 20 || t.tax_percentage === 5));
+      }
+
+      if (code === 'USD' || hint === 'US') {
+        if (tCountry && tCountry !== 'US') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'US' || tType === 'SALES_TAX' || tName.includes('SALES');
+      }
+
+      return true;
+    });
+
+    // Clean previous selected tax IDs that conflict with the new currency
+    setSelectedTaxIds((prevSelected) => {
+      const matchingIds = matchingTaxes.map((t) => t.tax_id);
+      const validSelected = prevSelected.filter((id) => matchingIds.includes(id));
+
+      if (validSelected.length > 0) return validSelected;
+
+      // Auto-select standard default tax if none selected
+      if (code === 'AED' || hint === 'AE') {
+        const uaeVat = matchingTaxes.find((t) => Number(t.tax_percentage) === 5) || matchingTaxes[0];
+        return uaeVat ? [uaeVat.tax_id] : [];
+      }
+      if (code === 'INR' || hint === 'IN') {
+        const indGst = matchingTaxes.find((t) => Number(t.tax_percentage) === 18 && (t.tax_type === 'GST' || t.tax_name?.includes('18'))) || matchingTaxes[0];
+        return indGst ? [indGst.tax_id] : [];
+      }
+      if (matchingTaxes.length > 0) {
+        return [matchingTaxes[0].tax_id];
+      }
+      return [];
+    });
+  }, [taxesList]);
+
+  // Handler for customer change: auto-select customer's currency & sync taxes
+  const handleCustomerChange = useCallback((val: string | number) => {
+    const custId = String(val || '');
+    setFormData((prev) => ({ ...prev, customer_id: custId, project_id: '' }));
+    if (errors.customer_id) setErrors((prev) => ({ ...prev, customer_id: '' }));
+    if (!custId) return;
+
+    const cust = customers.find((c) => String(c.customer_id) === custId);
+    if (!cust) return;
+
+    let targetCurrency: CurrencyMaster | undefined;
+
+    // Direct currency_id on customer
+    if (cust.currency_id) {
+      targetCurrency = currenciesList.find((c) => Number(c.currency_id) === Number(cust.currency_id));
+    }
+
+    const cCountryCode = (cust.country_code || '').toUpperCase();
+    const cCountryName = (cust.country_name || '').toLowerCase();
+    const cAddress = (cust.address || '').toLowerCase();
+
+    const isUAE = cCountryCode === 'AE' ||
+      cust.country_id === 2 ||
+      cust.country_id === 4 ||
+      cCountryName.includes('emirates') ||
+      cCountryName.includes('uae') ||
+      cAddress.includes('dubai') ||
+      cAddress.includes('uae') ||
+      cAddress.includes('abu dhabi') ||
+      cAddress.includes('sharjah');
+
+    const isIndia = cCountryCode === 'IN' ||
+      cust.country_id === 1 ||
+      cCountryName.includes('india') ||
+      cCountryName.includes('bharat');
+
+    const isUK = cCountryCode === 'GB' ||
+      cust.country_id === 3 ||
+      cust.country_id === 8 ||
+      cCountryName.includes('kingdom') ||
+      cCountryName.includes('uk');
+
+    const isUS = cCountryCode === 'US' ||
+      cust.country_id === 2 ||
+      cust.country_id === 9 ||
+      cCountryName.includes('united states') ||
+      cCountryName.includes('usa');
+
+    if (!targetCurrency) {
+      if (isUAE) {
+        targetCurrency = currenciesList.find((c) => c.currency_code?.toUpperCase() === 'AED');
+      } else if (isIndia) {
+        targetCurrency = currenciesList.find((c) => c.currency_code?.toUpperCase() === 'INR');
+      } else if (isUK) {
+        targetCurrency = currenciesList.find((c) => c.currency_code?.toUpperCase() === 'GBP');
+      } else if (isUS) {
+        targetCurrency = currenciesList.find((c) => c.currency_code?.toUpperCase() === 'USD');
+      } else if (cCountryCode) {
+        targetCurrency = currenciesList.find((c) => c.currency_code?.toUpperCase() === cCountryCode);
+      }
+    }
+
+    if (targetCurrency) {
+      setFormData((prev) => ({
+        ...prev,
+        currency_id: String(targetCurrency.currency_id),
+        exchange_rate: String(targetCurrency.exchange_rate || '1'),
+      }));
+      syncTaxesForCurrency(targetCurrency.currency_code, isUAE ? 'AE' : isIndia ? 'IN' : isUK ? 'GB' : isUS ? 'US' : cCountryCode);
+      showSuccess(`Auto-selected currency ${targetCurrency.currency_code} (${targetCurrency.symbol}) for customer ${cust.customer_name}`);
+    }
+  }, [customers, currenciesList, errors.customer_id, syncTaxesForCurrency]);
+
+  // Handler for manual currency change: updates currency & exchange rate & syncs taxes
+  const handleCurrencyChange = useCallback((newCurrencyId: string) => {
+    setFormData((prev) => ({ ...prev, currency_id: newCurrencyId }));
+    const curr = currenciesList.find((c) => String(c.currency_id) === newCurrencyId);
+    if (curr) {
+      setFormData((prev) => ({
+        ...prev,
+        exchange_rate: curr.exchange_rate ? String(curr.exchange_rate) : prev.exchange_rate,
+      }));
+      syncTaxesForCurrency(curr.currency_code);
+    }
+  }, [currenciesList, syncTaxesForCurrency]);
+
+  // Displayed taxes: filtered by active currency unless showAllTaxes is true
+  const displayedTaxes = useMemo(() => {
+    if (showAllTaxes) return taxesList;
+    const code = (selectedCurrency?.currency_code || 'INR').toUpperCase();
+    const filtered = taxesList.filter((t) => {
+      const tCountry = (t.country_code || '').toUpperCase();
+      const tName = (t.tax_name || '').toUpperCase();
+      const tType = (t.tax_type || '').toUpperCase();
+
+      if (code === 'AED') {
+        if (tCountry && tCountry !== 'AE') return false;
+        if (tType.includes('GST') || tName.includes('GST')) return false;
+        return tCountry === 'AE' || tType === 'VAT' || tName.includes('VAT');
+      }
+      if (code === 'INR') {
+        if (tCountry && tCountry !== 'IN') return false;
+        if (tType === 'VAT' && !tName.includes('GST')) return false;
+        return tCountry === 'IN' || ['GST', 'CGST_SGST', 'IGST'].includes(tType) || tName.includes('GST');
+      }
+      if (code === 'GBP') {
+        if (tCountry && tCountry !== 'GB') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'GB' || (tType === 'VAT' && (t.tax_percentage === 20 || t.tax_percentage === 5));
+      }
+      if (code === 'USD') {
+        if (tCountry && tCountry !== 'US') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'US' || tType === 'SALES_TAX' || tName.includes('SALES');
+      }
+      return true;
+    });
+
+    return filtered.length > 0 ? filtered : taxesList;
+  }, [taxesList, showAllTaxes, selectedCurrency]);
+
   // Customer Select Options
   const customerOptions: SearchableOption[] = useMemo(() => {
     return customers.map((c) => ({
       value: String(c.customer_id),
       label: `${c.customer_name} (${c.customer_code})`,
-      subLabel: c.contact_person ? `Contact: ${c.contact_person} | ${c.email || ''}` : c.email || undefined,
+      subLabel: [
+        c.country_name || (c.country_code ? `Country: ${c.country_code}` : null),
+        c.contact_person ? `Contact: ${c.contact_person}` : null,
+        c.email || null,
+      ].filter(Boolean).join(' | '),
     }));
   }, [customers]);
 
@@ -789,7 +992,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       const newCustomer = res.data;
       showSuccess(`Customer "${newCustomer.customer_name}" created & selected`);
       setCustomers((prev) => [newCustomer, ...prev]);
-      setFormData((prev) => ({ ...prev, customer_id: String(newCustomer.customer_id) }));
+      handleCustomerChange(newCustomer.customer_id);
       setIsQuickCustomerOpen(false);
       setQuickCustomerData({
         customer_name: '',
@@ -973,7 +1176,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             applyFormatTemplate(tplId, res.data, false);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [formData.customer_id, quotationType, applyFormatTemplate]);
 
@@ -1739,8 +1942,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         const wbsType = (item.labours && item.labours.length > 0 && item.materials && item.materials.length > 0)
           ? 'both'
           : (item.materials && item.materials.length > 0
-              ? 'material'
-              : (item.labours && item.labours.length > 0 ? 'labour' : 'discipline'));
+            ? 'material'
+            : (item.labours && item.labours.length > 0 ? 'labour' : 'discipline'));
 
         disciplinesPayload.push({
           wbs_id: item.wbs_id || null,
@@ -1790,14 +1993,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         discipline_item_template_id: null,
         payment_slabs: (quotationType === 'discipline' || quotationType === 'combined')
           ? paymentSlabs.map((s, idx) => ({
-              slab_name: s.slab_name,
-              description: s.description,
-              percentage: s.type === 'percentage' ? Number(s.percentage) : null,
-              fixed_amount: s.type === 'fixed' ? Number(s.fixed_amount) : null,
-              calculated_amount: s.calculated_amount,
-              sort_order: idx + 1,
-              module_type: 'discipline',
-            }))
+            slab_name: s.slab_name,
+            description: s.description,
+            percentage: s.type === 'percentage' ? Number(s.percentage) : null,
+            fixed_amount: s.type === 'fixed' ? Number(s.fixed_amount) : null,
+            calculated_amount: s.calculated_amount,
+            sort_order: idx + 1,
+            module_type: 'discipline',
+          }))
           : [],
         currency_id: Number(formData.currency_id || selectedCurrency.currency_id),
         exchange_rate: Number(formData.exchange_rate || 1),
@@ -1993,8 +2196,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   background: isActive
                     ? 'rgba(79, 70, 229, 0.12)'
                     : isCompleted
-                    ? 'rgba(16, 185, 129, 0.08)'
-                    : 'transparent',
+                      ? 'rgba(16, 185, 129, 0.08)'
+                      : 'transparent',
                   color: isActive ? '#4f46e5' : isCompleted ? '#10b981' : 'var(--text-secondary)',
                   fontWeight: isActive ? 700 : 500,
                   fontSize: '0.84rem',
@@ -2047,18 +2250,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       </div>
 
       {/* ── RESPONSIVE MAIN CONTENT GRID ──────────────────────────────── */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) 340px',
-          gap: '1.5rem',
-          alignItems: 'start',
-        }}
-        className="quotation-form-layout"
-      >
+      <div className="quotation-form-layout">
         {/* ── LEFT COLUMN: MAIN FORM SECTIONS ────────────────────────── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
+
           {/* ═══════════════════════════════════════════════════════════════ */}
           {/* STEP 1: CLIENT & PROJECT SETUP (SECTIONS 1 & 2)                */}
           {/* ═══════════════════════════════════════════════════════════════ */}
@@ -2066,1074 +2261,714 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             <>
               {/* 1. CUSTOMER & PROJECT SECTION */}
               <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '1rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <Building2 size={18} color="var(--accent-primary)" />
-              <span>1. Customer & Project Details</span>
-            </div>
-
-            {/* Quotation Type & Scope Selector */}
-            <div style={{ marginBottom: '1.25rem', padding: '0.85rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
-              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span>Quotation Work Scope & Type:</span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Selected: <strong style={{ color: 'var(--accent-primary)', textTransform: 'uppercase' }}>{quotationType}</strong></span>
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                {(() => {
-                  const selectedProj = formData.project_id ? projects.find(p => String(p.project_id) === formData.project_id) : null;
-                  const projAllowedModules: string[] = selectedProj?.modules || (selectedProj?.module_types ? selectedProj.module_types.split(',') : []);
-
-                  const allTypes = [
-                    ...(isLabourEnabled ? [{ id: 'labour', label: '1. Labour Quotation' }] : []),
-                    ...(isMaterialEnabled ? [{ id: 'materials', label: '2. Materials Quotation' }] : []),
-                    ...(isDisciplineEnabled ? [{ id: 'discipline', label: '3. Discipline Quotation' }] : []),
-                    ...(isEditMode && quotationType === 'combined' ? [{ id: 'combined', label: 'Combined (Legacy)' }] : []),
-                  ];
-
-                  return allTypes.filter((t) => {
-                    if (moduleFilter && moduleFilter !== 'all') {
-                      return t.id === moduleFilter;
-                    }
-                    if (projAllowedModules.length > 0) {
-                      if (t.id === 'combined') {
-                        return projAllowedModules.includes('labour') && projAllowedModules.includes('materials');
-                      }
-                      return projAllowedModules.includes(t.id);
-                    }
-                    return true;
-                  }).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        handleSelectQuotationType(t.id as any);
-                      }}
-                      style={{
-                        padding: '0.45rem 0.9rem',
-                        fontSize: '0.82rem',
-                        fontWeight: 700,
-                        borderRadius: '6px',
-                        cursor: 'pointer',
-                        border: quotationType === t.id ? '2px solid var(--accent-primary)' : '1px solid var(--border-color)',
-                        background: quotationType === t.id ? 'var(--accent-primary)' : 'transparent',
-                        color: quotationType === t.id ? '#ffffff' : 'var(--text-secondary)',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {t.label}
-                    </button>
-                  ));
-                })()}
-              </div>
-
-              {/* Unified Discipline Quotation Template (Design & Commercial Layout) */}
-              {(quotationType === 'discipline' || quotationType === 'combined') && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed var(--border-color)' }}>
-                  <div>
-                    <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span>Discipline Quotation Template (Layout, Milestones & Terms)</span>
-                      {formatTemplateId && (
-                        <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: 500 }}>
-                          ✓ Template Active
-                        </span>
-                      )}
-                    </label>
-                    <select
-                      className="form-input"
-                      value={formatTemplateId}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFormatTemplateId(val);
-                        if (val) {
-                          applyFormatTemplate(val, formatTemplates, true);
-                          const matched = formatTemplates.find((ft) => String(ft.id) === val);
-                          if (matched) {
-                            showSuccess(`Applied Scope Items, Payment Slabs & Terms from "${matched.template_name}"`);
-                          }
-                        }
-                      }}
-                      style={{ fontSize: '0.82rem', width: '100%' }}
-                    >
-                      <option value="">-- Standard Corporate Format --</option>
-                      {formatTemplates.map((ft) => (
-                        <option key={ft.id} value={String(ft.id)}>
-                          {ft.template_name} {ft.project_type_name ? `[${ft.project_type_name}]` : ''} ({ft.layout_type?.toUpperCase()})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                gap: '1rem',
-              }}
-            >
-              {/* Customer Search & Quick Add */}
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-                  <label className="form-label" style={{ marginBottom: 0 }}>
-                    Customer <span style={{ color: 'var(--danger)' }}>*</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsQuickCustomerOpen(true)}
-                    style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--accent-primary)',
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.25rem',
-                      fontWeight: 500,
-                    }}
-                  >
-                    <Plus size={13} /> Add New Customer
-                  </button>
-                </div>
-                <SearchableSelect
-                  options={customerOptions}
-                  value={formData.customer_id}
-                  onChange={(val) => {
-                    setFormData((prev) => ({ ...prev, customer_id: String(val), project_id: '' }));
-                    if (errors.customer_id) setErrors((prev) => ({ ...prev, customer_id: '' }));
-                  }}
-                  placeholder="Search customer by name or code..."
-                />
-                {errors.customer_id && (
-                  <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                    {errors.customer_id}
-                  </span>
-                )}
-              </div>
-
-              {/* Project Selection / New Project Toggle */}
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-                  <label className="form-label" style={{ marginBottom: 0 }}>
-                    Project <span style={{ color: 'var(--danger)' }}>*</span>
-                  </label>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
-                    <button
-                      type="button"
-                      onClick={() => setProjectMode('existing')}
-                      style={{
-                        fontSize: '0.72rem',
-                        padding: '0.15rem 0.45rem',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        background: projectMode === 'existing' ? 'var(--accent-primary)' : 'transparent',
-                        color: projectMode === 'existing' ? '#ffffff' : 'var(--text-muted)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Existing
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setProjectMode('new')}
-                      style={{
-                        fontSize: '0.72rem',
-                        padding: '0.15rem 0.45rem',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        background: projectMode === 'new' ? 'var(--accent-primary)' : 'transparent',
-                        color: projectMode === 'new' ? '#ffffff' : 'var(--text-muted)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      + New
-                    </button>
-                  </div>
-                </div>
-
-                {projectMode === 'existing' ? (
-                  <>
-                    <SearchableSelect
-                      options={projectOptions}
-                      value={formData.project_id}
-                      onChange={async (val) => {
-                        const projVal = String(val || '');
-                        setFormData((prev) => ({ ...prev, project_id: projVal }));
-                        if (errors.project_id) setErrors((prev) => ({ ...prev, project_id: '' }));
-                        if (projVal) {
-                          const sp = projects.find(p => String(p.project_id) === projVal);
-                          if (sp) {
-                            if (sp.currency_id) {
-                              setFormData(prev => ({ ...prev, currency_id: String(sp.currency_id) }));
-                            }
-                            if (sp.customer_id && !formData.customer_id) {
-                              setFormData(prev => ({ ...prev, customer_id: String(sp.customer_id) }));
-                            }
-                            try {
-                              const pDetails = await apiRequest<any>(`/projects/${projVal}`);
-                              if (pDetails.success && pDetails.data) {
-                                if (pDetails.data.currency_id) {
-                                  setFormData(prev => ({ ...prev, currency_id: String(pDetails.data.currency_id) }));
-                                }
-                                if (pDetails.data.taxes && pDetails.data.taxes.length > 0) {
-                                  setSelectedTaxIds(pDetails.data.taxes.map((t: any) => t.tax_id));
-                                }
-                                const pMods = pDetails.data.modules || sp.modules || (sp.module_types ? sp.module_types.split(',') : []);
-                                if (moduleFilter && moduleFilter !== 'all') {
-                                  if (quotationType !== moduleFilter) {
-                                    setQuotationType(moduleFilter as any);
-                                  }
-                                } else if (pMods.length > 0 && !pMods.includes(quotationType)) {
-                                  setQuotationType(pMods[0] as any);
-                                }
-                              }
-                            } catch (_e) {}
-                          }
-                        }
-                      }}
-                      placeholder="Search existing project..."
-                    />
-                    {errors.project_id && (
-                      <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                        {errors.project_id}
-                      </span>
-                    )}
-                    {formData.project_id && (
-                      (() => {
-                        const sp = projects.find(p => String(p.project_id) === formData.project_id);
-                        if (!sp) return null;
-                        return (
-                          <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                              {sp.project_address && <div style={{ gridColumn: '1 / -1' }}><strong>Location:</strong> {sp.project_address}</div>}
-                              {sp.country_name && <div><strong>Country:</strong> {sp.country_name}</div>}
-                              {sp.radius_meters !== undefined && sp.radius_meters !== null && <div><strong>Radius:</strong> {sp.radius_meters} m</div>}
-                              {sp.latitude !== undefined && sp.latitude !== null && <div><strong>Latitude:</strong> {sp.latitude}</div>}
-                              {sp.longitude !== undefined && sp.longitude !== null && <div><strong>Longitude:</strong> {sp.longitude}</div>}
-                              {sp.budget_amount !== undefined && sp.budget_amount !== null && <div><strong>Budget:</strong> {Number(sp.budget_amount).toLocaleString()}</div>}
-                            </div>
-                          </div>
-                        );
-                      })()
-                    )}
-                  </>
-                ) : (
-                  <div>
-                    <input
-                      className={`form-input ${errors.new_project_name ? 'invalid-input' : ''}`}
-                      placeholder="Enter new project name (auto-created on approval)..."
-                      value={formData.new_project_name}
-                      onChange={(e) => {
-                        setFormData((prev) => ({ ...prev, new_project_name: e.target.value }));
-                        if (errors.new_project_name) setErrors((prev) => ({ ...prev, new_project_name: '' }));
-                      }}
-                    />
-                    {errors.new_project_name && (
-                      <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                        {errors.new_project_name}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Currency Master Selector */}
-              <div>
-                <FormSelect
-                  label="Currency"
-                  required
-                  value={formData.currency_id}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, currency_id: e.target.value }))}
-                  options={[
-                    { value: '', label: '-- Select Currency --' },
-                    ...currenciesList.map((c) => ({
-                      value: String(c.currency_id),
-                      label: `${c.currency_name} (${c.symbol} - ${c.currency_code})`,
-                    }))
-                  ]}
-                />
-              </div>
-
-              {/* Project Type */}
-              <div>
-                <FormSelect
-                  label="Project Type"
-                  required
-                  value={formData.project_type_id}
-                  error={errors.project_type_id}
-                  onChange={(e) => handleProjectTypeChange(e.target.value)}
-                  options={[
-                    { value: '', label: '-- Select Project Type --' },
-                    ...projectTypesList.map((pt) => ({
-                      value: String(pt.type_id || (pt as any).project_type_id),
-                      label: pt.type_name || (pt as any).project_type_name || `Type ${pt.type_id}`,
-                    })),
-                  ]}
-                />
-              </div>
-
-              {/* Planning Required Toggle */}
-              <div style={{ display: 'flex', alignItems: 'center', marginTop: '1.5rem', gridColumn: '1 / -1' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={formData.planning_required}
-                    onChange={(e) => setFormData(prev => ({ ...prev, planning_required: e.target.checked }))}
-                    style={{ width: '18px', height: '18px', accentColor: 'var(--accent-primary)' }}
-                  />
-                  <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Planning Required before Execution (send approved quotation to Planning Workspace)
-                  </span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          {/* 2. QUOTATION INFORMATION */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '1rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <FileCheck size={18} color="var(--info)" />
-              <span>2. Quotation Information</span>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                gap: '1rem',
-                marginBottom: '1rem',
-              }}
-            >
-              <div>
-                <FormInput
-                  label="Quotation Date"
-                  type="date"
-                  required
-                  value={formData.quotation_date}
-                  error={errors.quotation_date}
-                  min={todayStr}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val && val < todayStr) {
-                      showWarning('Quotation Date cannot be a past date');
-                      return;
-                    }
-                    setFormData({ ...formData, quotation_date: val });
-                  }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="form-label">Scope Description / Reference</label>
-              <textarea
-                className="form-input"
-                rows={2}
-                placeholder="High-level project scope or reference notes..."
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                style={{ resize: 'vertical' }}
-              />
-            </div>
-          </div>
-
-          {/* Step 1 Next Navigation */}
-          {!showAllSteps && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.25rem' }}>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => setActiveStep(2)}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
-              >
-                <span>Next: Scope & Bill of Quantities →</span>
-              </Button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* STEP 2: DISCIPLINE SCOPE & BOQ                                 */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {(showAllSteps || activeStep === 2) && (
-        <>
-          {/* Dynamic Project Costing Source Selector (Project → WBS → WBS Task → Costing Type → Costing Details → Quotation) */}
-          {projectMode === 'existing' && formData.project_id && (
-            <div
-              className="glass-card"
-              style={{
-                padding: '1.25rem',
-                border: '1.5px solid var(--accent-primary)',
-                background: 'rgba(99, 102, 241, 0.03)',
-                boxShadow: '0 4px 14px rgba(99, 102, 241, 0.08)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  marginBottom: '1rem',
-                  paddingBottom: '0.65rem',
-                  borderBottom: '1px solid var(--border-color)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.02rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  <Sparkles size={18} color="var(--accent-primary)" />
-                  <span>Dynamic Costing Source from Selected Project</span>
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                  Dependency: <strong style={{ color: 'var(--accent-primary)' }}>Project → WBS → Task → Costing Type → Details</strong>
-                </div>
-              </div>
-
-              {isLoadingCostingSource ? (
-                <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                  <div className="spinner" style={{ margin: '0 auto 0.5rem auto' }} />
-                  Fetching configured WBS tasks and costing records...
-                </div>
-              ) : !projectCostingSource || !projectCostingSource.wbs_list || projectCostingSource.wbs_list.length === 0 ? (
-                <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem', background: 'var(--bg-secondary)', borderRadius: '8px' }}>
-                  No WBS or task costing configured under this project yet. You can still define quotation line items manually below.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  {/* Step 1: Select WBS from Project */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
-                      Step 1: Select Project WBS / Discipline
-                    </label>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      {projectCostingSource.wbs_list.map((w: any) => {
-                        const isWbsActive = selectedSourceWbsId === w.project_wbs_id;
-                        const taskCount = w.tasks?.length || 0;
-                        return (
-                          <button
-                            key={w.project_wbs_id}
-                            type="button"
-                            onClick={() => handleSelectSourceWbs(w.project_wbs_id)}
-                            style={{
-                              padding: '0.45rem 0.85rem',
-                              borderRadius: '6px',
-                              fontSize: '0.82rem',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              border: isWbsActive ? '1.5px solid var(--accent-primary)' : '1px solid var(--border-color)',
-                              background: isWbsActive ? 'var(--accent-primary)' : 'var(--bg-secondary)',
-                              color: isWbsActive ? '#ffffff' : 'var(--text-primary)',
-                              transition: 'all 0.15s ease',
-                            }}
-                          >
-                            {w.wbs_name} ({taskCount} {taskCount === 1 ? 'task' : 'tasks'})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Step 2: Select Task under Selected WBS */}
-                  {(() => {
-                    const activeWbs = projectCostingSource.wbs_list.find((w: any) => w.project_wbs_id === selectedSourceWbsId);
-                    const tasks = activeWbs?.tasks || [];
-                    if (tasks.length === 0) {
-                      return (
-                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                          No tasks configured under "{activeWbs?.wbs_name}".
-                        </div>
-                      );
-                    }
-
-                    const activeTask = tasks.find((t: any) => t.task_id === selectedSourceTaskId) || tasks[0];
-                    const availableTypes: string[] = activeTask?.available_costing_types || [];
-
-                    return (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--border-color)' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
-                            Step 2: Select WBS Task
-                          </label>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            {tasks.map((t: any) => {
-                              const isTaskActive = activeTask?.task_id === t.task_id;
-                              return (
-                                <button
-                                  key={t.task_id}
-                                  type="button"
-                                  onClick={() => handleSelectSourceTask(t.task_id)}
-                                  style={{
-                                    padding: '0.4rem 0.75rem',
-                                    borderRadius: '6px',
-                                    fontSize: '0.8rem',
-                                    fontWeight: 500,
-                                    cursor: 'pointer',
-                                    border: isTaskActive ? '1.5px solid var(--info)' : '1px solid var(--border-color)',
-                                    background: isTaskActive ? 'rgba(6, 182, 212, 0.12)' : 'var(--bg-secondary)',
-                                    color: isTaskActive ? 'var(--info)' : 'var(--text-primary)',
-                                    transition: 'all 0.15s ease',
-                                  }}
-                                >
-                                  {t.task_name}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Step 3: Available Costing Types (Strictly dynamically determined - hide empty types!) */}
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
-                            Step 3: Available Costing Types for "{activeTask.task_name}"
-                          </label>
-
-                          {availableTypes.length === 0 ? (
-                            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
-                              No costing records configured under this task.
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                              {availableTypes.map((typeKey) => {
-                                const isTypeActive = selectedCostingTypeTab === typeKey;
-                                const count = (activeTask[typeKey] || []).length;
-                                const labelMap: Record<string, { label: string; icon: string; color: string }> = {
-                                  labour: { label: 'Labour', icon: '👷', color: 'var(--warning)' },
-                                  contractor: { label: 'Contractor', icon: '🤝', color: '#8b5cf6' },
-                                  material: { label: 'Material', icon: '📦', color: 'var(--info)' },
-                                  equipment: { label: 'Equipment', icon: '🚜', color: '#f59e0b' },
-                                  other_expenses: { label: 'Other Expenses', icon: '💼', color: '#10b981' },
-                                };
-                                const meta = labelMap[typeKey] || { label: typeKey, icon: '•', color: 'var(--text-primary)' };
-
-                                return (
-                                  <button
-                                    key={typeKey}
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedCostingTypeTab(typeKey);
-                                      setSelectedSourceRecordIds({});
-                                    }}
-                                    style={{
-                                      padding: '0.45rem 0.85rem',
-                                      borderRadius: '6px',
-                                      fontSize: '0.82rem',
-                                      fontWeight: 600,
-                                      cursor: 'pointer',
-                                      border: isTypeActive ? `2px solid ${meta.color}` : '1px solid var(--border-color)',
-                                      background: isTypeActive ? 'var(--bg-primary)' : 'var(--bg-secondary)',
-                                      color: isTypeActive ? meta.color : 'var(--text-primary)',
-                                      boxShadow: isTypeActive ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '0.35rem',
-                                      transition: 'all 0.15s ease',
-                                    }}
-                                  >
-                                    <span>{meta.icon}</span>
-                                    <span>{meta.label}</span>
-                                    <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>({count})</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Step 4: Costing Details Records Table with Checkboxes */}
-                        {selectedCostingTypeTab && (
-                          <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.85rem' }}>
-                            {(() => {
-                              const records: any[] = activeTask[selectedCostingTypeTab] || [];
-                              const selectedCount = records.filter(r => selectedSourceRecordIds[String(r.id || r.source_record_id)]).length;
-                              const allChecked = records.length > 0 && selectedCount === records.length;
-
-                              if (records.length === 0) {
-                                return (
-                                  <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                                    No records found for this costing type.
-                                  </div>
-                                );
-                              }
-
-                              return (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
-                                      <input
-                                        type="checkbox"
-                                        checked={allChecked}
-                                        onChange={() => handleToggleAllSourceRecords(records)}
-                                        style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
-                                      />
-                                      <span>Select All {selectedCostingTypeTab.replace('_', ' ')} records ({records.length})</span>
-                                    </label>
-
-                                    <Button
-                                      size="sm"
-                                      variant="primary"
-                                      disabled={selectedCount === 0}
-                                      onClick={handleImportSelectedCostingToQuotation}
-                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
-                                    >
-                                      <Plus size={13} />
-                                      Add Selected ({selectedCount}) into Quotation Task
-                                    </Button>
-                                  </div>
-
-                                  <div style={{ overflowX: 'auto' }}>
-                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                                      <thead>
-                                        <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                                          <th style={{ padding: '0.45rem', width: '36px' }}></th>
-                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Description</th>
-                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Category / Type</th>
-                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Hours / Qty</th>
-                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
-                                          <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {records.map((r: any) => {
-                                          const recId = String(r.id || r.source_record_id);
-                                          const isChecked = Boolean(selectedSourceRecordIds[recId]);
-                                          const name = r.name || r.contractor_name || r.material_name || r.equipment_name || r.expense_category || 'Item';
-                                          const sub = r.role || r.work_description || r.unit || r.equipment_code || r.description || '-';
-                                          const qty = r.hours !== undefined ? r.hours : (r.quantity !== undefined ? r.quantity : (r.usage_duration !== undefined ? r.usage_duration : 1));
-                                          const rate = Number(r.rate || 0);
-                                          const amt = Number(r.amount || (qty * rate));
-
-                                          return (
-                                            <tr
-                                              key={recId}
-                                              onClick={() => handleToggleSourceRecord(recId)}
-                                              style={{
-                                                borderBottom: '1px solid var(--border-color)',
-                                                background: isChecked ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
-                                                cursor: 'pointer',
-                                              }}
-                                            >
-                                              <td style={{ padding: '0.45rem' }}>
-                                                <input
-                                                  type="checkbox"
-                                                  checked={isChecked}
-                                                  onChange={() => handleToggleSourceRecord(recId)}
-                                                  onClick={e => e.stopPropagation()}
-                                                  style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
-                                                />
-                                              </td>
-                                              <td style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-primary)' }}>{name}</td>
-                                              <td style={{ padding: '0.45rem', color: 'var(--text-secondary)' }}>{sub}</td>
-                                              <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 500 }}>{qty}</td>
-                                              <td style={{ padding: '0.45rem', textAlign: 'right' }}>{rate.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-                                              <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                                                {amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                              </td>
-                                            </tr>
-                                          );
-                                        })}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 3. WBS TEMPLATE SELECTION (Labour, Materials & Combined only) */}
-          {quotationType !== 'discipline' && (
-            <>
-              <div className="glass-card" style={{ padding: '1.25rem' }}>
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
                     gap: '0.5rem',
+                    fontSize: '1rem',
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
                     marginBottom: '1rem',
                     paddingBottom: '0.5rem',
                     borderBottom: '1px solid var(--border-color)',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    <Layers size={18} color="var(--purple)" />
-                    <span>3. WBS Template Selection</span>
-                  </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    {formData.project_type_id ? 'Templates matching selected Project Type' : 'Select Project Type to filter'}
-                  </span>
+                  <Building2 size={18} color="var(--accent-primary)" />
+                  <span>1. Customer & Project Details</span>
                 </div>
 
-                {availableWbsTemplates.length === 0 ? (
-                  <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                    No WBS Templates found for the selected Project Type. You can still add Custom WBS tasks below.
+                {/* Quotation Type & Scope Selector */}
+                <div style={{ marginBottom: '1.25rem', padding: '0.85rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span>Quotation Work Scope & Type:</span>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Selected: <strong style={{ color: 'var(--accent-primary)', textTransform: 'uppercase' }}>{quotationType}</strong></span>
                   </div>
-                ) : (
-                  <MultiSelectDropdown
-                    options={availableWbsTemplates.map(tpl => ({ value: tpl.template_id || tpl.id, label: tpl.template_name }))}
-                    selectedValues={selectedWbsTemplateIds}
-                    onChange={handleWbsTemplatesChange}
-                    placeholder="Select WBS Templates..."
-                  />
-                )}
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {(() => {
+                      const selectedProj = formData.project_id ? projects.find(p => String(p.project_id) === formData.project_id) : null;
+                      const projAllowedModules: string[] = selectedProj?.modules || (selectedProj?.module_types ? selectedProj.module_types.split(',') : []);
+
+                      const allTypes = [
+                        ...(isLabourEnabled ? [{ id: 'labour', label: '1. Labour Quotation' }] : []),
+                        ...(isMaterialEnabled ? [{ id: 'materials', label: '2. Materials Quotation' }] : []),
+                        ...(isDisciplineEnabled ? [{ id: 'discipline', label: '3. Discipline Quotation' }] : []),
+                        ...(isEditMode && quotationType === 'combined' ? [{ id: 'combined', label: 'Combined (Legacy)' }] : []),
+                      ];
+
+                      return allTypes.filter((t) => {
+                        if (moduleFilter && moduleFilter !== 'all') {
+                          return t.id === moduleFilter;
+                        }
+                        if (projAllowedModules.length > 0) {
+                          if (t.id === 'combined') {
+                            return projAllowedModules.includes('labour') && projAllowedModules.includes('materials');
+                          }
+                          return projAllowedModules.includes(t.id);
+                        }
+                        return true;
+                      }).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            handleSelectQuotationType(t.id as any);
+                          }}
+                          style={{
+                            padding: '0.45rem 0.9rem',
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            border: quotationType === t.id ? '2px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                            background: quotationType === t.id ? 'var(--accent-primary)' : 'transparent',
+                            color: quotationType === t.id ? '#ffffff' : 'var(--text-secondary)',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          {t.label}
+                        </button>
+                      ));
+                    })()}
+                  </div>
+
+                  {/* Unified Discipline Quotation Template (Design & Commercial Layout) */}
+                  {(quotationType === 'discipline' || quotationType === 'combined') && (
+                    <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed var(--border-color)' }}>
+                      <div>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span>Discipline Quotation Template (Layout, Milestones & Terms)</span>
+                          {formatTemplateId && (
+                            <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: 500 }}>
+                              ✓ Template Active
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          className="form-input"
+                          value={formatTemplateId}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormatTemplateId(val);
+                            if (val) {
+                              applyFormatTemplate(val, formatTemplates, true);
+                              const matched = formatTemplates.find((ft) => String(ft.id) === val);
+                              if (matched) {
+                                showSuccess(`Applied Scope Items, Payment Slabs & Terms from "${matched.template_name}"`);
+                              }
+                            }
+                          }}
+                          style={{ fontSize: '0.82rem', width: '100%' }}
+                        >
+                          <option value="">-- Standard Corporate Format --</option>
+                          {formatTemplates.map((ft) => (
+                            <option key={ft.id} value={String(ft.id)}>
+                              {ft.template_name} {ft.project_type_name ? `[${ft.project_type_name}]` : ''} ({ft.layout_type?.toUpperCase()})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: '1rem',
+                  }}
+                >
+                  {/* Customer Search & Quick Add */}
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                      <label className="form-label" style={{ marginBottom: 0 }}>
+                        Customer <span style={{ color: 'var(--danger)' }}>*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickCustomerOpen(true)}
+                        style={{
+                          fontSize: '0.78rem',
+                          color: 'var(--accent-primary)',
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          fontWeight: 500,
+                        }}
+                      >
+                        <Plus size={13} /> Add New Customer
+                      </button>
+                    </div>
+                    <SearchableSelect
+                      options={customerOptions}
+                      value={formData.customer_id}
+                      onChange={(val) => handleCustomerChange(val)}
+                      placeholder="Search customer by name or code..."
+                    />
+                    {errors.customer_id && (
+                      <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
+                        {errors.customer_id}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Project Selection / New Project Toggle */}
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                      <label className="form-label" style={{ marginBottom: 0 }}>
+                        Project <span style={{ color: 'var(--danger)' }}>*</span>
+                      </label>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => setProjectMode('existing')}
+                          style={{
+                            fontSize: '0.72rem',
+                            padding: '0.15rem 0.45rem',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border-color)',
+                            background: projectMode === 'existing' ? 'var(--accent-primary)' : 'transparent',
+                            color: projectMode === 'existing' ? '#ffffff' : 'var(--text-muted)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Existing
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProjectMode('new')}
+                          style={{
+                            fontSize: '0.72rem',
+                            padding: '0.15rem 0.45rem',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border-color)',
+                            background: projectMode === 'new' ? 'var(--accent-primary)' : 'transparent',
+                            color: projectMode === 'new' ? '#ffffff' : 'var(--text-muted)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          + New
+                        </button>
+                      </div>
+                    </div>
+
+                    {projectMode === 'existing' ? (
+                      <>
+                        <SearchableSelect
+                          options={projectOptions}
+                          value={formData.project_id}
+                          onChange={async (val) => {
+                            const projVal = String(val || '');
+                            setFormData((prev) => ({ ...prev, project_id: projVal }));
+                            if (errors.project_id) setErrors((prev) => ({ ...prev, project_id: '' }));
+                            if (projVal) {
+                              const sp = projects.find(p => String(p.project_id) === projVal);
+                              if (sp) {
+                                if (sp.currency_id) {
+                                  setFormData(prev => ({ ...prev, currency_id: String(sp.currency_id) }));
+                                }
+                                if (sp.customer_id && !formData.customer_id) {
+                                  setFormData(prev => ({ ...prev, customer_id: String(sp.customer_id) }));
+                                }
+                                try {
+                                  const pDetails = await apiRequest<any>(`/projects/${projVal}`);
+                                  if (pDetails.success && pDetails.data) {
+                                    if (pDetails.data.currency_id) {
+                                      setFormData(prev => ({ ...prev, currency_id: String(pDetails.data.currency_id) }));
+                                    }
+                                    if (pDetails.data.taxes && pDetails.data.taxes.length > 0) {
+                                      setSelectedTaxIds(pDetails.data.taxes.map((t: any) => t.tax_id));
+                                    }
+                                    const pMods = pDetails.data.modules || sp.modules || (sp.module_types ? sp.module_types.split(',') : []);
+                                    if (moduleFilter && moduleFilter !== 'all') {
+                                      if (quotationType !== moduleFilter) {
+                                        setQuotationType(moduleFilter as any);
+                                      }
+                                    } else if (pMods.length > 0 && !pMods.includes(quotationType)) {
+                                      setQuotationType(pMods[0] as any);
+                                    }
+                                  }
+                                } catch (_e) { }
+                              }
+                            }
+                          }}
+                          placeholder="Search existing project..."
+                        />
+                        {errors.project_id && (
+                          <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
+                            {errors.project_id}
+                          </span>
+                        )}
+                        {formData.project_id && (
+                          (() => {
+                            const sp = projects.find(p => String(p.project_id) === formData.project_id);
+                            if (!sp) return null;
+                            return (
+                              <div style={{ marginTop: '0.75rem', padding: '0.75rem', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                                  {sp.project_address && <div style={{ gridColumn: '1 / -1' }}><strong>Location:</strong> {sp.project_address}</div>}
+                                  {sp.country_name && <div><strong>Country:</strong> {sp.country_name}</div>}
+                                  {sp.radius_meters !== undefined && sp.radius_meters !== null && <div><strong>Radius:</strong> {sp.radius_meters} m</div>}
+                                  {sp.latitude !== undefined && sp.latitude !== null && <div><strong>Latitude:</strong> {sp.latitude}</div>}
+                                  {sp.longitude !== undefined && sp.longitude !== null && <div><strong>Longitude:</strong> {sp.longitude}</div>}
+                                  {sp.budget_amount !== undefined && sp.budget_amount !== null && <div><strong>Budget:</strong> {Number(sp.budget_amount).toLocaleString()}</div>}
+                                </div>
+                              </div>
+                            );
+                          })()
+                        )}
+                      </>
+                    ) : (
+                      <div>
+                        <input
+                          className={`form-input ${errors.new_project_name ? 'invalid-input' : ''}`}
+                          placeholder="Enter new project name (auto-created on approval)..."
+                          value={formData.new_project_name}
+                          onChange={(e) => {
+                            setFormData((prev) => ({ ...prev, new_project_name: e.target.value }));
+                            if (errors.new_project_name) setErrors((prev) => ({ ...prev, new_project_name: '' }));
+                          }}
+                        />
+                        {errors.new_project_name && (
+                          <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
+                            {errors.new_project_name}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Currency Master Selector */}
+                  <div>
+                    <FormSelect
+                      label="Currency"
+                      required
+                      value={formData.currency_id}
+                      onChange={(e) => handleCurrencyChange(e.target.value)}
+                      options={[
+                        { value: '', label: '-- Select Currency --' },
+                        ...currenciesList.map((c) => ({
+                          value: String(c.currency_id),
+                          label: `${c.currency_name} (${c.symbol} - ${c.currency_code})`,
+                        }))
+                      ]}
+                    />
+                  </div>
+
+                  {/* Project Type */}
+                  <div>
+                    <FormSelect
+                      label="Project Type"
+                      required
+                      value={formData.project_type_id}
+                      error={errors.project_type_id}
+                      onChange={(e) => handleProjectTypeChange(e.target.value)}
+                      options={[
+                        { value: '', label: '-- Select Project Type --' },
+                        ...projectTypesList.map((pt) => ({
+                          value: String(pt.type_id || (pt as any).project_type_id),
+                          label: pt.type_name || (pt as any).project_type_name || `Type ${pt.type_id}`,
+                        })),
+                      ]}
+                    />
+                  </div>
+
+                  {/* Planning Required Toggle */}
+                  <div style={{ display: 'flex', alignItems: 'center', marginTop: '1.5rem', gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={formData.planning_required}
+                        onChange={(e) => setFormData(prev => ({ ...prev, planning_required: e.target.checked }))}
+                        style={{ width: '18px', height: '18px', accentColor: 'var(--accent-primary)' }}
+                      />
+                      <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Planning Required before Execution (send approved quotation to Planning Workspace)
+                      </span>
+                    </label>
+                  </div>
+                </div>
               </div>
 
-              {/* Available WBS Selection (from templates) */}
-              {availableWbsNodes.length > 0 && (
-                <div className="glass-card" style={{ padding: '1.25rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-                    <Layers size={18} color="var(--info)" />
-                    <span>Select Required WBS</span>
+              {/* 2. QUOTATION INFORMATION */}
+              <div className="glass-card" style={{ padding: '1.25rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    fontSize: '1rem',
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
+                    marginBottom: '1rem',
+                    paddingBottom: '0.5rem',
+                    borderBottom: '1px solid var(--border-color)',
+                  }}
+                >
+                  <FileCheck size={18} color="var(--info)" />
+                  <span>2. Quotation Information</span>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                    gap: '1rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <div>
+                    <FormInput
+                      label="Quotation Date"
+                      type="date"
+                      required
+                      value={formData.quotation_date}
+                      error={errors.quotation_date}
+                      min={todayStr}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val && val < todayStr) {
+                          showWarning('Quotation Date cannot be a past date');
+                          return;
+                        }
+                        setFormData({ ...formData, quotation_date: val });
+                      }}
+                    />
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                    {availableWbsNodes.map(node => {
-                      const isSelected = wbsItems.some(i => i.wbs_id === node.id && i.wbs_template_id === node.template_id);
-                      return (
-                        <label key={`node_${node.template_id}_${node.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', background: isSelected ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-secondary)', border: isSelected ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleToggleWbsNode(node)}
-                            style={{ cursor: 'pointer', width: '16px', height: '16px' }}
-                          />
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{node.wbs_name}</div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{node.template_name}</div>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label">Scope Description / Reference</label>
+                  <textarea
+                    className="form-input"
+                    rows={2}
+                    placeholder="High-level project scope or reference notes..."
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    style={{ resize: 'vertical' }}
+                  />
+                </div>
+              </div>
+
+              {/* Step 1 Next Navigation */}
+              {!showAllSteps && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.25rem' }}>
+                  <Button
+                    variant="primary"
+                    type="button"
+                    onClick={() => setActiveStep(2)}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
+                  >
+                    <span>Next: Scope & Bill of Quantities →</span>
+                  </Button>
                 </div>
               )}
             </>
           )}
 
-          {/* 3. WORK SCOPE & CONFIGURATION */}
-          {quotationType === 'discipline' ? (
-            <div className="glass-card" style={{ padding: '1.25rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  marginBottom: '1rem',
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid var(--border-color)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  <Layers size={18} color="var(--accent-primary)" />
-                  <span>3. Discipline Scope & Bill of Quantities (BOQ) ({wbsItems.length} items)</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                  {formatTemplateId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        applyFormatTemplate(formatTemplateId, formatTemplates, true);
-                        const matched = formatTemplates.find((ft) => String(ft.id) === formatTemplateId);
-                        showSuccess(`Applied scope items, payment milestones & terms from template "${matched?.template_name || 'selected template'}"`);
-                      }}
-                      style={{
-                        padding: '0.35rem 0.65rem',
-                        fontSize: '0.82rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        borderRadius: 'var(--radius-sm)',
-                        border: '1px solid var(--border-color)',
-                        background: 'var(--bg-secondary)',
-                        color: 'var(--accent-primary)',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      ⚡ Apply Template Scope
-                    </button>
-                  )}
-                  <Button
-                    variant="secondary"
-                    onClick={handleAddDisciplineItem}
-                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                  >
-                    <Plus size={14} /> Add Discipline Item
-                  </Button>
-                </div>
-              </div>
-
-                {errors.wbs && (
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* STEP 2: DISCIPLINE SCOPE & BOQ                                 */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {(showAllSteps || activeStep === 2) && (
+            <>
+              {/* Dynamic Project Costing Source Selector (Project → WBS → WBS Task → Costing Type → Costing Details → Quotation) */}
+              {projectMode === 'existing' && formData.project_id && (
+                <div
+                  className="glass-card"
+                  style={{
+                    padding: '1.25rem',
+                    border: '1.5px solid var(--accent-primary)',
+                    background: 'rgba(99, 102, 241, 0.03)',
+                    boxShadow: '0 4px 14px rgba(99, 102, 241, 0.08)',
+                  }}
+                >
                   <div
                     style={{
-                      padding: '0.6rem 0.85rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'rgba(239, 68, 68, 0.12)',
-                      border: '1px solid rgba(239, 68, 68, 0.25)',
-                      color: 'var(--danger)',
-                      fontSize: '0.82rem',
-                      marginBottom: '1rem',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.4rem',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      marginBottom: '1rem',
+                      paddingBottom: '0.65rem',
+                      borderBottom: '1px solid var(--border-color)',
                     }}
                   >
-                    <AlertCircle size={15} /> {errors.wbs}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.02rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <Sparkles size={18} color="var(--accent-primary)" />
+                      <span>Dynamic Costing Source from Selected Project</span>
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      Dependency: <strong style={{ color: 'var(--accent-primary)' }}>Project → WBS → Task → Costing Type → Details</strong>
+                    </div>
                   </div>
-                )}
 
-                {wbsItems.length === 0 ? (
-                  <div
-                    style={{
-                      padding: '2rem',
-                      textAlign: 'center',
-                      color: 'var(--text-muted)',
-                      border: '1px dashed var(--border-color)',
-                      borderRadius: 'var(--radius-md)',
-                    }}
-                  >
-                    <p>No discipline work items added yet.</p>
-                    <p style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
-                      Click <strong>+ Add Discipline Item</strong> to add turnkey scope items. <em>(Note: If 0 items are added, the discipline section will be cleanly omitted from the printed quotation).</em>
-                    </p>
-                  </div>
-                ) : (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table className="wbs-details-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                      <thead>
-                        <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
-                          <th style={{ padding: '0.6rem', textAlign: 'center', width: '40px' }}>#</th>
-                          <th style={{ padding: '0.6rem', minWidth: '130px' }}>Discipline</th>
-                          <th style={{ padding: '0.6rem', minWidth: '160px' }}>Scope / Item Name</th>
-                          <th style={{ padding: '0.6rem', minWidth: '180px' }}>Specifications / Description</th>
-                          <th style={{ padding: '0.6rem', width: '120px' }}>Unit</th>
-                          <th style={{ padding: '0.6rem', width: '90px', textAlign: 'right' }}>Qty</th>
-                          <th style={{ padding: '0.6rem', width: '110px', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
-                          <th style={{ padding: '0.6rem', width: '120px', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
-                          <th style={{ padding: '0.6rem', width: '50px', textAlign: 'center' }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {wbsItems.map((item, idx) => {
-                          const lineAmount = (Number(item.quantity || 0) * Number(item.rate || 0));
+                  {isLoadingCostingSource ? (
+                    <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                      <div className="spinner" style={{ margin: '0 auto 0.5rem auto' }} />
+                      Fetching configured WBS tasks and costing records...
+                    </div>
+                  ) : !projectCostingSource || !projectCostingSource.wbs_list || projectCostingSource.wbs_list.length === 0 ? (
+                    <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem', background: 'var(--bg-secondary)', borderRadius: '8px' }}>
+                      No WBS or task costing configured under this project yet. You can still define quotation line items manually below.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      {/* Step 1: Select WBS from Project */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                          Step 1: Select Project WBS / Discipline
+                        </label>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                          {projectCostingSource.wbs_list.map((w: any) => {
+                            const isWbsActive = selectedSourceWbsId === w.project_wbs_id;
+                            const taskCount = w.tasks?.length || 0;
+                            return (
+                              <button
+                                key={w.project_wbs_id}
+                                type="button"
+                                onClick={() => handleSelectSourceWbs(w.project_wbs_id)}
+                                style={{
+                                  padding: '0.45rem 0.85rem',
+                                  borderRadius: '6px',
+                                  fontSize: '0.82rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  border: isWbsActive ? '1.5px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                                  background: isWbsActive ? 'var(--accent-primary)' : 'var(--bg-secondary)',
+                                  color: isWbsActive ? '#ffffff' : 'var(--text-primary)',
+                                  transition: 'all 0.15s ease',
+                                }}
+                              >
+                                {w.wbs_name} ({taskCount} {taskCount === 1 ? 'task' : 'tasks'})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Step 2: Select Task under Selected WBS */}
+                      {(() => {
+                        const activeWbs = projectCostingSource.wbs_list.find((w: any) => w.project_wbs_id === selectedSourceWbsId);
+                        const tasks = activeWbs?.tasks || [];
+                        if (tasks.length === 0) {
                           return (
-                            <tr key={item.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                              <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
-                              <td>
-                                <input
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
-                                  value={item.discipline_name}
-                                  onChange={(e) => handleUpdateWbsItem(item.id, { discipline_name: e.target.value })}
-                                  placeholder="e.g. Flooring"
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
-                                  value={item.item_name || ''}
-                                  onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
-                                  placeholder="e.g. Tile Laying Work"
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
-                                  value={item.description || ''}
-                                  onChange={(e) => handleUpdateWbsItem(item.id, { description: e.target.value })}
-                                  placeholder="e.g. 600x600mm vitrified tiles"
-                                />
-                              </td>
-                              <td>
-                                <select
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
-                                  value={item.unit || 'Sq. Ft.'}
-                                  onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
-                                >
-                                  {configurableUnits.map((u) => (
-                                    <option key={u} value={u}>{u}</option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
-                                  value={item.quantity !== undefined ? item.quantity : 1}
-                                  onChange={(e) => {
-                                    const q = parseFloat(e.target.value) || 0;
-                                    const r = Number(item.rate || 0);
-                                    handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
-                                  }}
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  className="form-input"
-                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
-                                  value={item.rate !== undefined ? item.rate : 0}
-                                  onChange={(e) => {
-                                    const r = parseFloat(e.target.value) || 0;
-                                    const q = Number(item.quantity !== undefined ? item.quantity : 1);
-                                    handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
-                                  }}
-                                />
-                              </td>
-                              <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', fontSize: '0.88rem' }}>
-                                {lineAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                              <td style={{ textAlign: 'center' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveWbsItem(item.id)}
-                                  style={{
-                                    padding: '0.25rem',
-                                    background: 'transparent',
-                                    border: 'none',
-                                    color: 'var(--danger)',
-                                    cursor: 'pointer',
-                                  }}
-                                  title="Remove Item"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </td>
-                            </tr>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                              No tasks configured under "{activeWbs?.wbs_name}".
+                            </div>
                           );
-                        })}
-                      </tbody>
-                      <tfoot>
-                        <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
-                          <td colSpan={7} style={{ padding: '0.75rem', textAlign: 'right' }}>Discipline Net Subtotal:</td>
-                          <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem' }}>
-                            {selectedCurrency.symbol} {calculations.disciplineSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                          </td>
-                          <td></td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </div>
-            ) : (
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.5rem',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                <HardHat size={18} color="var(--warning)" />
-                <span>4. WBS Task Configuration ({wbsItems.length} items)</span>
-              </div>
-              <Button
-                variant="secondary"
-                onClick={handleAddCustomWbs}
-                style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-              >
-                <Plus size={14} /> Add Custom WBS Task
-              </Button>
-            </div>
+                        }
 
-            {errors.wbs && (
-              <div
-                style={{
-                  padding: '0.6rem 0.85rem',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'rgba(239, 68, 68, 0.12)',
-                  border: '1px solid rgba(239, 68, 68, 0.25)',
-                  color: 'var(--danger)',
-                  fontSize: '0.82rem',
-                  marginBottom: '1rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                }}
-              >
-                <AlertCircle size={15} /> {errors.wbs}
-              </div>
-            )}
+                        const activeTask = tasks.find((t: any) => t.task_id === selectedSourceTaskId) || tasks[0];
+                        const availableTypes: string[] = activeTask?.available_costing_types || [];
 
-            {wbsItems.length === 0 ? (
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--text-muted)',
-                  border: '1px dashed var(--border-color)',
-                  borderRadius: 'var(--radius-md)',
-                }}
-              >
-                <p>No WBS line items added yet.</p>
-                <p style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
-                  Select one or more WBS templates above or click "+ Add Custom WBS Task".
-                </p>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {wbsItems.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="wbs-item-card"
-                    style={{
-                      background: 'var(--border-color)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: 'var(--radius-md)',
-                      padding: '1rem',
-                    }}
-                  >
-                    {/* WBS Item Header */}
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--border-color)' }}>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                                Step 2: Select WBS Task
+                              </label>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                {tasks.map((t: any) => {
+                                  const isTaskActive = activeTask?.task_id === t.task_id;
+                                  return (
+                                    <button
+                                      key={t.task_id}
+                                      type="button"
+                                      onClick={() => handleSelectSourceTask(t.task_id)}
+                                      style={{
+                                        padding: '0.4rem 0.75rem',
+                                        borderRadius: '6px',
+                                        fontSize: '0.8rem',
+                                        fontWeight: 500,
+                                        cursor: 'pointer',
+                                        border: isTaskActive ? '1.5px solid var(--info)' : '1px solid var(--border-color)',
+                                        background: isTaskActive ? 'rgba(6, 182, 212, 0.12)' : 'var(--bg-secondary)',
+                                        color: isTaskActive ? 'var(--info)' : 'var(--text-primary)',
+                                        transition: 'all 0.15s ease',
+                                      }}
+                                    >
+                                      {t.task_name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* Step 3: Available Costing Types (Strictly dynamically determined - hide empty types!) */}
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.4rem', letterSpacing: '0.04em' }}>
+                                Step 3: Available Costing Types for "{activeTask.task_name}"
+                              </label>
+
+                              {availableTypes.length === 0 ? (
+                                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
+                                  No costing records configured under this task.
+                                </div>
+                              ) : (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                  {availableTypes.map((typeKey) => {
+                                    const isTypeActive = selectedCostingTypeTab === typeKey;
+                                    const count = (activeTask[typeKey] || []).length;
+                                    const labelMap: Record<string, { label: string; icon: string; color: string }> = {
+                                      labour: { label: 'Labour', icon: '👷', color: 'var(--warning)' },
+                                      contractor: { label: 'Contractor', icon: '🤝', color: '#8b5cf6' },
+                                      material: { label: 'Material', icon: '📦', color: 'var(--info)' },
+                                      equipment: { label: 'Equipment', icon: '🚜', color: '#f59e0b' },
+                                      other_expenses: { label: 'Other Expenses', icon: '💼', color: '#10b981' },
+                                    };
+                                    const meta = labelMap[typeKey] || { label: typeKey, icon: '•', color: 'var(--text-primary)' };
+
+                                    return (
+                                      <button
+                                        key={typeKey}
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedCostingTypeTab(typeKey);
+                                          setSelectedSourceRecordIds({});
+                                        }}
+                                        style={{
+                                          padding: '0.45rem 0.85rem',
+                                          borderRadius: '6px',
+                                          fontSize: '0.82rem',
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                          border: isTypeActive ? `2px solid ${meta.color}` : '1px solid var(--border-color)',
+                                          background: isTypeActive ? 'var(--bg-primary)' : 'var(--bg-secondary)',
+                                          color: isTypeActive ? meta.color : 'var(--text-primary)',
+                                          boxShadow: isTypeActive ? '0 2px 6px rgba(0,0,0,0.06)' : 'none',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '0.35rem',
+                                          transition: 'all 0.15s ease',
+                                        }}
+                                      >
+                                        <span>{meta.icon}</span>
+                                        <span>{meta.label}</span>
+                                        <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>({count})</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Step 4: Costing Details Records Table with Checkboxes */}
+                            {selectedCostingTypeTab && (
+                              <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '0.85rem' }}>
+                                {(() => {
+                                  const records: any[] = activeTask[selectedCostingTypeTab] || [];
+                                  const selectedCount = records.filter(r => selectedSourceRecordIds[String(r.id || r.source_record_id)]).length;
+                                  const allChecked = records.length > 0 && selectedCount === records.length;
+
+                                  if (records.length === 0) {
+                                    return (
+                                      <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                                        No records found for this costing type.
+                                      </div>
+                                    );
+                                  }
+
+                                  return (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                                          <input
+                                            type="checkbox"
+                                            checked={allChecked}
+                                            onChange={() => handleToggleAllSourceRecords(records)}
+                                            style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                                          />
+                                          <span>Select All {selectedCostingTypeTab.replace('_', ' ')} records ({records.length})</span>
+                                        </label>
+
+                                        <Button
+                                          size="sm"
+                                          variant="primary"
+                                          disabled={selectedCount === 0}
+                                          onClick={handleImportSelectedCostingToQuotation}
+                                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
+                                        >
+                                          <Plus size={13} />
+                                          Add Selected ({selectedCount}) into Quotation Task
+                                        </Button>
+                                      </div>
+
+                                      <div style={{ overflowX: 'auto' }}>
+                                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                                          <thead>
+                                            <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                                              <th style={{ padding: '0.45rem', width: '36px' }}></th>
+                                              <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Description</th>
+                                              <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Category / Type</th>
+                                              <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Hours / Qty</th>
+                                              <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
+                                              <th style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {records.map((r: any) => {
+                                              const recId = String(r.id || r.source_record_id);
+                                              const isChecked = Boolean(selectedSourceRecordIds[recId]);
+                                              const name = r.name || r.contractor_name || r.material_name || r.equipment_name || r.expense_category || 'Item';
+                                              const sub = r.role || r.work_description || r.unit || r.equipment_code || r.description || '-';
+                                              const qty = r.hours !== undefined ? r.hours : (r.quantity !== undefined ? r.quantity : (r.usage_duration !== undefined ? r.usage_duration : 1));
+                                              const rate = Number(r.rate || 0);
+                                              const amt = Number(r.amount || (qty * rate));
+
+                                              return (
+                                                <tr
+                                                  key={recId}
+                                                  onClick={() => handleToggleSourceRecord(recId)}
+                                                  style={{
+                                                    borderBottom: '1px solid var(--border-color)',
+                                                    background: isChecked ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                                                    cursor: 'pointer',
+                                                  }}
+                                                >
+                                                  <td style={{ padding: '0.45rem' }}>
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={isChecked}
+                                                      onChange={() => handleToggleSourceRecord(recId)}
+                                                      onClick={e => e.stopPropagation()}
+                                                      style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                                                    />
+                                                  </td>
+                                                  <td style={{ padding: '0.45rem', fontWeight: 600, color: 'var(--text-primary)' }}>{name}</td>
+                                                  <td style={{ padding: '0.45rem', color: 'var(--text-secondary)' }}>{sub}</td>
+                                                  <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 500 }}>{qty}</td>
+                                                  <td style={{ padding: '0.45rem', textAlign: 'right' }}>{rate.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+                                                  <td style={{ padding: '0.45rem', textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                                                    {amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                  </td>
+                                                </tr>
+                                              );
+                                            })}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 3. WBS TEMPLATE SELECTION (Labour, Materials & Combined only) */}
+              {quotationType !== 'discipline' && (
+                <>
+                  <div className="glass-card" style={{ padding: '1.25rem' }}>
                     <div
                       style={{
                         display: 'flex',
@@ -3141,201 +2976,567 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                         justifyContent: 'space-between',
                         flexWrap: 'wrap',
                         gap: '0.5rem',
-                        marginBottom: '0.75rem',
+                        marginBottom: '1rem',
+                        paddingBottom: '0.5rem',
+                        borderBottom: '1px solid var(--border-color)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: '220px' }}>
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            padding: '0.15rem 0.45rem',
-                            borderRadius: '4px',
-                            background: 'rgba(99, 102, 241, 0.15)',
-                            color: 'var(--accent-primary)',
-                          }}
-                        >
-                          #{idx + 1}
-                        </span>
-                        <input
-                          className="form-input"
-                          style={{ fontWeight: 600, fontSize: '0.9rem' }}
-                          value={item.discipline_name}
-                          onChange={(e) => handleUpdateWbsItem(item.id, { discipline_name: e.target.value })}
-                          placeholder="Task / Discipline Name"
-                        />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        <Layers size={18} color="var(--purple)" />
+                        <span>3. WBS Template Selection</span>
                       </div>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        {formData.project_type_id ? 'Templates matching selected Project Type' : 'Select Project Type to filter'}
+                      </span>
+                    </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        {item.wbs_template_name && (
-                          <Badge variant="info" style={{ fontSize: '0.72rem' }}>
-                            {item.wbs_template_name}
-                          </Badge>
-                        )}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          {item.labours?.length > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: 'var(--warning)' }}>
-                              👷 Labour ({item.labours.length})
-                            </span>
-                          )}
-                          {(item.contractors?.length || 0) > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.15)', color: '#8b5cf6' }}>
-                              🤝 Contractor ({item.contractors?.length})
-                            </span>
-                          )}
-                          {item.materials?.length > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: 'var(--info)' }}>
-                              📦 Material ({item.materials.length})
-                            </span>
-                          )}
-                          {(item.equipment?.length || 0) > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309' }}>
-                              🚜 Equipment ({item.equipment?.length})
-                            </span>
-                          )}
-                          {(item.other_expenses?.length || 0) > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>
-                              💼 Other ({item.other_expenses?.length})
-                            </span>
-                          )}
-                        </div>
+                    {availableWbsTemplates.length === 0 ? (
+                      <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                        No WBS Templates found for the selected Project Type. You can still add Custom WBS tasks below.
+                      </div>
+                    ) : (
+                      <MultiSelectDropdown
+                        options={availableWbsTemplates.map(tpl => ({ value: tpl.template_id || tpl.id, label: tpl.template_name }))}
+                        selectedValues={selectedWbsTemplateIds}
+                        onChange={handleWbsTemplatesChange}
+                        placeholder="Select WBS Templates..."
+                      />
+                    )}
+                  </div>
+
+                  {/* Available WBS Selection (from templates) */}
+                  {availableWbsNodes.length > 0 && (
+                    <div className="glass-card" style={{ padding: '1.25rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+                        <Layers size={18} color="var(--info)" />
+                        <span>Select Required WBS</span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                        {availableWbsNodes.map(node => {
+                          const isSelected = wbsItems.some(i => i.wbs_id === node.id && i.wbs_template_id === node.template_id);
+                          return (
+                            <label key={`node_${node.template_id}_${node.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', background: isSelected ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-secondary)', border: isSelected ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleWbsNode(node)}
+                                style={{ cursor: 'pointer', width: '16px', height: '16px' }}
+                              />
+                              <div>
+                                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{node.wbs_name}</div>
+                                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{node.template_name}</div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* 3. WORK SCOPE & CONFIGURATION */}
+              {quotationType === 'discipline' ? (
+                <div className="glass-card" style={{ padding: '1.25rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      marginBottom: '1rem',
+                      paddingBottom: '0.5rem',
+                      borderBottom: '1px solid var(--border-color)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <Layers size={18} color="var(--accent-primary)" />
+                      <span>3. Discipline Scope & Bill of Quantities (BOQ) ({wbsItems.length} items)</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {formatTemplateId && (
                         <button
                           type="button"
-                          onClick={() => handleRemoveWbsItem(item.id)}
+                          onClick={() => {
+                            applyFormatTemplate(formatTemplateId, formatTemplates, true);
+                            const matched = formatTemplates.find((ft) => String(ft.id) === formatTemplateId);
+                            showSuccess(`Applied scope items, payment milestones & terms from template "${matched?.template_name || 'selected template'}"`);
+                          }}
                           style={{
-                            padding: '0.3rem 0.5rem',
-                            borderRadius: '4px',
-                            border: '1px solid rgba(239, 68, 68, 0.3)',
-                            background: 'transparent',
-                            color: 'var(--danger)',
+                            padding: '0.35rem 0.65rem',
+                            fontSize: '0.82rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border-color)',
+                            background: 'var(--bg-secondary)',
+                            color: 'var(--accent-primary)',
+                            fontWeight: 600,
                             cursor: 'pointer',
                           }}
-                          title="Remove WBS Task"
                         >
-                          <Trash2 size={14} />
+                          ⚡ Apply Template Scope
                         </button>
-                      </div>
+                      )}
+                      <Button
+                        variant="secondary"
+                        onClick={handleAddDisciplineItem}
+                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        <Plus size={14} /> Add Discipline Item
+                      </Button>
                     </div>
+                  </div>
 
-                    {/* Schedule Dates */}
+                  {errors.wbs && (
                     <div
                       style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                        gap: '0.75rem',
-                        marginBottom: '0.85rem',
+                        padding: '0.6rem 0.85rem',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        color: 'var(--danger)',
+                        fontSize: '0.82rem',
+                        marginBottom: '1rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
                       }}
                     >
-                      <FormInput
-                        label="Start Date"
-                        type="date"
-                        value={item.start_date}
-                        min={todayStr}
-                        onChange={(e) => {
-                          const newStartDate = e.target.value;
-                          if (newStartDate && newStartDate < todayStr) {
-                            showWarning('Start Date cannot be a past date');
-                            return;
-                          }
-                          const updates: Partial<QuotationWbsItem> = { start_date: newStartDate };
-                          if (item.end_date && item.end_date < newStartDate) {
-                            updates.end_date = newStartDate;
-                          }
-                          handleUpdateWbsItem(item.id, updates);
-                        }}
-                      />
-                      <FormInput
-                        label="End Date"
-                        type="date"
-                        value={item.end_date}
-                        min={item.start_date || todayStr}
-                        onChange={(e) => {
-                          const newEndDate = e.target.value;
-                          const minAllowed = item.start_date || todayStr;
-                          if (newEndDate && newEndDate < minAllowed) {
-                            showWarning(item.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
-                            return;
-                          }
-                          handleUpdateWbsItem(item.id, { end_date: newEndDate });
-                        }}
-                      />
+                      <AlertCircle size={15} /> {errors.wbs}
                     </div>
+                  )}
 
-                    {/* Discipline Item Scope, Unit & Rate Row */}
-                    {quotationType === 'combined' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.6rem', background: 'var(--bg-card)', padding: '0.6rem 0.8rem', borderRadius: '6px', marginBottom: '0.85rem', border: '1px solid var(--border-color)' }}>
-                      <div>
-                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Scope Name</label>
-                        <input
-                          type="text"
-                          className="form-input"
-                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
-                          value={item.item_name || ''}
-                          onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
-                          placeholder="e.g. Floor Tiles, Internal Paint"
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
-                        <input
-                          type="text"
-                          className="form-input"
-                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
-                          value={item.unit || 'Nos'}
-                          onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
-                          placeholder="Nos, Sq.Mtr, R.Mtr"
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          className="form-input"
-                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
-                          value={item.quantity !== undefined ? item.quantity : 1}
-                          onChange={(e) => {
-                            const q = parseFloat(e.target.value) || 0;
-                            const r = Number(item.rate || 0);
-                            handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Unit</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          className="form-input"
-                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
-                          value={item.rate !== undefined ? item.rate : 0}
-                          onChange={(e) => {
-                            const r = parseFloat(e.target.value) || 0;
-                            const q = Number(item.quantity || 1);
-                            handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline Line Total</label>
-                        <div style={{ fontSize: '0.88rem', fontWeight: 700, padding: '0.35rem 0', color: 'var(--accent-primary)', textAlign: 'right' }}>
-                          {selectedCurrency.symbol} {((Number(item.quantity || 1) * Number(item.rate || 0))).toFixed(2)}
+                  {wbsItems.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '2rem',
+                        textAlign: 'center',
+                        color: 'var(--text-muted)',
+                        border: '1px dashed var(--border-color)',
+                        borderRadius: 'var(--radius-md)',
+                      }}
+                    >
+                      <p>No discipline work items added yet.</p>
+                      <p style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
+                        Click <strong>+ Add Discipline Item</strong> to add turnkey scope items. <em>(Note: If 0 items are added, the discipline section will be cleanly omitted from the printed quotation).</em>
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <ArrowRightLeft size={13} />
+                          <span>Table scrolls horizontally to prevent truncation of scope & rates on compact screens</span>
                         </div>
                       </div>
-                    </div>
-                    )}
 
-                    {/* Optional Labour & Material Sub-sections */}
+                      <div className="quotation-table-container">
+                        <table className="quotation-boq-table" style={{ width: '100%', minWidth: '980px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                          <thead>
+                            <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
+                              <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', width: '44px' }}>#</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '140px' }}>Discipline</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '170px' }}>Scope / Item Name</th>
+                              <th style={{ padding: '0.65rem 0.5rem', minWidth: '220px' }}>Specifications / Description</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '115px' }}>Unit</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '90px', textAlign: 'right' }}>Qty</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '120px', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '135px', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
+                              <th style={{ padding: '0.65rem 0.5rem', width: '44px', textAlign: 'center' }}></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {wbsItems.map((item, idx) => {
+                              const lineAmount = (Number(item.quantity || 0) * Number(item.rate || 0));
+                              return (
+                                <tr key={item.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                  <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
+                                  <td>
+                                    <input
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                                      value={item.discipline_name}
+                                      onChange={(e) => handleUpdateWbsItem(item.id, { discipline_name: e.target.value })}
+                                      placeholder="e.g. Flooring"
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                                      value={item.item_name || ''}
+                                      onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
+                                      placeholder="e.g. Tile Laying Work"
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                                      value={item.description || ''}
+                                      onChange={(e) => handleUpdateWbsItem(item.id, { description: e.target.value })}
+                                      placeholder="e.g. 600x600mm vitrified tiles"
+                                    />
+                                  </td>
+                                  <td>
+                                    <select
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                                      value={item.unit || 'Sq. Ft.'}
+                                      onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
+                                    >
+                                      {configurableUnits.map((u) => (
+                                        <option key={u} value={u}>{u}</option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right', width: '100%' }}
+                                      value={item.quantity !== undefined ? item.quantity : 1}
+                                      onChange={(e) => {
+                                        const q = parseFloat(e.target.value) || 0;
+                                        const r = Number(item.rate || 0);
+                                        handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
+                                      }}
+                                    />
+                                  </td>
+                                  <td>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      className="form-input"
+                                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right', width: '100%' }}
+                                      value={item.rate !== undefined ? item.rate : 0}
+                                      onChange={(e) => {
+                                        const r = parseFloat(e.target.value) || 0;
+                                        const q = Number(item.quantity !== undefined ? item.quantity : 1);
+                                        handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
+                                      }}
+                                    />
+                                  </td>
+                                  <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', fontSize: '0.88rem', whiteSpace: 'nowrap' }}>
+                                    {selectedCurrency.symbol} {lineAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </td>
+                                  <td style={{ textAlign: 'center' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveWbsItem(item.id)}
+                                      style={{
+                                        padding: '0.25rem',
+                                        background: 'transparent',
+                                        border: 'none',
+                                        color: 'var(--danger)',
+                                        cursor: 'pointer',
+                                      }}
+                                      title="Remove Item"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                          <tfoot>
+                            <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
+                              <td colSpan={7} style={{ padding: '0.75rem', textAlign: 'right' }}>Discipline Net Subtotal:</td>
+                              <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem', whiteSpace: 'nowrap' }}>
+                                {selectedCurrency.symbol} {calculations.disciplineSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              </td>
+                              <td></td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="glass-card" style={{ padding: '1.25rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      marginBottom: '1rem',
+                      paddingBottom: '0.5rem',
+                      borderBottom: '1px solid var(--border-color)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <HardHat size={18} color="var(--warning)" />
+                      <span>4. WBS Task Configuration ({wbsItems.length} items)</span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      onClick={handleAddCustomWbs}
+                      style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Plus size={14} /> Add Custom WBS Task
+                    </Button>
+                  </div>
+
+                  {errors.wbs && (
                     <div
                       style={{
+                        padding: '0.6rem 0.85rem',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        color: 'var(--danger)',
+                        fontSize: '0.82rem',
+                        marginBottom: '1rem',
                         display: 'flex',
-                        flexDirection: 'column',
-                        gap: '0.75rem',
-                        paddingTop: '0.75rem',
-                        borderTop: '1px dashed var(--border-color)',
+                        alignItems: 'center',
+                        gap: '0.4rem',
                       }}
                     >
-                      <style>{`
+                      <AlertCircle size={15} /> {errors.wbs}
+                    </div>
+                  )}
+
+                  {wbsItems.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '2rem',
+                        textAlign: 'center',
+                        color: 'var(--text-muted)',
+                        border: '1px dashed var(--border-color)',
+                        borderRadius: 'var(--radius-md)',
+                      }}
+                    >
+                      <p>No WBS line items added yet.</p>
+                      <p style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
+                        Select one or more WBS templates above or click "+ Add Custom WBS Task".
+                      </p>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                      {wbsItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="wbs-item-card"
+                          style={{
+                            background: 'var(--border-color)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: 'var(--radius-md)',
+                            padding: '1rem',
+                          }}
+                        >
+                          {/* WBS Item Header */}
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: '0.5rem',
+                              marginBottom: '0.75rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: '220px' }}>
+                              <span
+                                style={{
+                                  fontSize: '0.75rem',
+                                  fontWeight: 700,
+                                  padding: '0.15rem 0.45rem',
+                                  borderRadius: '4px',
+                                  background: 'rgba(99, 102, 241, 0.15)',
+                                  color: 'var(--accent-primary)',
+                                }}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <input
+                                className="form-input"
+                                style={{ fontWeight: 600, fontSize: '0.9rem' }}
+                                value={item.discipline_name}
+                                onChange={(e) => handleUpdateWbsItem(item.id, { discipline_name: e.target.value })}
+                                placeholder="Task / Discipline Name"
+                              />
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                              {item.wbs_template_name && (
+                                <Badge variant="info" style={{ fontSize: '0.72rem' }}>
+                                  {item.wbs_template_name}
+                                </Badge>
+                              )}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                {item.labours?.length > 0 && (
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: 'var(--warning)' }}>
+                                    👷 Labour ({item.labours.length})
+                                  </span>
+                                )}
+                                {(item.contractors?.length || 0) > 0 && (
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.15)', color: '#8b5cf6' }}>
+                                    🤝 Contractor ({item.contractors?.length})
+                                  </span>
+                                )}
+                                {item.materials?.length > 0 && (
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: 'var(--info)' }}>
+                                    📦 Material ({item.materials.length})
+                                  </span>
+                                )}
+                                {(item.equipment?.length || 0) > 0 && (
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309' }}>
+                                    🚜 Equipment ({item.equipment?.length})
+                                  </span>
+                                )}
+                                {(item.other_expenses?.length || 0) > 0 && (
+                                  <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.15rem 0.45rem', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>
+                                    💼 Other ({item.other_expenses?.length})
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveWbsItem(item.id)}
+                                style={{
+                                  padding: '0.3rem 0.5rem',
+                                  borderRadius: '4px',
+                                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                                  background: 'transparent',
+                                  color: 'var(--danger)',
+                                  cursor: 'pointer',
+                                }}
+                                title="Remove WBS Task"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Schedule Dates */}
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                              gap: '0.75rem',
+                              marginBottom: '0.85rem',
+                            }}
+                          >
+                            <FormInput
+                              label="Start Date"
+                              type="date"
+                              value={item.start_date}
+                              min={todayStr}
+                              onChange={(e) => {
+                                const newStartDate = e.target.value;
+                                if (newStartDate && newStartDate < todayStr) {
+                                  showWarning('Start Date cannot be a past date');
+                                  return;
+                                }
+                                const updates: Partial<QuotationWbsItem> = { start_date: newStartDate };
+                                if (item.end_date && item.end_date < newStartDate) {
+                                  updates.end_date = newStartDate;
+                                }
+                                handleUpdateWbsItem(item.id, updates);
+                              }}
+                            />
+                            <FormInput
+                              label="End Date"
+                              type="date"
+                              value={item.end_date}
+                              min={item.start_date || todayStr}
+                              onChange={(e) => {
+                                const newEndDate = e.target.value;
+                                const minAllowed = item.start_date || todayStr;
+                                if (newEndDate && newEndDate < minAllowed) {
+                                  showWarning(item.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
+                                  return;
+                                }
+                                handleUpdateWbsItem(item.id, { end_date: newEndDate });
+                              }}
+                            />
+                          </div>
+
+                          {/* Discipline Item Scope, Unit & Rate Row */}
+                          {quotationType === 'combined' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.6rem', background: 'var(--bg-card)', padding: '0.6rem 0.8rem', borderRadius: '6px', marginBottom: '0.85rem', border: '1px solid var(--border-color)' }}>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Scope Name</label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
+                                  value={item.item_name || ''}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
+                                  placeholder="e.g. Floor Tiles, Internal Paint"
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
+                                  value={item.unit || 'Nos'}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
+                                  placeholder="Nos, Sq.Mtr, R.Mtr"
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
+                                  value={item.quantity !== undefined ? item.quantity : 1}
+                                  onChange={(e) => {
+                                    const q = parseFloat(e.target.value) || 0;
+                                    const r = Number(item.rate || 0);
+                                    handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
+                                  }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Unit</label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
+                                  value={item.rate !== undefined ? item.rate : 0}
+                                  onChange={(e) => {
+                                    const r = parseFloat(e.target.value) || 0;
+                                    const q = Number(item.quantity || 1);
+                                    handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
+                                  }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline Line Total</label>
+                                <div style={{ fontSize: '0.88rem', fontWeight: 700, padding: '0.35rem 0', color: 'var(--accent-primary)', textAlign: 'right' }}>
+                                  {selectedCurrency.symbol} {((Number(item.quantity || 1) * Number(item.rate || 0))).toFixed(2)}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Optional Labour & Material Sub-sections */}
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.75rem',
+                              paddingTop: '0.75rem',
+                              borderTop: '1px dashed var(--border-color)',
+                            }}
+                          >
+                            <style>{`
                         .wbs-item-card { container-type: inline-size; }
                         .wbs-details-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
                         .wbs-details-table th { background: var(--bg-card); color: var(--text-secondary); font-weight: 600; padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border-color); }
@@ -3364,1138 +3565,1145 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                         }
                       `}</style>
 
-                      {/* Labour Section */}
-                      {(quotationType === 'labour' || quotationType === 'combined') && (
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--warning)' }}>
-                            <HardHat size={16} /> LABOUR DETAILS
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAddLabour(item.id)}
-                            style={{ fontSize: '0.75rem', color: 'var(--warning)', background: 'rgba(245, 158, 11, 0.08)', border: '1px dashed rgba(245, 158, 11, 0.3)', padding: '0.25rem 0.6rem', borderRadius: 'var(--radius-sm)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', }}
-                          >
-                            <Plus size={12} /> Add Labour
-                          </button>
-                        </div>
-
-                        {item.labours.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginTop: '0.5rem' }}>
-                            {item.labours.map((l, idx) => (
-                              <div key={l.id} style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', position: 'relative' }}>
-                                <button type="button" onClick={() => handleRemoveLabour(item.id, l.id)} style={{ position: 'absolute', top: '0.85rem', right: '0.85rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}><Trash2 size={14} /></button>
-
-                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Labour / Role</label>
-                                    <SearchableSelect
-                                      options={labourOptions}
-                                      value={l.labour_id ? String(l.labour_id) : l.labour_name || ''}
-                                      onChange={(val) => {
-                                        const found = laboursList.find(x => String(x.labour_id) === val);
-                                        if (found) {
-                                          handleUpdateLabour(item.id, l.id, 'labour_id', found.labour_id);
-                                          handleUpdateLabour(item.id, l.id, 'labour_name', found.name);
-                                          handleUpdateLabour(item.id, l.id, 'labour_type', found.labour_type);
-                                        } else {
-                                          handleUpdateLabour(item.id, l.id, 'labour_id', null);
-                                          handleUpdateLabour(item.id, l.id, 'labour_name', val || '');
-                                        }
-                                      }}
-                                      placeholder="Select or type role..."
-                                    />
+                            {/* Labour Section */}
+                            {(quotationType === 'labour' || quotationType === 'combined') && (
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--warning)' }}>
+                                    <HardHat size={16} /> LABOUR DETAILS
                                   </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '100px' }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Type</label>
-                                    <input
-                                      className="form-input"
-                                      placeholder="e.g. Skilled"
-                                      value={l.labour_type || ''}
-                                      onChange={e => handleUpdateLabour(item.id, l.id, 'labour_type', e.target.value)}
-                                      style={{ width: '100%', minWidth: '100px' }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={l.start_date || ''}
-                                      min={item.start_date || todayStr}
-                                      onChange={e => {
-                                        const newStart = e.target.value;
-                                        const minAllowed = item.start_date || todayStr;
-                                        if (newStart && newStart < minAllowed) {
-                                          showWarning('Start Date cannot be a past date');
-                                          return;
-                                        }
-                                        handleUpdateLabour(item.id, l.id, 'start_date', newStart);
-                                        if (l.end_date && l.end_date < newStart) {
-                                          handleUpdateLabour(item.id, l.id, 'end_date', newStart);
-                                        }
-                                      }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={l.end_date || ''}
-                                      min={l.start_date || item.start_date || todayStr}
-                                      onChange={e => {
-                                        const newEnd = e.target.value;
-                                        const minAllowed = l.start_date || item.start_date || todayStr;
-                                        if (newEnd && newEnd < minAllowed) {
-                                          showWarning(l.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
-                                          return;
-                                        }
-                                        handleUpdateLabour(item.id, l.id, 'end_date', newEnd);
-                                      }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Hours</label>
-                                    <input type="number" min="0" step="0.5" className="form-input" placeholder="0" value={l.hours || ''} onChange={e => handleUpdateLabour(item.id, l.id, 'hours', Number(e.target.value))} />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input type="number" min="0" step="0.01" className="form-input" placeholder="0.00" value={l.rate || ''} onChange={e => handleUpdateLabour(item.id, l.id, 'rate', Number(e.target.value))} />
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddLabour(item.id)}
+                                    style={{ fontSize: '0.75rem', color: 'var(--warning)', background: 'rgba(245, 158, 11, 0.08)', border: '1px dashed rgba(245, 158, 11, 0.3)', padding: '0.25rem 0.6rem', borderRadius: 'var(--radius-sm)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', }}
+                                  >
+                                    <Plus size={12} /> Add Labour
+                                  </button>
                                 </div>
 
-                                {/* Calculation summary footer */}
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
-                                  <span>
-                                    Calculation: {Number(l.hours || 0)} hrs × {selectedCurrency.symbol} {Number(l.rate || 0).toFixed(2)}
-                                  </span>
-                                  <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                    Subtotal: {selectedCurrency.symbol} {Number(l.amount || 0).toFixed(2)}
-                                  </span>
-                                </div>
+                                {item.labours.length > 0 ? (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginTop: '0.5rem' }}>
+                                    {item.labours.map((l, idx) => (
+                                      <div key={l.id} style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', position: 'relative' }}>
+                                        <button type="button" onClick={() => handleRemoveLabour(item.id, l.id)} style={{ position: 'absolute', top: '0.85rem', right: '0.85rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}><Trash2 size={14} /></button>
+
+                                        <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Labour / Role</label>
+                                            <SearchableSelect
+                                              options={labourOptions}
+                                              value={l.labour_id ? String(l.labour_id) : l.labour_name || ''}
+                                              onChange={(val) => {
+                                                const found = laboursList.find(x => String(x.labour_id) === val);
+                                                if (found) {
+                                                  handleUpdateLabour(item.id, l.id, 'labour_id', found.labour_id);
+                                                  handleUpdateLabour(item.id, l.id, 'labour_name', found.name);
+                                                  handleUpdateLabour(item.id, l.id, 'labour_type', found.labour_type);
+                                                } else {
+                                                  handleUpdateLabour(item.id, l.id, 'labour_id', null);
+                                                  handleUpdateLabour(item.id, l.id, 'labour_name', val || '');
+                                                }
+                                              }}
+                                              placeholder="Select or type role..."
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '100px' }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Type</label>
+                                            <input
+                                              className="form-input"
+                                              placeholder="e.g. Skilled"
+                                              value={l.labour_type || ''}
+                                              onChange={e => handleUpdateLabour(item.id, l.id, 'labour_type', e.target.value)}
+                                              style={{ width: '100%', minWidth: '100px' }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
+                                            <input
+                                              type="date"
+                                              className="form-input"
+                                              value={l.start_date || ''}
+                                              min={item.start_date || todayStr}
+                                              onChange={e => {
+                                                const newStart = e.target.value;
+                                                const minAllowed = item.start_date || todayStr;
+                                                if (newStart && newStart < minAllowed) {
+                                                  showWarning('Start Date cannot be a past date');
+                                                  return;
+                                                }
+                                                handleUpdateLabour(item.id, l.id, 'start_date', newStart);
+                                                if (l.end_date && l.end_date < newStart) {
+                                                  handleUpdateLabour(item.id, l.id, 'end_date', newStart);
+                                                }
+                                              }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
+                                            <input
+                                              type="date"
+                                              className="form-input"
+                                              value={l.end_date || ''}
+                                              min={l.start_date || item.start_date || todayStr}
+                                              onChange={e => {
+                                                const newEnd = e.target.value;
+                                                const minAllowed = l.start_date || item.start_date || todayStr;
+                                                if (newEnd && newEnd < minAllowed) {
+                                                  showWarning(l.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
+                                                  return;
+                                                }
+                                                handleUpdateLabour(item.id, l.id, 'end_date', newEnd);
+                                              }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Hours</label>
+                                            <input type="number" min="0" step="0.5" className="form-input" placeholder="0" value={l.hours || ''} onChange={e => handleUpdateLabour(item.id, l.id, 'hours', Number(e.target.value))} />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                            <input type="number" min="0" step="0.01" className="form-input" placeholder="0.00" value={l.rate || ''} onChange={e => handleUpdateLabour(item.id, l.id, 'rate', Number(e.target.value))} />
+                                          </div>
+                                        </div>
+
+                                        {/* Calculation summary footer */}
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
+                                          <span>
+                                            Calculation: {Number(l.hours || 0)} hrs × {selectedCurrency.symbol} {Number(l.rate || 0).toFixed(2)}
+                                          </span>
+                                          <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                            Subtotal: {selectedCurrency.symbol} {Number(l.amount || 0).toFixed(2)}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                                    No labour roles added yet. Click <strong>+ Add Labour</strong> to allocate workforce.
+                                  </div>
+                                )}
                               </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-                            No labour roles added yet. Click <strong>+ Add Labour</strong> to allocate workforce.
-                          </div>
-                        )}
-                      </div>
-                      )}
+                            )}
 
-                      {/* Material Section */}
-                      {(quotationType === 'materials' || quotationType === 'combined') && (
-                      <div style={{ paddingTop: '0.75rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--info)' }}>
-                            <Package size={16} /> MATERIAL & EQUIPMENT DETAILS
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleAddEquipment(item.id)}
-                              style={{
-                                fontSize: '0.75rem',
-                                color: '#b45309',
-                                background: 'rgba(245, 158, 11, 0.1)',
-                                border: '1px dashed rgba(245, 158, 11, 0.4)',
-                                padding: '0.25rem 0.6rem',
-                                borderRadius: 'var(--radius-sm)',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                fontWeight: 600,
-                              }}
-                            >
-                              <Truck size={12} /> + Add Equipment on Rent
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAddMaterial(item.id)}
-                              style={{ fontSize: '0.75rem', color: 'var(--info)', background: 'rgba(6, 182, 212, 0.08)', border: '1px dashed rgba(6, 182, 212, 0.3)', padding: '0.25rem 0.6rem', borderRadius: 'var(--radius-sm)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', }}
-                            >
-                              <Plus size={12} /> Add Material
-                            </button>
-                          </div>
-                        </div>
-
-                        {item.materials.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginTop: '0.5rem' }}>
-                            {item.materials.map((m, idx) => (
-                              <div
-                                key={m.id}
-                                style={{
-                                  background: 'var(--bg-card)',
-                                  border: '1px solid var(--border-color)',
-                                  borderLeft: m.material_name?.toLowerCase().includes('equipment') ? '4px solid #f59e0b' : '4px solid #06b6d4',
-                                  borderRadius: '10px',
-                                  padding: '1rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.85rem',
-                                  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-                                  transition: 'border-color 0.15s ease',
-                                }}
-                              >
-                                {/* Card Header with Item #, Cost badge, and Remove button */}
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', paddingBottom: '0.65rem', borderBottom: '1px solid var(--border-color)' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                    {m.material_name?.toLowerCase().includes('equipment') ? (
-                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309', letterSpacing: '0.3px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                        <Truck size={11} /> EQUIPMENT #{idx + 1}
-                                      </span>
-                                    ) : (
-                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#0891b2', letterSpacing: '0.3px' }}>
-                                        MATERIAL #{idx + 1}
-                                      </span>
-                                    )}
-                                    <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                      {m.material_name || 'Select material or equipment'}
-                                    </span>
+                            {/* Material Section */}
+                            {(quotationType === 'materials' || quotationType === 'combined') && (
+                              <div style={{ paddingTop: '0.75rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--info)' }}>
+                                    <Package size={16} /> MATERIAL & EQUIPMENT DETAILS
                                   </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'var(--bg-secondary)', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Cost:</span>
-                                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#16a34a' }}>
-                                        {selectedCurrency.symbol} {Number(m.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                      </span>
-                                    </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveMaterial(item.id, m.id)}
+                                      onClick={() => handleAddEquipment(item.id)}
                                       style={{
-                                        color: 'var(--danger)',
-                                        background: 'rgba(239, 68, 68, 0.08)',
-                                        width: '28px',
-                                        height: '28px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        borderRadius: '6px',
-                                        border: '1px solid rgba(239, 68, 68, 0.2)',
+                                        fontSize: '0.75rem',
+                                        color: '#b45309',
+                                        background: 'rgba(245, 158, 11, 0.1)',
+                                        border: '1px dashed rgba(245, 158, 11, 0.4)',
+                                        padding: '0.25rem 0.6rem',
+                                        borderRadius: 'var(--radius-sm)',
                                         cursor: 'pointer',
-                                        transition: 'all 0.15s ease',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.25rem',
+                                        fontWeight: 600,
                                       }}
-                                      title="Remove item"
                                     >
-                                      <Trash2 size={14} />
+                                      <Truck size={12} /> + Add Equipment on Rent
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddMaterial(item.id)}
+                                      style={{ fontSize: '0.75rem', color: 'var(--info)', background: 'rgba(6, 182, 212, 0.08)', border: '1px dashed rgba(6, 182, 212, 0.3)', padding: '0.25rem 0.6rem', borderRadius: 'var(--radius-sm)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', }}
+                                    >
+                                      <Plus size={12} /> Add Material
                                     </button>
                                   </div>
                                 </div>
 
-                                {/* Row 1: Material Name + Unit (Spacious 2-column) */}
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                                    gap: '0.85rem',
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Material / Equipment</label>
-                                    <SearchableSelect
-                                      options={materialOptions}
-                                      value={
-                                        m.material_id
-                                          ? `mat_${m.material_id}`
-                                          : (equipmentList.find(eq => m.material_name?.includes(eq.equipment_name)) ? `eq_${equipmentList.find(eq => m.material_name?.includes(eq.equipment_name))?.equipment_id}` : m.material_name || '')
-                                      }
-                                      onChange={(val) => {
-                                        const strVal = String(val || '');
-                                        if (strVal.startsWith('eq_')) {
-                                          const eqId = Number(strVal.replace('eq_', ''));
-                                          const eq = equipmentList.find(x => x.equipment_id === eqId);
-                                          if (eq) {
-                                            const rentalUnit = eq.rental_rate_unit ? (eq.rental_rate_unit.charAt(0).toUpperCase() + eq.rental_rate_unit.slice(1)) : 'Hours';
-                                            const rentalRate = Number(eq.rental_rate || eq.internal_hourly_rate || 0);
-                                            handleUpdateMaterial(item.id, m.id, 'material_id', null);
-                                            handleUpdateMaterial(item.id, m.id, 'material_name', `[Equipment Rent] ${eq.equipment_name} (${eq.equipment_code})`);
-                                            handleUpdateMaterial(item.id, m.id, 'unit', rentalUnit);
-                                            handleUpdateMaterial(item.id, m.id, 'rate', rentalRate);
-                                            return;
-                                          }
-                                        }
+                                {item.materials.length > 0 ? (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginTop: '0.5rem' }}>
+                                    {item.materials.map((m, idx) => (
+                                      <div
+                                        key={m.id}
+                                        style={{
+                                          background: 'var(--bg-card)',
+                                          border: '1px solid var(--border-color)',
+                                          borderLeft: m.material_name?.toLowerCase().includes('equipment') ? '4px solid #f59e0b' : '4px solid #06b6d4',
+                                          borderRadius: '10px',
+                                          padding: '1rem',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: '0.85rem',
+                                          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+                                          transition: 'border-color 0.15s ease',
+                                        }}
+                                      >
+                                        {/* Card Header with Item #, Cost badge, and Remove button */}
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', paddingBottom: '0.65rem', borderBottom: '1px solid var(--border-color)' }}>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                            {m.material_name?.toLowerCase().includes('equipment') ? (
+                                              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309', letterSpacing: '0.3px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                                <Truck size={11} /> EQUIPMENT #{idx + 1}
+                                              </span>
+                                            ) : (
+                                              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#0891b2', letterSpacing: '0.3px' }}>
+                                                MATERIAL #{idx + 1}
+                                              </span>
+                                            )}
+                                            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                              {m.material_name || 'Select material or equipment'}
+                                            </span>
+                                          </div>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'var(--bg-secondary)', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                                              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Cost:</span>
+                                              <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#16a34a' }}>
+                                                {selectedCurrency.symbol} {Number(m.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                              </span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveMaterial(item.id, m.id)}
+                                              style={{
+                                                color: 'var(--danger)',
+                                                background: 'rgba(239, 68, 68, 0.08)',
+                                                width: '28px',
+                                                height: '28px',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                borderRadius: '6px',
+                                                border: '1px solid rgba(239, 68, 68, 0.2)',
+                                                cursor: 'pointer',
+                                                transition: 'all 0.15s ease',
+                                              }}
+                                              title="Remove item"
+                                            >
+                                              <Trash2 size={14} />
+                                            </button>
+                                          </div>
+                                        </div>
 
-                                        const rawId = strVal.startsWith('mat_') ? strVal.replace('mat_', '') : strVal;
-                                        const found = materialsList.find(x => String(x.material_id || x.id) === rawId);
-                                        if (found) {
-                                          handleUpdateMaterial(item.id, m.id, 'material_id', found.material_id || found.id);
-                                          handleUpdateMaterial(item.id, m.id, 'material_name', found.material_name);
-                                          if (found.unit) handleUpdateMaterial(item.id, m.id, 'unit', found.unit);
-                                          const r = Number(found.billing_rate || found.rate || found.purchase_rate || 0);
-                                          if (r > 0) handleUpdateMaterial(item.id, m.id, 'rate', r);
-                                        } else {
-                                          handleUpdateMaterial(item.id, m.id, 'material_id', null);
-                                          handleUpdateMaterial(item.id, m.id, 'material_name', strVal);
-                                        }
+                                        {/* Row 1: Material Name + Unit (Spacious 2-column) */}
+                                        <div
+                                          style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                                            gap: '0.85rem',
+                                          }}
+                                        >
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                            <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Material / Equipment</label>
+                                            <SearchableSelect
+                                              options={materialOptions}
+                                              value={
+                                                m.material_id
+                                                  ? `mat_${m.material_id}`
+                                                  : (equipmentList.find(eq => m.material_name?.includes(eq.equipment_name)) ? `eq_${equipmentList.find(eq => m.material_name?.includes(eq.equipment_name))?.equipment_id}` : m.material_name || '')
+                                              }
+                                              onChange={(val) => {
+                                                const strVal = String(val || '');
+                                                if (strVal.startsWith('eq_')) {
+                                                  const eqId = Number(strVal.replace('eq_', ''));
+                                                  const eq = equipmentList.find(x => x.equipment_id === eqId);
+                                                  if (eq) {
+                                                    const rentalUnit = eq.rental_rate_unit ? (eq.rental_rate_unit.charAt(0).toUpperCase() + eq.rental_rate_unit.slice(1)) : 'Hours';
+                                                    const rentalRate = Number(eq.rental_rate || eq.internal_hourly_rate || 0);
+                                                    handleUpdateMaterial(item.id, m.id, 'material_id', null);
+                                                    handleUpdateMaterial(item.id, m.id, 'material_name', `[Equipment Rent] ${eq.equipment_name} (${eq.equipment_code})`);
+                                                    handleUpdateMaterial(item.id, m.id, 'unit', rentalUnit);
+                                                    handleUpdateMaterial(item.id, m.id, 'rate', rentalRate);
+                                                    return;
+                                                  }
+                                                }
+
+                                                const rawId = strVal.startsWith('mat_') ? strVal.replace('mat_', '') : strVal;
+                                                const found = materialsList.find(x => String(x.material_id || x.id) === rawId);
+                                                if (found) {
+                                                  handleUpdateMaterial(item.id, m.id, 'material_id', found.material_id || found.id);
+                                                  handleUpdateMaterial(item.id, m.id, 'material_name', found.material_name);
+                                                  if (found.unit) handleUpdateMaterial(item.id, m.id, 'unit', found.unit);
+                                                  const r = Number(found.billing_rate || found.rate || found.purchase_rate || 0);
+                                                  if (r > 0) handleUpdateMaterial(item.id, m.id, 'rate', r);
+                                                } else {
+                                                  handleUpdateMaterial(item.id, m.id, 'material_id', null);
+                                                  handleUpdateMaterial(item.id, m.id, 'material_name', strVal);
+                                                }
+                                              }}
+                                              placeholder="Select material or equipment on rent..."
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '80px' }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
+                                            <input
+                                              className="form-input"
+                                              placeholder="e.g. Kg, Pcs"
+                                              value={m.unit || ''}
+                                              onChange={e => handleUpdateMaterial(item.id, m.id, 'unit', e.target.value)}
+                                              style={{ width: '100%', minWidth: '80px' }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
+                                            <input
+                                              type="date"
+                                              className="form-input"
+                                              value={m.start_date || ''}
+                                              min={item.start_date || todayStr}
+                                              onChange={e => {
+                                                const newStart = e.target.value;
+                                                const minAllowed = item.start_date || todayStr;
+                                                if (newStart && newStart < minAllowed) {
+                                                  showWarning('Start Date cannot be a past date');
+                                                  return;
+                                                }
+                                                handleUpdateMaterial(item.id, m.id, 'start_date', newStart);
+                                                if (m.end_date && m.end_date < newStart) {
+                                                  handleUpdateMaterial(item.id, m.id, 'end_date', newStart);
+                                                }
+                                              }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
+                                            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
+                                            <input
+                                              type="date"
+                                              className="form-input"
+                                              value={m.end_date || ''}
+                                              min={m.start_date || item.start_date || todayStr}
+                                              onChange={e => {
+                                                const newEnd = e.target.value;
+                                                const minAllowed = m.start_date || item.start_date || todayStr;
+                                                if (newEnd && newEnd < minAllowed) {
+                                                  showWarning(m.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
+                                                  return;
+                                                }
+                                                handleUpdateMaterial(item.id, m.id, 'end_date', newEnd);
+                                              }}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
+                                            <input type="number" min="0" step="0.01" className="form-input" placeholder="0" value={m.quantity || ''} onChange={e => handleUpdateMaterial(item.id, m.id, 'quantity', Number(e.target.value))} />
+                                          </div>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                            <input type="number" min="0" step="0.01" className="form-input" placeholder="0.00" value={m.rate || ''} onChange={e => handleUpdateMaterial(item.id, m.id, 'rate', Number(e.target.value))} />
+                                          </div>
+                                        </div>
+
+                                        {/* Calculation summary footer */}
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
+                                          <span>
+                                            Calculation: {Number(m.quantity || 0)} {m.unit || 'units'} × {selectedCurrency.symbol} {Number(m.rate || 0).toFixed(2)}
+                                          </span>
+                                          <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                                            Subtotal: {selectedCurrency.symbol} {Number(m.amount || 0).toFixed(2)}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                                    No materials added yet. Click <strong>+ Add Material</strong> to specify items.
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Contractor Section */}
+                            {(quotationType === 'combined' && ((item.contractors?.length || 0) > 0)) && (
+                              <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
+                                    <span>🤝</span> CONTRACTOR DETAILS ({item.contractors?.length})
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                                  {item.contractors?.map((c) => (
+                                    <div
+                                      key={c.id}
+                                      style={{
+                                        background: 'var(--bg-secondary)',
+                                        border: '1px solid var(--border-color)',
+                                        borderLeft: '4px solid #8b5cf6',
+                                        borderRadius: '8px',
+                                        padding: '0.85rem',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.75rem',
+                                        position: 'relative',
                                       }}
-                                      placeholder="Select material or equipment on rent..."
-                                    />
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveContractor(item.id, c.id)}
+                                        style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                        title="Remove Contractor"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+
+                                      <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
+                                          <input
+                                            className="form-input"
+                                            value={c.contractor_name}
+                                            onChange={(e) => handleUpdateContractor(item.id, c.id, 'contractor_name', e.target.value)}
+                                            placeholder="Contractor Firm Name"
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
+                                          <input
+                                            className="form-input"
+                                            value={c.work_description}
+                                            onChange={(e) => handleUpdateContractor(item.id, c.id, 'work_description', e.target.value)}
+                                            placeholder="Scope / Work Execution Details"
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.1"
+                                            className="form-input"
+                                            value={c.quantity || ''}
+                                            onChange={(e) => handleUpdateContractor(item.id, c.id, 'quantity', Number(e.target.value))}
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="form-input"
+                                            value={c.rate || ''}
+                                            onChange={(e) => handleUpdateContractor(item.id, c.id, 'rate', Number(e.target.value))}
+                                          />
+                                        </div>
+                                      </div>
+
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        <span>Calculation: {Number(c.quantity || 1)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
+                                        <span style={{ fontWeight: 600, color: '#8b5cf6' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Equipment Section */}
+                            {((quotationType === 'materials' || quotationType === 'combined') && ((item.equipment?.length || 0) > 0)) && (
+                              <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#b45309' }}>
+                                    <span>🚜</span> EQUIPMENT DETAILS ({item.equipment?.length})
                                   </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '80px' }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
-                                    <input
-                                      className="form-input"
-                                      placeholder="e.g. Kg, Pcs"
-                                      value={m.unit || ''}
-                                      onChange={e => handleUpdateMaterial(item.id, m.id, 'unit', e.target.value)}
-                                      style={{ width: '100%', minWidth: '80px' }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={m.start_date || ''}
-                                      min={item.start_date || todayStr}
-                                      onChange={e => {
-                                        const newStart = e.target.value;
-                                        const minAllowed = item.start_date || todayStr;
-                                        if (newStart && newStart < minAllowed) {
-                                          showWarning('Start Date cannot be a past date');
-                                          return;
-                                        }
-                                        handleUpdateMaterial(item.id, m.id, 'start_date', newStart);
-                                        if (m.end_date && m.end_date < newStart) {
-                                          handleUpdateMaterial(item.id, m.id, 'end_date', newStart);
-                                        }
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                                  {item.equipment?.map((eq) => (
+                                    <div
+                                      key={eq.id}
+                                      style={{
+                                        background: 'var(--bg-secondary)',
+                                        border: '1px solid var(--border-color)',
+                                        borderLeft: '4px solid #f59e0b',
+                                        borderRadius: '8px',
+                                        padding: '0.85rem',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.75rem',
+                                        position: 'relative',
                                       }}
-                                    />
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveEquipment(item.id, eq.id)}
+                                        style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                        title="Remove Equipment"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+
+                                      <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Equipment Name</label>
+                                          <input
+                                            className="form-input"
+                                            value={eq.equipment_name}
+                                            onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'equipment_name', e.target.value)}
+                                            placeholder="Equipment / Machinery"
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Usage Duration (Hrs / Days)</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.5"
+                                            className="form-input"
+                                            value={eq.usage_duration || ''}
+                                            onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'usage_duration', Number(e.target.value))}
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="form-input"
+                                            value={eq.rate || ''}
+                                            onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'rate', Number(e.target.value))}
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Remarks</label>
+                                          <input
+                                            className="form-input"
+                                            value={eq.remarks || ''}
+                                            onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'remarks', e.target.value)}
+                                            placeholder="Rental notes / meter hours"
+                                          />
+                                        </div>
+                                      </div>
+
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        <span>Calculation: {Number(eq.usage_duration || 1)} hrs × {selectedCurrency.symbol} {Number(eq.rate || 0).toFixed(2)}</span>
+                                        <span style={{ fontWeight: 600, color: '#b45309' }}>Subtotal: {selectedCurrency.symbol} {Number(eq.amount || 0).toFixed(2)}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Other Expenses Section */}
+                            {(quotationType === 'combined' && ((item.other_expenses?.length || 0) > 0)) && (
+                              <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#10b981' }}>
+                                    <span>💼</span> OTHER EXPENSES ({item.other_expenses?.length})
                                   </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={m.end_date || ''}
-                                      min={m.start_date || item.start_date || todayStr}
-                                      onChange={e => {
-                                        const newEnd = e.target.value;
-                                        const minAllowed = m.start_date || item.start_date || todayStr;
-                                        if (newEnd && newEnd < minAllowed) {
-                                          showWarning(m.start_date ? 'End Date cannot be earlier than Start Date' : 'End Date cannot be a past date');
-                                          return;
-                                        }
-                                        handleUpdateMaterial(item.id, m.id, 'end_date', newEnd);
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                                  {item.other_expenses?.map((oth) => (
+                                    <div
+                                      key={oth.id}
+                                      style={{
+                                        background: 'var(--bg-secondary)',
+                                        border: '1px solid var(--border-color)',
+                                        borderLeft: '4px solid #10b981',
+                                        borderRadius: '8px',
+                                        padding: '0.85rem',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '0.75rem',
+                                        position: 'relative',
                                       }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
-                                    <input type="number" min="0" step="0.01" className="form-input" placeholder="0" value={m.quantity || ''} onChange={e => handleUpdateMaterial(item.id, m.id, 'quantity', Number(e.target.value))} />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input type="number" min="0" step="0.01" className="form-input" placeholder="0.00" value={m.rate || ''} onChange={e => handleUpdateMaterial(item.id, m.id, 'rate', Number(e.target.value))} />
-                                  </div>
-                                </div>
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveOtherExpense(item.id, oth.id)}
+                                        style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
+                                        title="Remove Expense"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
 
-                                {/* Calculation summary footer */}
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
-                                  <span>
-                                    Calculation: {Number(m.quantity || 0)} {m.unit || 'units'} × {selectedCurrency.symbol} {Number(m.rate || 0).toFixed(2)}
-                                  </span>
-                                  <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                    Subtotal: {selectedCurrency.symbol} {Number(m.amount || 0).toFixed(2)}
-                                  </span>
+                                      <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Expense Category</label>
+                                          <input
+                                            className="form-input"
+                                            value={oth.expense_category}
+                                            onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'expense_category', e.target.value)}
+                                            placeholder="e.g. Permits / Site Overhead"
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Description</label>
+                                          <input
+                                            className="form-input"
+                                            value={oth.description}
+                                            onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'description', e.target.value)}
+                                            placeholder="Description / Reason"
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            className="form-input"
+                                            value={oth.quantity || ''}
+                                            onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'quantity', Number(e.target.value))}
+                                          />
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Amount ({selectedCurrency.symbol})</label>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            className="form-input"
+                                            value={oth.rate || ''}
+                                            onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'rate', Number(e.target.value))}
+                                          />
+                                        </div>
+                                      </div>
+
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                        <span>Calculation: {Number(oth.quantity || 1)} × {selectedCurrency.symbol} {Number(oth.rate || 0).toFixed(2)}</span>
+                                        <span style={{ fontWeight: 600, color: '#10b981' }}>Subtotal: {selectedCurrency.symbol} {Number(oth.amount || 0).toFixed(2)}</span>
+                                      </div>
+                                    </div>
+                                  ))}
                                 </div>
                               </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-                            No materials added yet. Click <strong>+ Add Material</strong> to specify items.
-                          </div>
-                        )}
-                      </div>
-                      )}
+                            )}
 
-                      {/* Contractor Section */}
-                      {(quotationType === 'combined' && ((item.contractors?.length || 0) > 0)) && (
-                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
-                              <span>🤝</span> CONTRACTOR DETAILS ({item.contractors?.length})
+                            {/* WBS Cost Summary */}
+                            <div style={{
+                              marginTop: '1rem',
+                              paddingTop: '0.75rem',
+                              borderTop: '1px solid var(--border-color)',
+                              display: 'flex',
+                              justifyContent: 'flex-end'
+                            }}>
+                              <div style={{
+                                background: 'var(--bg-secondary)',
+                                border: '1px solid var(--border-color)',
+                                borderRadius: '8px',
+                                padding: '1rem',
+                                minWidth: '280px'
+                              }}>
+                                <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>WBS Cost Summary</h4>
+
+                                {item.labours?.length > 0 && (
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>👷 Labour Cost:</span>
+                                    <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.labours.reduce((sum, l) => sum + Number(l.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                )}
+                                {(item.contractors?.length || 0) > 0 && (
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>🤝 Contractor Cost:</span>
+                                    <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                )}
+                                {item.materials?.length > 0 && (
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>📦 Material Cost:</span>
+                                    <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.materials.reduce((sum, m) => sum + Number(m.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                )}
+                                {(item.equipment?.length || 0) > 0 && (
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>🚜 Equipment Cost:</span>
+                                    <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                )}
+                                {(item.other_expenses?.length || 0) > 0 && (
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
+                                    <span style={{ color: 'var(--text-muted)' }}>💼 Other Expenses:</span>
+                                    <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                )}
+
+                                {(() => {
+                                  const lCost = (item.labours || []).reduce((sum, l) => sum + Number(l.amount || 0), 0);
+                                  const cCost = (item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0);
+                                  const mCost = (item.materials || []).reduce((sum, m) => sum + Number(m.amount || 0), 0);
+                                  const eqCost = (item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0);
+                                  const othCost = (item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0);
+                                  const total = lCost + cCost + mCost + eqCost + othCost;
+                                  return (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '1.05rem', color: 'var(--text-primary)' }}>
+                                      <strong>WBS Total:</strong>
+                                      <strong style={{ color: 'var(--accent-primary)' }}>{selectedCurrency.symbol} {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
                             </div>
-                          </div>
-
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {item.contractors?.map((c) => (
-                              <div
-                                key={c.id}
-                                style={{
-                                  background: 'var(--bg-secondary)',
-                                  border: '1px solid var(--border-color)',
-                                  borderLeft: '4px solid #8b5cf6',
-                                  borderRadius: '8px',
-                                  padding: '0.85rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.75rem',
-                                  position: 'relative',
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveContractor(item.id, c.id)}
-                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
-                                  title="Remove Contractor"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-
-                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
-                                    <input
-                                      className="form-input"
-                                      value={c.contractor_name}
-                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'contractor_name', e.target.value)}
-                                      placeholder="Contractor Firm Name"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
-                                    <input
-                                      className="form-input"
-                                      value={c.work_description}
-                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'work_description', e.target.value)}
-                                      placeholder="Scope / Work Execution Details"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.1"
-                                      className="form-input"
-                                      value={c.quantity || ''}
-                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'quantity', Number(e.target.value))}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      className="form-input"
-                                      value={c.rate || ''}
-                                      onChange={(e) => handleUpdateContractor(item.id, c.id, 'rate', Number(e.target.value))}
-                                    />
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  <span>Calculation: {Number(c.quantity || 1)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
-                                  <span style={{ fontWeight: 600, color: '#8b5cf6' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
-                                </div>
-                              </div>
-                            ))}
                           </div>
                         </div>
-                      )}
-
-                      {/* Equipment Section */}
-                      {((quotationType === 'materials' || quotationType === 'combined') && ((item.equipment?.length || 0) > 0)) && (
-                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#b45309' }}>
-                              <span>🚜</span> EQUIPMENT DETAILS ({item.equipment?.length})
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {item.equipment?.map((eq) => (
-                              <div
-                                key={eq.id}
-                                style={{
-                                  background: 'var(--bg-secondary)',
-                                  border: '1px solid var(--border-color)',
-                                  borderLeft: '4px solid #f59e0b',
-                                  borderRadius: '8px',
-                                  padding: '0.85rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.75rem',
-                                  position: 'relative',
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveEquipment(item.id, eq.id)}
-                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
-                                  title="Remove Equipment"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-
-                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Equipment Name</label>
-                                    <input
-                                      className="form-input"
-                                      value={eq.equipment_name}
-                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'equipment_name', e.target.value)}
-                                      placeholder="Equipment / Machinery"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Usage Duration (Hrs / Days)</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.5"
-                                      className="form-input"
-                                      value={eq.usage_duration || ''}
-                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'usage_duration', Number(e.target.value))}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      className="form-input"
-                                      value={eq.rate || ''}
-                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'rate', Number(e.target.value))}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Remarks</label>
-                                    <input
-                                      className="form-input"
-                                      value={eq.remarks || ''}
-                                      onChange={(e) => handleUpdateEquipment(item.id, eq.id, 'remarks', e.target.value)}
-                                      placeholder="Rental notes / meter hours"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  <span>Calculation: {Number(eq.usage_duration || 1)} hrs × {selectedCurrency.symbol} {Number(eq.rate || 0).toFixed(2)}</span>
-                                  <span style={{ fontWeight: 600, color: '#b45309' }}>Subtotal: {selectedCurrency.symbol} {Number(eq.amount || 0).toFixed(2)}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Other Expenses Section */}
-                      {(quotationType === 'combined' && ((item.other_expenses?.length || 0) > 0)) && (
-                        <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#10b981' }}>
-                              <span>💼</span> OTHER EXPENSES ({item.other_expenses?.length})
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {item.other_expenses?.map((oth) => (
-                              <div
-                                key={oth.id}
-                                style={{
-                                  background: 'var(--bg-secondary)',
-                                  border: '1px solid var(--border-color)',
-                                  borderLeft: '4px solid #10b981',
-                                  borderRadius: '8px',
-                                  padding: '0.85rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.75rem',
-                                  position: 'relative',
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveOtherExpense(item.id, oth.id)}
-                                  style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.1)', width: '26px', height: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '4px', border: 'none', cursor: 'pointer' }}
-                                  title="Remove Expense"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-
-                                <div className="grid-responsive-4" style={{ paddingRight: '2.5rem' }}>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Expense Category</label>
-                                    <input
-                                      className="form-input"
-                                      value={oth.expense_category}
-                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'expense_category', e.target.value)}
-                                      placeholder="e.g. Permits / Site Overhead"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Description</label>
-                                    <input
-                                      className="form-input"
-                                      value={oth.description}
-                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'description', e.target.value)}
-                                      placeholder="Description / Reason"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="1"
-                                      className="form-input"
-                                      value={oth.quantity || ''}
-                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'quantity', Number(e.target.value))}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Amount ({selectedCurrency.symbol})</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      className="form-input"
-                                      value={oth.rate || ''}
-                                      onChange={(e) => handleUpdateOtherExpense(item.id, oth.id, 'rate', Number(e.target.value))}
-                                    />
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  <span>Calculation: {Number(oth.quantity || 1)} × {selectedCurrency.symbol} {Number(oth.rate || 0).toFixed(2)}</span>
-                                  <span style={{ fontWeight: 600, color: '#10b981' }}>Subtotal: {selectedCurrency.symbol} {Number(oth.amount || 0).toFixed(2)}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* WBS Cost Summary */}
-                      <div style={{
-                        marginTop: '1rem',
-                        paddingTop: '0.75rem',
-                        borderTop: '1px solid var(--border-color)',
-                        display: 'flex',
-                        justifyContent: 'flex-end'
-                      }}>
-                        <div style={{
-                          background: 'var(--bg-secondary)',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '8px',
-                          padding: '1rem',
-                          minWidth: '280px'
-                        }}>
-                          <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>WBS Cost Summary</h4>
-
-                          {item.labours?.length > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>👷 Labour Cost:</span>
-                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.labours.reduce((sum, l) => sum + Number(l.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                          )}
-                          {(item.contractors?.length || 0) > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>🤝 Contractor Cost:</span>
-                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                          )}
-                          {item.materials?.length > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>📦 Material Cost:</span>
-                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {item.materials.reduce((sum, m) => sum + Number(m.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                          )}
-                          {(item.equipment?.length || 0) > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>🚜 Equipment Cost:</span>
-                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                          )}
-                          {(item.other_expenses?.length || 0) > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.88rem' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>💼 Other Expenses:</span>
-                              <span style={{ fontWeight: 600 }}>{selectedCurrency.symbol} {(item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                          )}
-
-                          {(() => {
-                            const lCost = (item.labours || []).reduce((sum, l) => sum + Number(l.amount || 0), 0);
-                            const cCost = (item.contractors || []).reduce((sum, c) => sum + Number(c.amount || 0), 0);
-                            const mCost = (item.materials || []).reduce((sum, m) => sum + Number(m.amount || 0), 0);
-                            const eqCost = (item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || 0), 0);
-                            const othCost = (item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || 0), 0);
-                            const total = lCost + cCost + mCost + eqCost + othCost;
-                            return (
-                              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)', fontSize: '1.05rem', color: 'var(--text-primary)' }}>
-                                <strong>WBS Total:</strong>
-                                <strong style={{ color: 'var(--accent-primary)' }}>{selectedCurrency.symbol} {total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      </div>
+                      ))}
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          )}
-
-          {/* Step 2 Navigation Footer */}
-          {!showAllSteps && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setActiveStep(1)}
-                style={{ fontWeight: 600 }}
-              >
-                ← Back to Client Setup
-              </Button>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 4)}
-                style={{ fontWeight: 700 }}
-              >
-                {quotationType === 'discipline' ? 'Next: Payment Milestones Schedule →' : 'Next: Terms & Conditions →'}
-              </Button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* STEP 3: PAYMENT MILESTONES SCHEDULE (Discipline Turnkey)       */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {quotationType === 'discipline' && (showAllSteps || activeStep === 3) && (
-        <>
-          {isPaymentSlabsSectionVisible && (
-            <div className="glass-card" style={{ padding: '1.25rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  marginBottom: '1rem',
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid var(--border-color)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                  <Calendar size={18} color="var(--accent-primary)" />
-                  <span>4. Payment Slabs & Milestones Schedule ({paymentSlabs.length} milestones)</span>
+                  )}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              )}
+
+              {/* Step 2 Navigation Footer */}
+              {!showAllSteps && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
                   <Button
                     variant="outline"
-                    onClick={handleLoadStandardSlabs}
-                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem' }}
+                    type="button"
+                    onClick={() => setActiveStep(1)}
+                    style={{ fontWeight: 600 }}
                   >
-                    Reset 5 Standard Slabs
+                    ← Back to Client Setup
                   </Button>
                   <Button
-                    variant="secondary"
-                    onClick={handleAddSlab}
-                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                    variant="primary"
+                    type="button"
+                    onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 4)}
+                    style={{ fontWeight: 700 }}
                   >
-                    <Plus size={14} /> Add Milestone
+                    {quotationType === 'discipline' ? 'Next: Payment Milestones Schedule →' : 'Next: Terms & Conditions →'}
                   </Button>
                 </div>
-              </div>
-
-              {/* Visual Percentage Allocation Progress Bar */}
-              {(() => {
-                const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
-                const is100 = Math.abs(totalPct - 100) < 0.05;
-                return (
-                  <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', fontSize: '0.8rem', fontWeight: 600 }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>Milestone Allocation: <strong>{totalPct.toFixed(1)}% / 100%</strong></span>
-                      <span style={{ color: is100 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
-                        {is100 ? '✓ Balanced (100%)' : `⚠ ${totalPct < 100 ? `${(100 - totalPct).toFixed(1)}% Remaining` : `${(totalPct - 100).toFixed(1)}% Over-allocated`}`}
-                      </span>
-                    </div>
-                    <div style={{ width: '100%', height: '8px', borderRadius: '4px', background: 'rgba(100, 116, 139, 0.2)', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          width: `${Math.min(100, totalPct)}%`,
-                          height: '100%',
-                          background: is100 ? '#10b981' : totalPct > 100 ? '#ef4444' : '#4f46e5',
-                          transition: 'width 0.3s ease',
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div style={{ overflowX: 'auto' }}>
-                <table className="wbs-details-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                  <thead>
-                    <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
-                      <th style={{ padding: '0.6rem', textAlign: 'center', width: '40px' }}>#</th>
-                      <th style={{ padding: '0.6rem', minWidth: '150px' }}>Milestone / Stage Name</th>
-                      <th style={{ padding: '0.6rem', minWidth: '220px' }}>Trigger / Milestone Description</th>
-                      <th style={{ padding: '0.6rem', width: '110px', textAlign: 'right' }}>% Share</th>
-                      <th style={{ padding: '0.6rem', width: '140px', textAlign: 'right' }}>Calculated Amount ({selectedCurrency.symbol})</th>
-                      <th style={{ padding: '0.6rem', width: '50px', textAlign: 'center' }}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paymentSlabs.map((slab, idx) => {
-                      const slabAmt = Math.round(((calculations.grandTotal * Number(slab.percentage || 0)) / 100) * 100) / 100;
-                      return (
-                        <tr key={slab.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                          <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
-                          <td>
-                            <input
-                              className="form-input"
-                              style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', fontWeight: 600 }}
-                              value={slab.slab_name}
-                              onChange={(e) => handleUpdateSlab(slab.id, { slab_name: e.target.value })}
-                              placeholder="e.g. Booking Advance"
-                            />
-                          </td>
-                          <td>
-                            <input
-                              className="form-input"
-                              style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
-                              value={slab.description || ''}
-                              onChange={(e) => handleUpdateSlab(slab.id, { description: e.target.value })}
-                              placeholder="e.g. Payable upon agreement signing"
-                            />
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <input
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                max="100"
-                                className="form-input"
-                                style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
-                                value={slab.percentage}
-                                onChange={(e) => handleUpdateSlab(slab.id, { percentage: parseFloat(e.target.value) || 0 })}
-                              />
-                              <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>%</span>
-                            </div>
-                          </td>
-                          <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
-                            {slabAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveSlab(slab.id)}
-                              style={{
-                                padding: '0.25rem',
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--danger)',
-                                cursor: 'pointer',
-                              }}
-                              title="Remove Milestone"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    {(() => {
-                      const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
-                      const totalSlabAmt = paymentSlabs.reduce((sum, s) => sum + Math.round(((calculations.grandTotal * Number(s.percentage || 0)) / 100) * 100) / 100, 0);
-                      const is100 = Math.abs(totalPct - 100) < 0.05;
-                      return (
-                        <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
-                          <td colSpan={3} style={{ padding: '0.75rem', textAlign: 'right' }}>Total Payment Schedule:</td>
-                          <td style={{ padding: '0.75rem', textAlign: 'right', color: is100 ? 'var(--success)' : 'var(--danger)' }}>
-                            {totalPct.toFixed(1)}% {is100 ? '✓' : '(Must be 100%)'}
-                          </td>
-                          <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem' }}>
-                            {selectedCurrency.symbol} {totalSlabAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                          </td>
-                          <td></td>
-                        </tr>
-                      );
-                    })()}
-                  </tfoot>
-                </table>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
-          {/* Step 3 Navigation Footer */}
-          {!showAllSteps && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setActiveStep(2)}
-                style={{ fontWeight: 600 }}
-              >
-                ← Back to Scope & BOQ
-              </Button>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => setActiveStep(4)}
-                style={{ fontWeight: 700 }}
-              >
-                Next: Terms & Supporting Documents →
-              </Button>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* STEP 4: TERMS & CONDITIONS & SUPPORTING DOCUMENTS              */}
-      {/* ═══════════════════════════════════════════════════════════════ */}
-      {(showAllSteps || activeStep === 4) && (
-        <>
-          {/* 5. TERMS & CONDITIONS (Only shown if terms are available in selected template) */}
-          {isTermsSectionVisible && (
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.5rem',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                <FileText size={18} color="var(--accent-primary)" />
-                <span>5. Terms & Conditions</span>
-              </div>
-              <Button
-                variant="secondary"
-                onClick={handleAddCustomTerm}
-                style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-              >
-                <Plus size={14} /> Add Custom Term
-              </Button>
-            </div>
-
-            {/* Template Multi-select Badges */}
-            <div style={{ marginBottom: '1rem' }}>
-              <label className="form-label">Available Master Terms Templates:</label>
-              <MultiSelectDropdown
-                options={termsTemplates.map(tpl => ({ value: tpl.template_id, label: tpl.template_name }))}
-                selectedValues={selectedTermsTemplateIds}
-                onChange={handleTermsTemplatesChange}
-                placeholder="Select Terms Templates..."
-              />
-            </div>
-
-            {/* Terms List */}
-            {termsSnapshots.length === 0 ? (
-              <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                No terms selected. Click any template above or "+ Add Custom Term".
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                {termsSnapshots.map((t, idx) => (
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* STEP 3: PAYMENT MILESTONES SCHEDULE (Discipline Turnkey)       */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {quotationType === 'discipline' && (showAllSteps || activeStep === 3) && (
+            <>
+              {isPaymentSlabsSectionVisible && (
+                <div className="glass-card" style={{ padding: '1.25rem' }}>
                   <div
-                    key={idx}
                     style={{
-                      padding: '0.75rem 1rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--border-color)',
-                      border: '1px solid var(--border-color)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.4rem',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                      <input
-                        className="form-input"
-                        style={{ fontWeight: 600, fontSize: '0.85rem', flex: 1 }}
-                        value={t.title}
-                        onChange={(e) => handleUpdateTerm(idx, 'title', e.target.value)}
-                        placeholder="Clause Title"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveTerm(idx)}
-                        style={{
-                          padding: '0.3rem 0.5rem',
-                          borderRadius: '4px',
-                          border: 'none',
-                          background: 'none',
-                          color: 'var(--danger)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                    <textarea
-                      className="form-input"
-                      rows={2}
-                      value={t.description}
-                      onChange={(e) => handleUpdateTerm(idx, 'description', e.target.value)}
-                      placeholder="Clause Description..."
-                      style={{ resize: 'vertical', fontSize: '0.82rem' }}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          )}
-
-          {/* 6. DOCUMENTS & ATTACHMENTS */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.5rem',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                <Paperclip size={18} color="var(--teal)" />
-                <span>6. Supporting Documents ({documentsList.length})</span>
-              </div>
-              <label
-                style={{
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--accent-primary)',
-                  color: '#ffffff',
-                  fontSize: '0.82rem',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                }}
-              >
-                <Upload size={14} /> Upload Files
-                <input
-                  type="file"
-                  multiple
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
-                  onChange={handleFileUpload}
-                  style={{ display: 'none' }}
-                />
-              </label>
-            </div>
-
-            {documentsList.length === 0 ? (
-              <div
-                style={{
-                  padding: '1.5rem',
-                  textAlign: 'center',
-                  color: 'var(--text-muted)',
-                  border: '1px dashed var(--border-color)',
-                  borderRadius: 'var(--radius-md)',
-                  fontSize: '0.85rem',
-                }}
-              >
-                <Upload size={20} style={{ margin: '0 auto 0.5rem auto', opacity: 0.6 }} />
-                <p>No documents uploaded.</p>
-                <p style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
-                  Supports PDF, Excel, Word, and Image files.
-                </p>
-              </div>
-            ) : (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: '0.75rem',
-                }}
-              >
-                {documentsList.map((doc) => (
-                  <div
-                    key={doc.id}
-                    style={{
-                      padding: '0.75rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--border-color)',
-                      border: '1px solid var(--border-color)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
                       gap: '0.5rem',
+                      marginBottom: '1rem',
+                      paddingBottom: '0.5rem',
+                      borderBottom: '1px solid var(--border-color)',
                     }}
                   >
-                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-primary)', textOverflow: 'ellipsis', overflow: 'hidden' }}>
-                        {doc.file_name}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        {doc.file_size ? `${(doc.file_size / 1024).toFixed(1)} KB` : 'Uploaded'}
-                      </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <Calendar size={18} color="var(--accent-primary)" />
+                      <span>4. Payment Slabs & Milestones Schedule ({paymentSlabs.length} milestones)</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveDocument(doc.id)}
-                      style={{
-                        padding: '0.25rem',
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--danger)',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <Button
+                        variant="outline"
+                        onClick={handleLoadStandardSlabs}
+                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem' }}
+                      >
+                        Reset 5 Standard Slabs
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={handleAddSlab}
+                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        <Plus size={14} /> Add Milestone
+                      </Button>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
 
-          {/* Step 4 Navigation Footer */}
-          {!showAllSteps && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 2)}
-                style={{ fontWeight: 600 }}
-              >
-                ← Back to {quotationType === 'discipline' ? 'Payment Milestones' : 'Scope & BOQ'}
-              </Button>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => handleSubmit('pending_approval')}
-                disabled={isSubmitting}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
-              >
-                <Send size={16} /> {isEditMode ? 'Update & Submit' : 'Save & Submit'}
-              </Button>
-            </div>
+                  {/* Visual Percentage Allocation Progress Bar */}
+                  {(() => {
+                    const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
+                    const is100 = Math.abs(totalPct - 100) < 0.05;
+                    return (
+                      <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', fontSize: '0.8rem', fontWeight: 600 }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>Milestone Allocation: <strong>{totalPct.toFixed(1)}% / 100%</strong></span>
+                          <span style={{ color: is100 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
+                            {is100 ? '✓ Balanced (100%)' : `⚠ ${totalPct < 100 ? `${(100 - totalPct).toFixed(1)}% Remaining` : `${(totalPct - 100).toFixed(1)}% Over-allocated`}`}
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '8px', borderRadius: '4px', background: 'rgba(100, 116, 139, 0.2)', overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              width: `${Math.min(100, totalPct)}%`,
+                              height: '100%',
+                              background: is100 ? '#10b981' : totalPct > 100 ? '#ef4444' : '#4f46e5',
+                              transition: 'width 0.3s ease',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <ArrowRightLeft size={13} />
+                      <span>Table scrolls horizontally on compact screens for full milestone & amount visibility</span>
+                    </div>
+                  </div>
+
+                  <div className="quotation-table-container">
+                    <table className="quotation-slabs-table" style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                      <thead>
+                        <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
+                          <th style={{ padding: '0.65rem 0.5rem', textAlign: 'center', width: '44px' }}>#</th>
+                          <th style={{ padding: '0.65rem 0.5rem', width: '180px' }}>Milestone / Stage Name</th>
+                          <th style={{ padding: '0.65rem 0.5rem', minWidth: '240px' }}>Trigger / Milestone Description</th>
+                          <th style={{ padding: '0.65rem 0.5rem', width: '120px', textAlign: 'right' }}>% Share</th>
+                          <th style={{ padding: '0.65rem 0.5rem', width: '160px', textAlign: 'right' }}>Calculated Amount ({selectedCurrency.symbol})</th>
+                          <th style={{ padding: '0.65rem 0.5rem', width: '44px', textAlign: 'center' }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paymentSlabs.map((slab, idx) => {
+                          const slabAmt = Math.round(((calculations.grandTotal * Number(slab.percentage || 0)) / 100) * 100) / 100;
+                          return (
+                            <tr key={slab.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                              <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
+                              <td>
+                                <input
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', fontWeight: 600, width: '100%' }}
+                                  value={slab.slab_name}
+                                  onChange={(e) => handleUpdateSlab(slab.id, { slab_name: e.target.value })}
+                                  placeholder="e.g. Booking Advance"
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                                  value={slab.description || ''}
+                                  onChange={(e) => handleUpdateSlab(slab.id, { description: e.target.value })}
+                                  placeholder="e.g. Payable upon agreement signing"
+                                />
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', justifyContent: 'flex-end' }}>
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    min="0"
+                                    max="100"
+                                    className="form-input"
+                                    style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right', width: '75px' }}
+                                    value={slab.percentage}
+                                    onChange={(e) => handleUpdateSlab(slab.id, { percentage: parseFloat(e.target.value) || 0 })}
+                                  />
+                                  <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>%</span>
+                                </div>
+                              </td>
+                              <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem', whiteSpace: 'nowrap' }}>
+                                {selectedCurrency.symbol} {slabAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSlab(slab.id)}
+                                  style={{
+                                    padding: '0.25rem',
+                                    background: 'transparent',
+                                    border: 'none',
+                                    color: 'var(--danger)',
+                                    cursor: 'pointer',
+                                  }}
+                                  title="Remove Milestone"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        {(() => {
+                          const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
+                          const totalSlabAmt = paymentSlabs.reduce((sum, s) => sum + Math.round(((calculations.grandTotal * Number(s.percentage || 0)) / 100) * 100) / 100, 0);
+                          const is100 = Math.abs(totalPct - 100) < 0.05;
+                          return (
+                            <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
+                              <td colSpan={3} style={{ padding: '0.75rem', textAlign: 'right' }}>Total Payment Schedule:</td>
+                              <td style={{ padding: '0.75rem', textAlign: 'right', color: is100 ? 'var(--success)' : 'var(--danger)', whiteSpace: 'nowrap' }}>
+                                {totalPct.toFixed(1)}% {is100 ? '✓' : '(Must be 100%)'}
+                              </td>
+                              <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem', whiteSpace: 'nowrap' }}>
+                                {selectedCurrency.symbol} {totalSlabAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              </td>
+                              <td></td>
+                            </tr>
+                          );
+                        })()}
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 3 Navigation Footer */}
+              {!showAllSteps && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => setActiveStep(2)}
+                    style={{ fontWeight: 600 }}
+                  >
+                    ← Back to Scope & BOQ
+                  </Button>
+                  <Button
+                    variant="primary"
+                    type="button"
+                    onClick={() => setActiveStep(4)}
+                    style={{ fontWeight: 700 }}
+                  >
+                    Next: Terms & Supporting Documents →
+                  </Button>
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* STEP 4: TERMS & CONDITIONS & SUPPORTING DOCUMENTS              */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {(showAllSteps || activeStep === 4) && (
+            <>
+              {/* 5. TERMS & CONDITIONS (Only shown if terms are available in selected template) */}
+              {isTermsSectionVisible && (
+                <div className="glass-card" style={{ padding: '1.25rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      marginBottom: '1rem',
+                      paddingBottom: '0.5rem',
+                      borderBottom: '1px solid var(--border-color)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      <FileText size={18} color="var(--accent-primary)" />
+                      <span>5. Terms & Conditions</span>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      onClick={handleAddCustomTerm}
+                      style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Plus size={14} /> Add Custom Term
+                    </Button>
+                  </div>
+
+                  {/* Template Multi-select Badges */}
+                  <div style={{ marginBottom: '1rem' }}>
+                    <label className="form-label">Available Master Terms Templates:</label>
+                    <MultiSelectDropdown
+                      options={termsTemplates.map(tpl => ({ value: tpl.template_id, label: tpl.template_name }))}
+                      selectedValues={selectedTermsTemplateIds}
+                      onChange={handleTermsTemplatesChange}
+                      placeholder="Select Terms Templates..."
+                    />
+                  </div>
+
+                  {/* Terms List */}
+                  {termsSnapshots.length === 0 ? (
+                    <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                      No terms selected. Click any template above or "+ Add Custom Term".
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      {termsSnapshots.map((t, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: '0.75rem 1rem',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--border-color)',
+                            border: '1px solid var(--border-color)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.4rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                            <input
+                              className="form-input"
+                              style={{ fontWeight: 600, fontSize: '0.85rem', flex: 1 }}
+                              value={t.title}
+                              onChange={(e) => handleUpdateTerm(idx, 'title', e.target.value)}
+                              placeholder="Clause Title"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTerm(idx)}
+                              style={{
+                                padding: '0.3rem 0.5rem',
+                                borderRadius: '4px',
+                                border: 'none',
+                                background: 'none',
+                                color: 'var(--danger)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                          <textarea
+                            className="form-input"
+                            rows={2}
+                            value={t.description}
+                            onChange={(e) => handleUpdateTerm(idx, 'description', e.target.value)}
+                            placeholder="Clause Description..."
+                            style={{ resize: 'vertical', fontSize: '0.82rem' }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 6. DOCUMENTS & ATTACHMENTS */}
+              <div className="glass-card" style={{ padding: '1.25rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                    marginBottom: '1rem',
+                    paddingBottom: '0.5rem',
+                    borderBottom: '1px solid var(--border-color)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    <Paperclip size={18} color="var(--teal)" />
+                    <span>6. Supporting Documents ({documentsList.length})</span>
+                  </div>
+                  <label
+                    style={{
+                      padding: '0.35rem 0.75rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--accent-primary)',
+                      color: '#ffffff',
+                      fontSize: '0.82rem',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <Upload size={14} /> Upload Files
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+                      onChange={handleFileUpload}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
+
+                {documentsList.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '1.5rem',
+                      textAlign: 'center',
+                      color: 'var(--text-muted)',
+                      border: '1px dashed var(--border-color)',
+                      borderRadius: 'var(--radius-md)',
+                      fontSize: '0.85rem',
+                    }}
+                  >
+                    <Upload size={20} style={{ margin: '0 auto 0.5rem auto', opacity: 0.6 }} />
+                    <p>No documents uploaded.</p>
+                    <p style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+                      Supports PDF, Excel, Word, and Image files.
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    {documentsList.map((doc) => (
+                      <div
+                        key={doc.id}
+                        style={{
+                          padding: '0.75rem',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--border-color)',
+                          border: '1px solid var(--border-color)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                        }}
+                      >
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-primary)', textOverflow: 'ellipsis', overflow: 'hidden' }}>
+                            {doc.file_name}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            {doc.file_size ? `${(doc.file_size / 1024).toFixed(1)} KB` : 'Uploaded'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDocument(doc.id)}
+                          style={{
+                            padding: '0.25rem',
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--danger)',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Step 4 Navigation Footer */}
+              {!showAllSteps && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 2)}
+                    style={{ fontWeight: 600 }}
+                  >
+                    ← Back to {quotationType === 'discipline' ? 'Payment Milestones' : 'Scope & BOQ'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    type="button"
+                    onClick={() => handleSubmit('pending_approval')}
+                    disabled={isSubmitting}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
+                  >
+                    <Send size={16} /> {isEditMode ? 'Update & Submit' : 'Save & Submit'}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         {/* ── RIGHT COLUMN: STICKY FINANCIAL SUMMARY ───────────────────── */}
@@ -4651,12 +4859,42 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
               {/* Tax Master Multi-Selection */}
               <div style={{ paddingTop: '0.4rem' }}>
-                <label className="form-label">Applicable Taxes (from Master):</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+                  <label className="form-label" style={{ marginBottom: 0, fontSize: '0.8rem', fontWeight: 600 }}>
+                    Applicable Taxes (from Master):
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllTaxes((prev) => !prev)}
+                    style={{
+                      fontSize: '0.72rem',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--accent-primary)',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                      textDecoration: 'underline',
+                      padding: 0,
+                    }}
+                  >
+                    {showAllTaxes ? `Filter for ${selectedCurrency.currency_code}` : 'Show All Taxes'}
+                  </button>
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+                  {!showAllTaxes ? (
+                    <span>Applicable to <strong>{selectedCurrency.currency_code} ({selectedCurrency.currency_name})</strong>:</span>
+                  ) : (
+                    <span>All Master Taxes ({taxesList.length} total):</span>
+                  )}
+                </div>
                 <MultiSelectDropdown
-                  options={taxesList.map(tax => ({ value: tax.tax_id, label: `${tax.tax_name} (${tax.tax_percentage}%)` }))}
+                  options={displayedTaxes.map((tax) => ({
+                    value: tax.tax_id,
+                    label: `${tax.tax_name} (${tax.tax_percentage}%)${tax.country_name ? ` • ${tax.country_name}` : tax.country_code ? ` • ${tax.country_code}` : ''}`,
+                  }))}
                   selectedValues={selectedTaxIds}
                   onChange={(vals) => setSelectedTaxIds(vals.map(Number))}
-                  placeholder="Select Taxes..."
+                  placeholder={`Select Taxes for ${selectedCurrency.currency_code}...`}
                 />
               </div>
 

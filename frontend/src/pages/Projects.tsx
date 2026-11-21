@@ -213,7 +213,7 @@ export const Projects: React.FC<{ onNavigate: (page: string) => void }> = ({ onN
       header: 'Budget Amount',
       accessor: (r: any) => (
         <div style={{ fontWeight: 700, color: '#4ade80', fontSize: '0.9rem' }}>
-          ₹ {Number(r.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
+          {r.currency_symbol || r.currency_code || '₹'} {Number(r.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
         </div>
       ),
       sortKey: 'budget_amount',
@@ -241,10 +241,10 @@ export const Projects: React.FC<{ onNavigate: (page: string) => void }> = ({ onN
             r.status === 'active'
               ? 'success'
               : r.status === 'completed'
-              ? 'info'
-              : r.status === 'cancelled'
-              ? 'danger'
-              : 'warning'
+                ? 'info'
+                : r.status === 'cancelled'
+                  ? 'danger'
+                  : 'warning'
           }
         >
           {r.status}

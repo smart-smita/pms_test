@@ -2877,8 +2877,15 @@ textarea.form-control:disabled {
   align-items: start;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1366px) {
+  .quotation-form-layout,
+  .quotation-view-layout {
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 1.25rem;
+  }
+}
 
+@media (max-width: 1100px) {
   .quotation-form-layout,
   .quotation-view-layout {
     grid-template-columns: 1fr !important;
@@ -2891,12 +2898,92 @@ textarea.form-control:disabled {
   }
 }
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   RESPONSIVE QUOTATION TABLES (BOQ & PAYMENT SLABS)
+───────────────────────────────────────────────────────────────────────────── */
+.quotation-table-container {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  position: relative;
+}
 
+.quotation-table-container::-webkit-scrollbar {
+  height: 8px;
+}
 
-@media (max-width: 1024px) {
-  .quotation-form-layout {
-    grid-template-columns: 1fr !important;
-  }
+.quotation-table-container::-webkit-scrollbar-track {
+  background: var(--bg-secondary);
+  border-radius: 4px;
+}
+
+.quotation-table-container::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 4px;
+}
+
+.quotation-table-container::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+.quotation-boq-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.quotation-boq-table th {
+  padding: 0.65rem 0.6rem;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 2px solid var(--border-color);
+  font-size: 0.8rem;
+  letter-spacing: 0.01em;
+}
+
+.quotation-boq-table td {
+  padding: 0.5rem 0.6rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.quotation-boq-table tr:hover td {
+  background: rgba(99, 102, 241, 0.03);
+}
+
+.quotation-slabs-table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.quotation-slabs-table th {
+  padding: 0.65rem 0.6rem;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 2px solid var(--border-color);
+  font-size: 0.8rem;
+  letter-spacing: 0.01em;
+}
+
+.quotation-slabs-table td {
+  padding: 0.5rem 0.6rem;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.quotation-slabs-table tr:hover td {
+  background: rgba(99, 102, 241, 0.03);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────

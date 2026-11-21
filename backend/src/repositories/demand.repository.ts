@@ -378,25 +378,27 @@ export class DemandRepository {
    * Matches task to quotation items or discipline items to obtain approved rates.
    */
   public async getEligibleCompletedTasks(projectId: number, disciplineId?: number): Promise<any[]> {
-    const discCondition = disciplineId ? 'AND t.discipline_id = ?' : '';
+    const discCondition = disciplineId ? 'AND (t.discipline_id = ? OR pw.discipline_id = ? OR pw.wbs_id = ? OR pw.id = ?)' : '';
     const params: any[] = [projectId];
-    if (disciplineId) params.push(disciplineId);
+    if (disciplineId) params.push(disciplineId, disciplineId, disciplineId, disciplineId);
 
     // Exclude tasks already included in an active demand
     const sql = `
       SELECT t.task_id, t.wbs_id, t.task_name, t.description, t.target_date, t.progress_percentage,
              t.status, t.actual_end_date,
              COALESCE(t.actual_end_date, DATE(t.updated_at), CURDATE()) AS completion_date,
-             t.estimated_hours, t.discipline_id, disc.discipline_name,
+             t.estimated_hours,
+             COALESCE(t.discipline_id, pw.discipline_id, pw.wbs_id, pw.id) AS discipline_id,
+             COALESCE(disc.discipline_name, pw.wbs_name, 'Discipline Scope') AS discipline_name,
              pw.wbs_name, pw.wbs_code,
              COALESCE(qd.rate, pw.rate, 2500.00) AS approved_rate,
              COALESCE(qd.unit, pw.unit, 'Lot') AS unit,
              COALESCE(pw.actual_quantity, pw.planned_quantity, qd.quantity, 1.00) AS approved_quantity
       FROM tasks t
-      LEFT JOIN project_wbs pw ON t.wbs_id = pw.id
-      LEFT JOIN disciplines disc ON t.discipline_id = disc.discipline_id
-      LEFT JOIN quotations q ON q.project_id = t.project_id AND q.status = 'approved'
-      LEFT JOIN quotation_disciplines qd ON qd.quotation_id = q.quotation_id AND qd.discipline_id = t.discipline_id
+      LEFT JOIN project_wbs pw ON (t.wbs_id = pw.id OR (t.wbs_id = pw.wbs_id AND pw.project_id = t.project_id AND pw.deleted_at IS NULL))
+      LEFT JOIN disciplines disc ON COALESCE(t.discipline_id, pw.discipline_id, pw.wbs_id) = disc.discipline_id
+      LEFT JOIN quotations q ON (q.project_id = t.project_id OR q.quotation_id = (SELECT source_quotation_id FROM projects WHERE project_id = t.project_id)) AND q.status = 'approved'
+      LEFT JOIN quotation_disciplines qd ON qd.quotation_id = q.quotation_id AND (qd.discipline_id = t.discipline_id OR qd.discipline_id = pw.discipline_id)
       WHERE t.project_id = ?
         ${discCondition}
         AND (t.progress_percentage >= 100 OR t.status = 'completed')

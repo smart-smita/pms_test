@@ -7,12 +7,10 @@ import { WbsTypeBadge } from '../components/common/WbsTypeBadge';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { apiRequest } from '../services/api';
 import { Task, Project } from '../types';
-import { CheckSquare, Calendar, User, Clock, Layers, FileText, CheckCircle2, History, Camera, Plus, ExternalLink } from 'lucide-react';
 import { CheckSquare, Calendar, User, Clock, Layers, FileText, CheckCircle2, History, Camera, Plus, ExternalLink, Trash2 } from 'lucide-react';
 import { showSuccess, showError } from '../utils/toast';
 import { Modal } from '../components/common/Modal';
 import { FormInput } from '../components/forms/FormInput';
-import { FormSelect } from '../components/forms/FormSelect';
 import { FormTextarea } from '../components/forms/FormTextarea';
 import { useAuth } from '../context/AuthContext';
 
@@ -46,16 +44,14 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
 
   const fetchTaskDetails = async () => {
     setIsLoading(true);
-    const [tRes, pRes, tsRes, sRes] = await Promise.all([
     const [tRes, pRes, tsRes, sRes, empRes] = await Promise.all([
       apiRequest<Task>(`/tasks/${taskId}`),
       apiRequest<Project>(`/projects/${projectId}`),
-      apiRequest<any[]>(`/timesheets/task/${taskId}/history`).catch(() => ({ success: false, data: [] })),
       apiRequest<any>(`/timesheets/task/${taskId}/history`).catch(() => ({ success: false, data: [] })),
       apiRequest<any[]>(`/site-surveys?project_id=${projectId}`).catch(() => ({ success: false, data: [] })),
       apiRequest<any[]>(`/employees`).catch(() => ({ success: false, data: [] })),
     ]);
-    if (tRes.success && tRes.data) setTask(tRes.data);
+
     if (tRes.success && tRes.data) {
       setTask(tRes.data);
       if (tRes.data.assigned_employees && tRes.data.assigned_employees.length > 0) {
@@ -65,7 +61,6 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
       }
     }
     if (pRes.success && pRes.data) setProject(pRes.data);
-    if (tsRes.success && Array.isArray(tsRes.data)) setTimesheets(tsRes.data);
     if (tsRes.success) {
       const logs = Array.isArray(tsRes.data)
         ? tsRes.data
@@ -140,7 +135,7 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
   if (isLoading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '50vh' }}>
-        <LoadingSpinner size="lg" />
+        <LoadingSpinner />
       </div>
     );
   }
@@ -179,15 +174,20 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
 
   return (
     <DetailLayout
+      breadcrumbs={[
+        { label: 'Projects', onClick: () => onNavigate('projects') },
+        { label: project?.project_name || 'Project', onClick: () => onNavigate(`project/workspace/${projectId}`) },
+        { label: task.task_name },
+      ]}
       title={task.task_name}
       subtitle={`Project: ${project?.project_name || 'Loading...'} (${project?.project_code || ''})`}
-      statusBadge={
-        <Badge variant={statusVariant} size="lg">
+      badge={
+        <Badge variant={statusVariant}>
           {task.status.replace('-', ' ').toUpperCase()}
         </Badge>
       }
       onBack={() => onNavigate(`project/workspace/${projectId}`)}
-      actions={
+      extraActions={
         canEditTask ? (
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <Button
@@ -329,7 +329,7 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
           <div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Overall Progress</div>
             <div style={{ marginTop: '0.35rem', minWidth: '120px' }}>
-              <ProgressBar progress={task.progress || 0} size="md" showLabel />
+              <ProgressBar progress={task.progress_percentage || 0} showLabel />
             </div>
           </div>
         </div>
@@ -444,7 +444,7 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
                       </div>
                     </div>
                   </div>
-                  <Badge variant="info" size="sm">Active Staff</Badge>
+                  <Badge variant="info">Active Staff</Badge>
                 </div>
               ))
             ) : task.assigned_employee_name ? (
@@ -507,15 +507,12 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
             <span>Employee Working Hours & Logs ({timesheets.length})</span>
           </h3>
           <Button
-            variant="secondary"
             variant="primary"
             size="sm"
-            onClick={() => onNavigate(`project/workspace/${projectId}/timesheets/new`)}
             onClick={() => setIsLogModalOpen(true)}
             style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}
           >
             <Plus size={14} />
-            <span>Log Time</span>
             <span>Add Work Log</span>
           </Button>
         </div>
@@ -530,7 +527,6 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
               <thead>
                 <tr style={{ borderBottom: '1.5px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
                   <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Date</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Worker</th>
                   <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Worker / Employee</th>
                   <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Regular Hrs</th>
                   <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Overtime Hrs</th>
@@ -541,51 +537,47 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
               </thead>
               <tbody>
                 {timesheets.map((ts, idx) => (
-                  <tr key={ts.id || idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <tr key={ts.id || ts.timesheet_id || idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-primary)', fontWeight: 500 }}>
-                        {ts.date ? new Date(ts.date).toLocaleDateString() : 'N/A'}
-                        {ts.date || ts.log_date ? new Date(ts.date || ts.log_date).toLocaleDateString() : 'N/A'}
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-secondary)' }}>
-                        {ts.worker_name || ts.employee_name || 'N/A'}
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', color: '#38bdf8', fontWeight: 600, textAlign: 'right' }}>
-                        {Number(ts.regular_hours || ts.hours || 0).toFixed(1)} hrs
-                        {Number(ts.regular_hours || ts.working_hours || ts.hours || 0).toFixed(1)} hrs
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', color: '#f59e0b', fontWeight: 600, textAlign: 'right' }}>
-                        {Number(ts.overtime_hours || 0).toFixed(1)} hrs
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
-                        <Badge variant={ts.status === 'approved' ? 'success' : ts.status === 'rejected' ? 'danger' : 'info'}>
-                          {ts.status || 'logged'}
-                        </Badge>
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                        {ts.notes || ts.remarks || '-'}
-                        {ts.notes || ts.remarks || ts.comment || '-'}
-                      </td>
-                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLog(ts.id || ts.timesheet_id)}
-                          title="Delete log"
-                          style={{
-                            background: 'transparent',
-                            border: 'none',
-                            color: '#ef4444',
-                            cursor: 'pointer',
-                            padding: '0.3rem',
-                            borderRadius: '4px',
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </td>
-                    </tr>
+                  <tr key={ts.id || ts.timesheet_id || idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                    <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-primary)', fontWeight: 500 }}>
+                      {ts.date || ts.log_date ? new Date(ts.date || ts.log_date).toLocaleDateString() : 'N/A'}
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-secondary)' }}>
+                      {ts.worker_name || ts.employee_name || 'N/A'}
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', color: '#38bdf8', fontWeight: 600, textAlign: 'right' }}>
+                      {Number(ts.regular_hours || ts.working_hours || ts.hours || 0).toFixed(1)} hrs
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', color: '#f59e0b', fontWeight: 600, textAlign: 'right' }}>
+                      {Number(ts.overtime_hours || 0).toFixed(1)} hrs
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                      <Badge variant={ts.status === 'approved' ? 'success' : ts.status === 'rejected' ? 'danger' : 'info'}>
+                        {ts.status || 'logged'}
+                      </Badge>
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                      {ts.notes || ts.remarks || ts.comment || '-'}
+                    </td>
+                    <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLog(ts.id || ts.timesheet_id)}
+                        title="Delete log"
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#ef4444',
+                          cursor: 'pointer',
+                          padding: '0.3rem',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </td>
+                  </tr>
                 ))}
-                  </tbody>
+              </tbody>
             </table>
           </div>
         )}
@@ -600,18 +592,14 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
         <form onSubmit={handleSaveLog} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-              Select Employee *
+              Employee *
             </label>
-            <select
-              value={logEmployeeId}
-              onChange={(e) => setLogEmployeeId(e.target.value)}
-              required
-              style={{
-                width: '100%',
+            {user?.role_id === 3 ? (
+              <div style={{
                 padding: '0.65rem 0.85rem',
                 borderRadius: '8px',
                 border: '1px solid var(--border-color)',
-                background: 'var(--input-bg)',
+                background: 'var(--border-color)',
                 color: 'var(--text-primary)',
                 fontSize: '0.88rem',
                 fontWeight: 600,
@@ -647,16 +635,18 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
                     </option>
                   ))
                 )}
-              )}
-              {/* Other employees */}
-              <optgroup label="All Employees">
-                {employeesList.map((emp) => (
-                  <option key={`all_${emp.employee_id}`} value={String(emp.employee_id)}>
-                    {emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim()} ({emp.employee_code}) - {emp.role_name || 'Staff'}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+                {/* All employees fallback list */}
+                {employeesList.length > 0 && (
+                  <optgroup label="All Staff">
+                    {employeesList.map((emp: any) => (
+                      <option key={`all_${emp.employee_id}`} value={emp.employee_id}>
+                        {emp.name} ({emp.employee_code || 'EMP'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            )}
           </div>
 
           <FormInput
@@ -708,7 +698,7 @@ export const TaskDetailPage: React.FC<TaskDetailPageProps> = ({
         </form>
       </Modal>
 
-      {/* 5. Site Survey & Inspection Reports (Contextual Reports & Photo Uploads) */}
+      {/* 4. Site Survey & Inspection Reports (Contextual Reports & Photo Uploads) */}
       <div
         style={{
           background: 'var(--bg-card)',

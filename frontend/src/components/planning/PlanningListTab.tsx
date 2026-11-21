@@ -163,7 +163,7 @@ export const PlanningListTab: React.FC<PlanningListTabProps> = ({ onSelect }) =>
                   {/* Budget */}
                   <td style={{ padding: '1rem 1.25rem' }}>
                     <span style={{ fontWeight: 700, color: 'var(--success)' }}>
-                      ₹{Number(plan.total_budget || plan.quotation_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {plan.currency_symbol || plan.currency_code || '₹'} {Number(plan.total_budget || plan.quotation_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </td>
 

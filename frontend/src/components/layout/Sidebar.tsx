@@ -963,14 +963,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          {/* 6. Invoices */}
-          {renderNavButton(
-            'invoices',
-            'Invoices',
-            Receipt,
-            currentPage === 'invoices' || currentPage === 'project/monthly-invoice' || currentPage === 'discipline-invoices' || currentPage === 'receipts',
-            isSuperOrAdmin || isManager
-          )}
 
           {/* 7. Master Menu (Super Admin & Admin Only) */}
           {isSuperOrAdmin && (

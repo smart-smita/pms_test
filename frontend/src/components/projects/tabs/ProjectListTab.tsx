@@ -434,7 +434,7 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
 
                   {/* Budget Amount */}
                   <td style={{ padding: '0.9rem 1rem', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
-                    ₹ {Number(proj.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
+                    {proj.currency_symbol || proj.currency_code || '₹'} {Number(proj.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                   </td>
 
                   {/* Progress */}

@@ -48,6 +48,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
   const [quickLogTargetWbs, setQuickLogTargetWbs] = useState<any>(null);
   const [quickLogForm, setQuickLogForm] = useState({
     task_id: '',
+    employee_ids: [] as string[],
     employee_id: '',
     log_date: getTodayStr(),
     working_hours: '8',
@@ -373,9 +374,11 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
   const handleOpenQuickLog = (wbs: any) => {
     setQuickLogTargetWbs(wbs);
     const wbsTasks = projectTasks.filter(t => t.wbs_id === wbs.id || t.wbs_id === wbs.wbs_id);
+    const defaultEmpId = employees.length > 0 ? String(employees[0].employee_id || employees[0].id) : '';
     setQuickLogForm({
       task_id: wbsTasks.length > 0 ? String(wbsTasks[0].task_id) : '',
-      employee_id: employees.length > 0 ? String(employees[0].employee_id || employees[0].id) : '',
+      employee_id: defaultEmpId,
+      employee_ids: defaultEmpId ? [defaultEmpId] : [],
       log_date: getTodayStr(),
       working_hours: '8',
       comment: `Work on ${wbs.wbs_name}`,
@@ -391,8 +394,12 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
       showError('Please enter valid working hours');
       return;
     }
-    if (!quickLogForm.employee_id) {
-      showError('Please select an employee / worker');
+    const selectedEmps = (quickLogForm.employee_ids && quickLogForm.employee_ids.length > 0)
+      ? quickLogForm.employee_ids
+      : (quickLogForm.employee_id ? [quickLogForm.employee_id] : []);
+
+    if (selectedEmps.length === 0) {
+      showError('Please select at least one employee / worker');
       return;
     }
 
@@ -404,7 +411,8 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
           project_id: Number(selectedProjectId),
           wbs_id: quickLogTargetWbs?.id,
           task_id: quickLogForm.task_id ? Number(quickLogForm.task_id) : null,
-          employee_id: Number(quickLogForm.employee_id),
+          employee_ids: selectedEmps.map(Number),
+          employee_id: Number(selectedEmps[0]),
           log_date: quickLogForm.log_date,
           working_hours: hrs,
           comment: quickLogForm.comment,
@@ -412,7 +420,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
       });
 
       if (res.success) {
-        showSuccess(`Logged ${hrs} hrs for '${quickLogTargetWbs?.wbs_name}' successfully!`);
+        showSuccess(`Logged ${hrs} hrs for ${selectedEmps.length} worker(s) on '${quickLogTargetWbs?.wbs_name}' successfully!`);
         setIsQuickLogModalOpen(false);
         fetchProjectData(Number(selectedProjectId));
       } else {
@@ -1374,27 +1382,121 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'block' }}>
-                  Employee / Worker *
+            {/* Multi-Employee Selector */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0 }}>
+                  Select Employees / Workers *{' '}
+                  <span style={{ color: '#4f46e5', fontWeight: 700 }}>
+                    ({(quickLogForm.employee_ids || []).length} selected)
+                  </span>
                 </label>
-                <select
-                  required
-                  value={quickLogForm.employee_id}
-                  onChange={(e) => setQuickLogForm({ ...quickLogForm, employee_id: e.target.value })}
-                  className="form-input"
-                  style={{ width: '100%' }}
-                >
-                  <option value="">Select Worker</option>
-                  {employees.map((emp) => (
-                    <option key={emp.employee_id || emp.id} value={String(emp.employee_id || emp.id)}>
-                      {emp.name || emp.employee_name} ({emp.designation || 'Staff'})
-                    </option>
-                  ))}
-                </select>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allIds = employees.map(e => String(e.employee_id || e.id));
+                      setQuickLogForm({
+                        ...quickLogForm,
+                        employee_ids: allIds,
+                        employee_id: allIds[0] || '',
+                      });
+                    }}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#4f46e5',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    Select All
+                  </button>
+                  <span style={{ color: 'var(--border-color)' }}>|</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickLogForm({
+                        ...quickLogForm,
+                        employee_ids: [],
+                        employee_id: '',
+                      });
+                    }}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
+              <div
+                style={{
+                  maxHeight: '160px',
+                  overflowY: 'auto',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '8px',
+                  padding: '0.4rem',
+                  background: 'var(--bg-card)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.3rem',
+                }}
+              >
+                {employees.map((emp) => {
+                  const empIdStr = String(emp.employee_id || emp.id);
+                  const isChecked = (quickLogForm.employee_ids || []).includes(empIdStr);
+                  return (
+                    <label
+                      key={empIdStr}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        padding: '0.35rem 0.5rem',
+                        borderRadius: '6px',
+                        background: isChecked ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem',
+                        transition: 'background 0.15s ease',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          const current = quickLogForm.employee_ids || [];
+                          const updated = e.target.checked
+                            ? [...current, empIdStr]
+                            : current.filter(id => id !== empIdStr);
+                          setQuickLogForm({
+                            ...quickLogForm,
+                            employee_ids: updated,
+                            employee_id: updated[0] || '',
+                          });
+                        }}
+                      />
+                      <span style={{ fontWeight: isChecked ? 600 : 400, color: isChecked ? '#4f46e5' : 'var(--text-primary)' }}>
+                        {emp.name || emp.employee_name}
+                      </span>
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+                        {emp.designation || 'Staff'}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
 
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
               <div>
                 <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'block' }}>
                   Log Date *
@@ -1408,24 +1510,24 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
                   style={{ width: '100%' }}
                 />
               </div>
-            </div>
 
-            <div>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'block' }}>
-                Working Hours (hrs) *
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min="0.5"
-                max="24"
-                required
-                value={quickLogForm.working_hours}
-                onChange={(e) => setQuickLogForm({ ...quickLogForm, working_hours: e.target.value })}
-                className="form-input"
-                placeholder="e.g. 8.0"
-                style={{ width: '100%', fontSize: '1rem', fontWeight: 700 }}
-              />
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'block' }}>
+                  Working Hours (hrs per person) *
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="24"
+                  required
+                  value={quickLogForm.working_hours}
+                  onChange={(e) => setQuickLogForm({ ...quickLogForm, working_hours: e.target.value })}
+                  className="form-input"
+                  placeholder="e.g. 8.0"
+                  style={{ width: '100%', fontSize: '1rem', fontWeight: 700 }}
+                />
+              </div>
             </div>
 
             <div>

@@ -16,6 +16,9 @@ export class PlanningRepository {
         q.quotation_date,
         q.quotation_type,
         q.total_amount AS quotation_total,
+        q.currency_id,
+        COALESCE(cur.currency_code, 'AED') AS currency_code,
+        COALESCE(cur.symbol, 'AED') AS currency_symbol,
         c.customer_name,
         c.customer_code,
         pt.type_name AS project_type_name,
@@ -28,6 +31,7 @@ export class PlanningRepository {
         (SELECT COUNT(*) FROM planning_tasks pt JOIN planning_wbs pw ON pt.planning_wbs_id = pw.id WHERE pw.planning_id = p.id) AS tasks_count
       FROM planning p
       JOIN quotations q ON p.quotation_id = q.quotation_id
+      LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
       LEFT JOIN customers c ON p.customer_id = c.customer_id
       LEFT JOIN project_types pt ON p.project_type_id = pt.type_id
       LEFT JOIN projects pr ON p.project_id = pr.project_id
@@ -68,6 +72,9 @@ export class PlanningRepository {
         q.quotation_date,
         q.quotation_type,
         q.total_amount AS quotation_total,
+        q.currency_id,
+        COALESCE(cur.currency_code, 'AED') AS currency_code,
+        COALESCE(cur.symbol, 'AED') AS currency_symbol,
         q.subtotal_amount AS quotation_subtotal,
         q.discount_amount AS quotation_discount,
         q.tax_amount AS quotation_tax_amount,
@@ -92,6 +99,7 @@ export class PlanningRepository {
         e3.name AS submitted_by_name
       FROM planning p
       JOIN quotations q ON p.quotation_id = q.quotation_id
+      LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
       LEFT JOIN customers c ON p.customer_id = c.customer_id
       LEFT JOIN project_types pt ON p.project_type_id = pt.type_id
       LEFT JOIN projects pr ON p.project_id = pr.project_id
@@ -429,8 +437,8 @@ export class PlanningRepository {
             qd.start_date || quotation.start_date || null,
             qd.end_date || quotation.end_date || null,
             taskDuration,
-            qd.labour_hours || 40.00,
-            qd.labour_cost || (wbsType === 'labour' ? qd.amount : 0),
+            qd.labour_hours || (wbsType === 'labour' ? qd.quantity : (wbsType === 'discipline' ? 100.00 : 40.00)),
+            qd.labour_cost || (wbsType === 'labour' ? qd.amount : (wbsType === 'discipline' ? qd.amount : 0)),
             qd.material_cost || (wbsType === 'material' ? qd.amount : 0),
           ]
         );
@@ -1142,6 +1150,8 @@ export class PlanningRepository {
              budget_amount = ?,
              project_type_id = COALESCE(?, project_type_id),
              planning_id = ?,
+             currency_id = COALESCE(?, currency_id),
+             exchange_rate = COALESCE(?, exchange_rate),
              terms_conditions = COALESCE(?, terms_conditions)
            WHERE project_id = ?`,
           [
@@ -1150,6 +1160,8 @@ export class PlanningRepository {
             planning.total_budget,
             planning.project_type_id,
             id,
+            quotation?.currency_id || planning.currency_id || null,
+            quotation?.exchange_rate || planning.exchange_rate || 1.0,
             planning.terms_conditions,
             projectId
           ]
@@ -1359,6 +1371,24 @@ export class PlanningRepository {
       for (const pt of pTasksRows) {
         const targetProjWbsId = wbsMapping.get(pt.plan_wbs_id) || null;
 
+        // Fetch matched Project WBS to get planned hours and budget if task has 0
+        let matchedWbsBudget = 0;
+        let matchedWbsHours = 0;
+        if (targetProjWbsId) {
+          const [pwMatch]: any = await connection.query(
+            `SELECT budget_amount, total_hours, rate FROM project_wbs WHERE id = ?`,
+            [targetProjWbsId]
+          );
+          if (pwMatch.length > 0) {
+            matchedWbsBudget = Number(pwMatch[0].budget_amount || 0);
+            matchedWbsHours = Number(pwMatch[0].total_hours || 0);
+          }
+        }
+
+        const taskHours = Number(pt.planned_hours || matchedWbsHours || 40);
+        const taskLabourCost = Number(pt.planned_labour_cost || (matchedWbsBudget > 0 ? matchedWbsBudget : 0));
+        const taskBudget = Number(pt.budget_amount || (taskLabourCost + Number(pt.planned_material_cost || 0) + Number(pt.planned_other_cost || 0)) || matchedWbsBudget || 0);
+
         // Check if task already exists
         const [existingTasks]: any = await connection.query(
           `SELECT task_id FROM tasks 
@@ -1379,6 +1409,7 @@ export class PlanningRepository {
                start_date = COALESCE(?, start_date),
                target_date = COALESCE(?, target_date),
                estimated_hours = ?,
+               budget_amount = ?,
                priority = ?,
                planned_labour_cost = ?,
                planned_material_cost = ?,
@@ -1387,9 +1418,10 @@ export class PlanningRepository {
              WHERE task_id = ?`,
             [
               targetProjWbsId, pt.task_name, pt.description,
-              pt.start_date, pt.end_date, pt.planned_hours,
+              pt.start_date, pt.end_date, taskHours,
+              taskBudget,
               pt.priority || 'medium',
-              pt.planned_labour_cost, pt.planned_material_cost, pt.planned_other_cost,
+              taskLabourCost, pt.planned_material_cost, pt.planned_other_cost,
               pt.id,
               finalTaskId
             ]
@@ -1398,14 +1430,14 @@ export class PlanningRepository {
           const [newTaskRes]: any = await connection.query(
             `INSERT INTO tasks (
                project_id, wbs_id, task_name, description, start_date, target_date,
-               estimated_hours, priority, planned_labour_cost, planned_material_cost,
+               estimated_hours, budget_amount, priority, planned_labour_cost, planned_material_cost,
                planned_other_cost, planning_task_id, status
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             [
               projectId, targetProjWbsId, pt.task_name, pt.description,
-              pt.start_date, pt.end_date, pt.planned_hours,
+              pt.start_date, pt.end_date, taskHours, taskBudget,
               pt.priority || 'medium',
-              pt.planned_labour_cost, pt.planned_material_cost, pt.planned_other_cost,
+              taskLabourCost, pt.planned_material_cost, pt.planned_other_cost,
               pt.id
             ]
           );

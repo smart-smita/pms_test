@@ -46,6 +46,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
     moduleFilter === 'discipline' ||
     clientModuleConfiguration === 'discipline_only';
 
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
+
   const [expandedWbs, setExpandedWbs] = useState<Record<number, boolean>>({});
   const [editingWbsId, setEditingWbsId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<any>({});
@@ -270,7 +272,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
             Total Discipline Budget
           </div>
           <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--success)', marginTop: '0.25rem' }}>
-            ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            {curSym} {totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
             Matches quotation subtotal basis
@@ -436,16 +438,16 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                           {wbs.planned_quantity || 1} {wbs.unit || 'Nos'}
                         </td>
                         <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                          ₹{Number(wbs.rate || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {curSym} {Number(wbs.rate || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
                       </>
                     ) : (
                       <>
                         <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                          ₹{Number(wbs.planned_labour_cost || 0).toLocaleString()}
+                          {curSym} {Number(wbs.planned_labour_cost || 0).toLocaleString()}
                         </td>
                         <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                          ₹{Number(wbs.planned_material_cost || 0).toLocaleString()}
+                          {curSym} {Number(wbs.planned_material_cost || 0).toLocaleString()}
                         </td>
                       </>
                     )}
@@ -462,7 +464,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                         />
                       ) : (
                         <span style={{ fontWeight: 700, color: 'var(--success)' }}>
-                          ₹{Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {curSym} {Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                       )}
                     </td>
@@ -538,13 +540,13 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                           {/* Child Labour & Materials summary */}
                           {isDisciplineOnly ? (
                             <div style={{ display: 'flex', gap: '2rem', fontSize: '0.8rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.5rem' }}>
-                              <span>Rate: <strong>₹{Number(wbs.rate || 0).toLocaleString()} / {wbs.unit || 'Nos'}</strong></span>
-                              <span>Discipline Scope Budget: <strong style={{ color: 'var(--success)' }}>₹{Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></span>
+                              <span>Rate: <strong>{curSym} {Number(wbs.rate || 0).toLocaleString()} / {wbs.unit || 'Nos'}</strong></span>
+                              <span>Discipline Scope Budget: <strong style={{ color: 'var(--success)' }}>{curSym} {Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></span>
                             </div>
                           ) : (
                             <div style={{ display: 'flex', gap: '2rem', fontSize: '0.8rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.5rem' }}>
-                              <span>Labour items: <strong>{childLabour.length}</strong> (Planned: ₹{childLabour.reduce((sum: number, l: any) => sum + Number(l.amount || 0), 0).toLocaleString()})</span>
-                              <span>Material items: <strong>{childMaterials.length}</strong> (Planned: ₹{childMaterials.reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0).toLocaleString()})</span>
+                              <span>Labour items: <strong>{childLabour.length}</strong> (Planned: {curSym} {childLabour.reduce((sum: number, l: any) => sum + Number(l.amount || 0), 0).toLocaleString()})</span>
+                              <span>Material items: <strong>{childMaterials.length}</strong> (Planned: {curSym} {childMaterials.reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0).toLocaleString()})</span>
                             </div>
                           )}
                         </div>
@@ -576,7 +578,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                     Discipline Net Subtotal:
                   </td>
                   <td style={{ padding: '0.85rem 1rem', color: 'var(--success)', fontSize: '0.98rem' }}>
-                    ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
                 </>
               ) : (
@@ -585,7 +587,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                     Total Budget:
                   </td>
                   <td style={{ padding: '0.85rem 1rem', color: 'var(--success)', fontSize: '0.98rem' }}>
-                    ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
                 </>
               )}
@@ -709,7 +711,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 />
               </div>
               <div>
-                <label className="form-label">Unit Rate (₹)</label>
+                <label className="form-label">Unit Rate ({curSym})</label>
                 <input
                   type="number"
                   min="0"
@@ -727,7 +729,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
           )}
 
           <div>
-            <label className="form-label">Discipline Budget Amount (₹)</label>
+            <label className="form-label">Discipline Budget Amount ({curSym})</label>
             <input
               type="number"
               min="0"
@@ -803,7 +805,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Labour Cost (₹)</label>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Labour Cost ({curSym})</label>
                     <input
                       type="number"
                       min="0"
@@ -821,7 +823,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               )}
               {(editForm.wbs_type === 'material' || editForm.wbs_type === 'both') && (
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Material Cost (₹)</label>
+                  <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Material Cost ({curSym})</label>
                   <input
                     type="number"
                     min="0"
@@ -909,7 +911,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 />
               </div>
               <div>
-                <label className="form-label">Unit Rate (₹)</label>
+                <label className="form-label">Unit Rate ({curSym})</label>
                 <input
                   type="number"
                   min="0"
@@ -927,7 +929,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
           )}
 
           <div>
-            <label className="form-label">Discipline Budget Amount (₹)</label>
+            <label className="form-label">Discipline Budget Amount ({curSym})</label>
             <input
               type="number"
               min="0"

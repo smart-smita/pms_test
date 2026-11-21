@@ -57,6 +57,8 @@ interface Invoice {
   slab_id?: number | null;
   slab_name?: string;
   milestone_name?: string;
+  currency_code?: string;
+  currency_symbol?: string;
   invoice_date: string;
   due_date: string;
   subtotal_amount: number;
@@ -124,14 +126,20 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
   });
   const [isSubmittingReceipt, setIsSubmittingReceipt] = useState(false);
 
+  // Active currency resolution
+  const currencySymbol = projectInfo?.currency_symbol || 
+    (projectInfo?.currency_code ? projectInfo.currency_code : null) || 
+    (invoices[0]?.currency_symbol || invoices[0]?.currency_code) || 
+    'AED';
+  const currencyCode = projectInfo?.currency_code || invoices[0]?.currency_code || 'AED';
+
   // Format currency helper
   const formatCurrency = (val: number | string | undefined | null) => {
     const num = Number(val || 0);
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
+    return `${currencySymbol} ${num.toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(num);
+    })}`;
   };
 
   // 1. Fetch All Slabs, Invoices, Receipts, Demands & Project Info
@@ -295,7 +303,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
       `"Total Received:","${metrics.totalReceived}"`,
       `"Net Outstanding:","${metrics.totalOutstanding}"`,
       ``,
-      `"Date","Transaction Type","Reference / Voucher #","Particulars","Debit / Invoiced (INR)","Credit / Paid (INR)","Running Balance (INR)","Status"`,
+      `"Date","Transaction Type","Reference / Voucher #","Particulars","Debit / Invoiced (${currencyCode})","Credit / Paid (${currencyCode})","Running Balance (${currencyCode})","Status"`,
       ...rows.map((r) =>
         `"${r.date}","${r.type}","${r.ref}","${(r.particulars || '').replace(/"/g, '""')}","${r.debit.toFixed(2)}","${r.credit.toFixed(2)}","${r.balance.toFixed(2)}","${r.status}"`
       ),
@@ -369,7 +377,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
       if (res.success) {
         showSuccess(
           receiptTargetInvoice
-            ? `Payment of ₹${amt.toLocaleString('en-IN')} credited directly to ${receiptTargetInvoice.invoice_number} successfully!`
+            ? `Payment of ${currencySymbol} ${amt.toLocaleString('en-IN')} credited directly to ${receiptTargetInvoice.invoice_number} successfully!`
             : 'Payment receipt recorded and allocated to project invoices successfully'
         );
         setIsReceiptModalOpen(false);
@@ -734,237 +742,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
         </div>
       </div>
 
-      {/* ── 1. DISCIPLINE DEMANDS & CERTIFIED PHOTOGRAPHIC REPORTS ── */}
-      <div className="glass-card" style={{ padding: '1.25rem 1.5rem', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-          <div>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <FileSpreadsheet size={18} color="#2563eb" />
-              Discipline Demands & Certified Site Survey Reports ({demands.length} Demands)
-            </h3>
-            <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
-              Option 1: Payment Demand Note with Unit Breakdown (Paid, Now Pay, Pending). Option 2: Completed Work with Photographic Survey Reports.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setIsReceiptDemandModalOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.8rem',
-                borderRadius: '6px',
-                border: '1px solid #2563eb',
-                background: 'rgba(37, 99, 235, 0.08)',
-                color: '#2563eb',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <Plus size={13} />
-              <span>+ Generate Demand Receipt (Option 1)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsSurveyDemandModalOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.8rem',
-                borderRadius: '6px',
-                border: 'none',
-                background: '#4f46e5',
-                color: '#ffffff',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <Camera size={13} />
-              <span>+ Demand with Site Survey (Option 2)</span>
-            </button>
-          </div>
-        </div>
-
-        {demands.length === 0 ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-            <FileSpreadsheet size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.4 }} />
-            <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>No Demands Created Yet for this Project</div>
-            <p style={{ fontSize: '0.75rem', margin: '0.25rem 0 0.85rem' }}>
-              Create an installment Demand Receipt Note (Option 1) or record completed work with photographic survey report (Option 2).
-            </p>
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Demand #</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Type</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Unit / Scope Details</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Grand Total</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Paid</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#2563eb' }}>Now Pay (Due)</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#b91c1c' }}>Pending</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'center' }}>Status</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {demands.map((d) => (
-                  <tr key={d.demand_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '0.6rem 0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {d.demand_number}
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 400 }}>
-                        {d.created_at ? new Date(d.created_at).toLocaleDateString('en-IN') : ''}
-                      </div>
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem' }}>
-                      {d.demand_type === 'receipt_demand' ? (
-                        <span style={{ fontSize: '0.72rem', background: '#eff6ff', color: '#2563eb', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                          <FileText size={11} /> Note (Opt 1)
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '0.72rem', background: 'rgba(79, 70, 229, 0.1)', color: '#4f46e5', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                          <Camera size={11} /> Survey (Opt 2)
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem' }}>
-                      {d.unit_number ? (
-                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {d.unit_number} (Floor: {d.floor_number || '-'}, {d.carpet_area_sqft || '-'} sq.ft)
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)' }}>
-                          {d.work_description || `${d.items?.length || 0} scope items`}
-                        </div>
-                      )}
-                      {d.report_number && (
-                        <div style={{ fontSize: '0.7rem', color: '#6366f1' }}>
-                          Report: {d.report_number}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 700 }}>
-                      {formatCurrency(d.grand_total)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: '#0f766e', fontWeight: 600 }}>
-                      {formatCurrency(d.previously_paid_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 800, color: '#1d4ed8' }}>
-                      {formatCurrency(d.now_pay_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
-                      {formatCurrency(d.pending_balance_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'center' }}>
-                      <span
-                        style={{
-                          padding: '0.15rem 0.45rem',
-                          borderRadius: '8px',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          background: d.status === 'paid' ? 'rgba(16, 185, 129, 0.12)' : (d.status === 'invoiced' ? 'rgba(59, 130, 246, 0.12)' : 'rgba(100, 116, 139, 0.12)'),
-                          color: d.status === 'paid' ? '#10b981' : (d.status === 'invoiced' ? '#2563eb' : '#64748b'),
-                          textTransform: 'capitalize',
-                        }}
-                      >
-                        {d.status?.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                        
-                        <a
-                          href={`/api/v1/demands/${d.demand_id}/pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-outline"
-                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                          title="Download Demand Note / Receipt PDF"
-                        >
-                          <Download size={11} color="#2563eb" /> Demand PDF
-                        </a>
-
-                        {d.survey_id && (
-                          <a
-                            href={`/api/v1/demands/${d.demand_id}/survey-pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                            title="Download Photographic Site Survey Report PDF"
-                          >
-                            <Camera size={11} color="#6366f1" /> Survey PDF
-                          </a>
-                        )}
-
-                        {!d.invoice_id && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await apiRequest<any>(`/demands/${d.demand_id}/generate-invoice`, { method: 'POST' });
-                                if (res.success) {
-                                  showSuccess('Invoice auto-generated for demand');
-                                  fetchData(false);
-                                }
-                              } catch (err: any) {
-                                showError(err.message || 'Failed to generate invoice');
-                              }
-                            }}
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: '#10b981', borderColor: '#10b981' }}
-                            title="Generate Customer Tax Invoice"
-                          >
-                            <FileText size={11} /> Auto-Invoice
-                          </button>
-                        )}
-
-                        {d.invoice_id && (
-                          <a
-                            href={`/api/v1/invoices/${d.invoice_id}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                            title={`Download Invoice #${d.invoice_number} PDF`}
-                          >
-                            <FileText size={11} color="#10b981" /> Inv PDF
-                          </a>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDemandForEmail(d);
-                            setIsEmailDemandModalOpen(true);
-                          }}
-                          className="btn btn-outline"
-                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                          title="Dispatch Email with attached Demand, Survey & Invoice"
-                        >
-                          <Mail size={11} color="#f59e0b" /> Email
-                        </button>
-
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* ── 2. TURNKEY MILESTONE SLABS PROGRESSION ── */}
+      {/* ── 1. TURNKEY PAYMENT MILESTONES & AUTO-INVOICING PROGRESS ── */}
       <div className="glass-card" style={{ padding: '1.25rem 1.5rem', borderRadius: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
           <div>
@@ -1094,7 +872,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700 }}>Date & Due</th>
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Subtotal</th>
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Tax Amount</th>
-                  <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Total (₹)</th>
+                  <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Total ({currencySymbol})</th>
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Paid</th>
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Balance</th>
                   <th style={{ padding: '0.75rem 0.85rem', fontWeight: 700, textAlign: 'center' }}>Status</th>
@@ -1409,6 +1187,236 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
         )}
       </div>
 
+      {/* ── 4. DISCIPLINE DEMANDS & CERTIFIED SITE SURVEY REPORTS ── */}
+      <div className="glass-card" style={{ padding: '1.25rem 1.5rem', borderRadius: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <FileSpreadsheet size={18} color="#2563eb" />
+              Discipline Demands & Certified Site Survey Reports ({demands.length} Demands)
+            </h3>
+            <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
+              Option 1: Payment Demand Note with Unit Breakdown (Paid, Now Pay, Pending). Option 2: Completed Work with Photographic Survey Reports.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setIsReceiptDemandModalOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.45rem 0.8rem',
+                borderRadius: '6px',
+                border: '1px solid #2563eb',
+                background: 'rgba(37, 99, 235, 0.08)',
+                color: '#2563eb',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={13} />
+              <span>+ Generate Demand Receipt (Option 1)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSurveyDemandModalOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.45rem 0.8rem',
+                borderRadius: '6px',
+                border: 'none',
+                background: '#4f46e5',
+                color: '#ffffff',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Camera size={13} />
+              <span>+ Demand with Site Survey (Option 2)</span>
+            </button>
+          </div>
+        </div>
+
+        {demands.length === 0 ? (
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+            <FileSpreadsheet size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.4 }} />
+            <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>No Demands Created Yet for this Project</div>
+            <p style={{ fontSize: '0.75rem', margin: '0.25rem 0 0.85rem' }}>
+              Create an installment Demand Receipt Note (Option 1) or record completed work with photographic survey report (Option 2).
+            </p>
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
+              <thead>
+                <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Demand #</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Type</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Unit / Scope Details</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Grand Total</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Paid</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#2563eb' }}>Now Pay (Due)</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#b91c1c' }}>Pending</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'center' }}>Status</th>
+                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {demands.map((d) => (
+                  <tr key={d.demand_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                    <td style={{ padding: '0.6rem 0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {d.demand_number}
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 400 }}>
+                        {d.created_at ? new Date(d.created_at).toLocaleDateString('en-IN') : ''}
+                      </div>
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem' }}>
+                      {d.demand_type === 'receipt_demand' ? (
+                        <span style={{ fontSize: '0.72rem', background: '#eff6ff', color: '#2563eb', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                          <FileText size={11} /> Note (Opt 1)
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.72rem', background: 'rgba(79, 70, 229, 0.1)', color: '#4f46e5', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                          <Camera size={11} /> Survey (Opt 2)
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem' }}>
+                      {d.unit_number ? (
+                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {d.unit_number} (Floor: {d.floor_number || '-'}, {d.carpet_area_sqft || '-'} sq.ft)
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)' }}>
+                          {d.work_description || `${d.items?.length || 0} scope items`}
+                        </div>
+                      )}
+                      {d.report_number && (
+                        <div style={{ fontSize: '0.7rem', color: '#6366f1' }}>
+                          Report: {d.report_number}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 700 }}>
+                      {formatCurrency(d.grand_total)}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: '#0f766e', fontWeight: 600 }}>
+                      {formatCurrency(d.previously_paid_amount)}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 800, color: '#1d4ed8' }}>
+                      {formatCurrency(d.now_pay_amount)}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
+                      {formatCurrency(d.pending_balance_amount)}
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'center' }}>
+                      <span
+                        style={{
+                          padding: '0.15rem 0.45rem',
+                          borderRadius: '8px',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          background: d.status === 'paid' ? 'rgba(16, 185, 129, 0.12)' : (d.status === 'invoiced' ? 'rgba(59, 130, 246, 0.12)' : 'rgba(100, 116, 139, 0.12)'),
+                          color: d.status === 'paid' ? '#10b981' : (d.status === 'invoiced' ? '#2563eb' : '#64748b'),
+                          textTransform: 'capitalize',
+                        }}
+                      >
+                        {d.status?.replace('_', ' ')}
+                      </span>
+                    </td>
+                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right' }}>
+                      <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        
+                        <a
+                          href={`/api/v1/demands/${d.demand_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-outline"
+                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                          title="Download Demand Note / Receipt PDF"
+                        >
+                          <Download size={11} color="#2563eb" /> Demand PDF
+                        </a>
+
+                        {d.survey_id && (
+                          <a
+                            href={`/api/v1/demands/${d.demand_id}/survey-pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-outline"
+                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                            title="Download Photographic Site Survey Report PDF"
+                          >
+                            <Camera size={11} color="#6366f1" /> Survey PDF
+                          </a>
+                        )}
+
+                        {!d.invoice_id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await apiRequest<any>(`/demands/${d.demand_id}/generate-invoice`, { method: 'POST' });
+                                if (res.success) {
+                                  showSuccess('Invoice auto-generated for demand');
+                                  fetchData(false);
+                                }
+                              } catch (err: any) {
+                                showError(err.message || 'Failed to generate invoice');
+                              }
+                            }}
+                            className="btn btn-outline"
+                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: '#10b981', borderColor: '#10b981' }}
+                            title="Generate Customer Tax Invoice"
+                          >
+                            <FileText size={11} /> Auto-Invoice
+                          </button>
+                        )}
+
+                        {d.invoice_id && (
+                          <a
+                            href={`/api/v1/invoices/${d.invoice_id}/pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-outline"
+                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                            title={`Download Invoice #${d.invoice_number} PDF`}
+                          >
+                            <FileText size={11} color="#10b981" /> Inv PDF
+                          </a>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedDemandForEmail(d);
+                            setIsEmailDemandModalOpen(true);
+                          }}
+                          className="btn btn-outline"
+                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                          title="Dispatch Email with attached Demand, Survey & Invoice"
+                        >
+                          <Mail size={11} color="#f59e0b" /> Email
+                        </button>
+
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* ── MODAL 1: VIEW INVOICE FULL DETAILS ── */}
       {isViewModalOpen && selectedInvoice && (
         <Modal
@@ -1492,8 +1500,8 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                       <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>#</th>
                       <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Description</th>
                       <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Qty</th>
-                      <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Rate (₹)</th>
-                      <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Amount (₹)</th>
+                      <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Rate ({currencySymbol})</th>
+                      <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Amount ({currencySymbol})</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1602,7 +1610,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
               </Button>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <a
-                  href={`/api/v1/invoices/${selectedInvoice.invoice_id}/pdf`}
+                  href={`/api/v1/invoices/${selectedInvoice.invoice_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn btn-secondary"
@@ -1720,7 +1728,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
 
             <div>
               <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'block' }}>
-                Payment Amount Received (₹) *
+                Payment Amount Received ({currencySymbol}) *
               </label>
               <input
                 type="number"
@@ -1833,6 +1841,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
           customerId={projectInfo?.customer_id || 1}
           projectName={projectInfo?.project_name || 'Project'}
           customerName={projectInfo?.client_name || projectInfo?.customer_name || 'Client'}
+          currencySymbol={currencySymbol}
           onSuccess={() => fetchData(false)}
         />
       )}
@@ -1845,6 +1854,9 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
           customerId={projectInfo?.customer_id || 1}
           projectName={projectInfo?.project_name || 'Project'}
           customerName={projectInfo?.client_name || projectInfo?.customer_name || 'Client'}
+          currencySymbol={currencySymbol}
+          taxPercentage={projectInfo?.tax_percentage !== undefined ? Number(projectInfo.tax_percentage) : undefined}
+          taxName={projectInfo?.tax_name || projectInfo?.tax_type || 'VAT'}
           onSuccess={() => fetchData(false)}
         />
       )}

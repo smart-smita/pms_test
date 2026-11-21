@@ -13,6 +13,9 @@ interface DemandSurveyModalProps {
   quotationId?: number;
   projectName?: string;
   customerName?: string;
+  currencySymbol?: string;
+  taxPercentage?: number;
+  taxName?: string;
   onSuccess: (demand: any) => void;
 }
 
@@ -24,6 +27,9 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
   quotationId = 1,
   projectName = 'Project',
   customerName = 'Customer',
+  currencySymbol = 'AED',
+  taxPercentage: propTaxPercentage,
+  taxName: propTaxName,
   onSuccess,
 }) => {
   const [isLoadingTasks, setIsLoadingTasks] = useState(false);
@@ -53,7 +59,8 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
   const [locationDetails, setLocationDetails] = useState('Tower A - 9th Floor Zone 2');
   const [observations, setObservations] = useState('Completed RCC column casting and shuttering verified with plumb-line & slump test compliance.');
   const [workDescription, setWorkDescription] = useState('Turnkey Discipline Scope Completion & Verification');
-  const [taxPercentage, setTaxPercentage] = useState(18);
+  const [taxPercentage, setTaxPercentage] = useState<number>(propTaxPercentage !== undefined ? propTaxPercentage : 5);
+  const [taxName, setTaxName] = useState<string>(propTaxName || 'VAT');
 
   // Photos for Create New mode
   const [photos, setPhotos] = useState<Array<{ photo_name: string; file_path: string; caption: string }>>([
@@ -129,6 +136,20 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
           setSurveyMode('create_new');
         })
         .finally(() => setIsLoadingSurveys(false));
+
+      // Dynamically fetch project quotation tax settings if not passed via props
+      if (propTaxPercentage === undefined) {
+        apiRequest<any>(`/projects/${projectId}`).then((res) => {
+          if (res.success && res.data) {
+            if (res.data.tax_percentage !== undefined && res.data.tax_percentage !== null) {
+              setTaxPercentage(Number(res.data.tax_percentage));
+            }
+            if (res.data.tax_name || res.data.tax_type) {
+              setTaxName(res.data.tax_name || res.data.tax_type);
+            }
+          }
+        }).catch(() => {});
+      }
     }
   }, [isOpen, projectId]);
 
@@ -182,7 +203,7 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
   const grandTotal = basicSubtotal + gstTax;
 
   const formatCurr = (v: number) =>
-    `₹ ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    `${currencySymbol} ${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   const selectedSurveyDetails = existingSurveys.find((s) => String(s.survey_id) === String(selectedExistingSurveyId));
 
@@ -209,6 +230,7 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
         work_description: workDescription,
         remarks: observations,
         tax_percentage: taxPercentage,
+        tax_name: taxName,
         allow_duplicate: allowDuplicate,
         items: activeItems.map((it) => ({
           task_id: it.task_id || null,
@@ -296,8 +318,8 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
                 <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}>Completion Date</th>
                 <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}>Unit</th>
                 <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, width: '130px', textAlign: 'right' }}>Actual Completed Qty</th>
-                <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Approved Rate (₹)</th>
-                <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Total Cost (₹)</th>
+                <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Approved Rate ({currencySymbol})</th>
+                <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Total Cost ({currencySymbol})</th>
               </tr>
             </thead>
             <tbody>
@@ -382,7 +404,7 @@ export const DemandSurveyModal: React.FC<DemandSurveyModalProps> = ({
                 <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{formatCurr(basicSubtotal)}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                <span>Applicable GST ({taxPercentage}%):</span>
+                <span>Applicable {taxName} ({taxPercentage}%):</span>
                 <span>{formatCurr(gstTax)}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.35rem', fontWeight: 800, fontSize: '0.95rem', color: '#4f46e5' }}>

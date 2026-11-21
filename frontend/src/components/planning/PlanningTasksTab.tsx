@@ -43,6 +43,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     moduleFilter === 'discipline' ||
     clientModuleConfiguration === 'discipline_only';
 
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
+
   const [selectedWbsFilter, setSelectedWbsFilter] = useState<string>('all');
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<any>({});
@@ -330,10 +332,10 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
             Tasks Execution Budget
           </div>
           <div style={{ fontSize: '1.4rem', fontWeight: 800, color: isBudgetBalanced ? 'var(--success)' : 'var(--warning)', marginTop: '0.25rem' }}>
-            ₹{totalTasksBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            {curSym} {totalTasksBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-            Discipline Budget: ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            Discipline Budget: {curSym} {totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
         </div>
 
@@ -348,7 +350,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               </span>
             ) : (
               <span style={{ color: '#d97706' }}>
-                Delta: ₹{budgetVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                Delta: {curSym} {budgetVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </span>
             )}
           </div>
@@ -561,7 +563,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                         />
                       ) : (
                         <span style={{ fontWeight: 600, color: 'var(--success)' }}>
-                          ₹{Number(task.planned_labour_cost || task.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {curSym} {Number(task.planned_labour_cost || task.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                       )}
                     </td>
@@ -578,7 +580,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                             style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
                           />
                         ) : (
-                          `₹${Number(task.planned_labour_cost || 0).toLocaleString()}`
+                          `${curSym} ${Number(task.planned_labour_cost || 0).toLocaleString()}`
                         )}
                       </td>
 
@@ -593,7 +595,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                             style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
                           />
                         ) : (
-                          `₹${Number(task.planned_material_cost || 0).toLocaleString()}`
+                          `${curSym} ${Number(task.planned_material_cost || 0).toLocaleString()}`
                         )}
                       </td>
                     </>
@@ -651,15 +653,15 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               </td>
               {isDisciplineOnly ? (
                 <td style={{ padding: '0.85rem 1rem', color: isBudgetBalanced ? 'var(--success)' : 'var(--warning)', fontSize: '0.98rem' }}>
-                  ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.budget_amount ?? (t.planned_labour_cost || 0)), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {curSym} {filteredTasks.reduce((s: number, t: any) => s + Number(t.budget_amount ?? (t.planned_labour_cost || 0)), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </td>
               ) : (
                 <>
                   <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                    ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_labour_cost || 0), 0).toLocaleString()}
+                    {curSym} {filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_labour_cost || 0), 0).toLocaleString()}
                   </td>
                   <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                    ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_material_cost || 0), 0).toLocaleString()}
+                    {curSym} {filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_material_cost || 0), 0).toLocaleString()}
                   </td>
                 </>
               )}
@@ -683,7 +685,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 const b = Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
                 return (
                   <option key={w.id} value={w.id}>
-                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: ₹{b.toLocaleString()}
+                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: {curSym} {b.toLocaleString()}
                   </option>
                 );
               })}
@@ -693,7 +695,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               const parentBudget = Number(selectedParent?.budget_amount || (Number(selectedParent?.planned_quantity || 1) * Number(selectedParent?.rate || 0)) || 0);
               return (
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.3rem' }}>
-                  Discipline Total Budget: <strong style={{ color: 'var(--accent-primary)' }}>₹{parentBudget.toLocaleString()}</strong>. Task budget auto-populated below.
+                  Discipline Total Budget: <strong style={{ color: 'var(--accent-primary)' }}>{curSym} {parentBudget.toLocaleString()}</strong>. Task budget auto-populated below.
                 </div>
               );
             })()}
@@ -800,7 +802,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
 
             {isDisciplineOnly ? (
               <div>
-                <label className="form-label">Task Budget / Cost (₹) *</label>
+                <label className="form-label">Task Budget / Cost ({curSym}) *</label>
                 <input
                   type="number"
                   min="0"
@@ -814,7 +816,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
             ) : (
               <>
                 <div>
-                  <label className="form-label">Labour Cost (₹)</label>
+                  <label className="form-label">Labour Cost ({curSym})</label>
                   <input
                     type="number"
                     min="0"
@@ -825,7 +827,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="form-label">Material Cost (₹)</label>
+                  <label className="form-label">Material Cost ({curSym})</label>
                   <input
                     type="number"
                     min="0"
@@ -875,7 +877,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 const b = Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
                 return (
                   <option key={w.id} value={w.id}>
-                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: ₹{b.toLocaleString()}
+                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: {curSym} {b.toLocaleString()}
                   </option>
                 );
               })}
@@ -975,7 +977,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
 
             {isDisciplineOnly ? (
               <div>
-                <label className="form-label">Task Budget / Cost (₹) *</label>
+                <label className="form-label">Task Budget / Cost ({curSym}) *</label>
                 <input
                   type="number"
                   min="0"
@@ -991,7 +993,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
             ) : (
               <>
                 <div>
-                  <label className="form-label">Labour Cost (₹)</label>
+                  <label className="form-label">Labour Cost ({curSym})</label>
                   <input
                     type="number"
                     min="0"
@@ -1002,7 +1004,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="form-label">Material Cost (₹)</label>
+                  <label className="form-label">Material Cost ({curSym})</label>
                   <input
                     type="number"
                     min="0"

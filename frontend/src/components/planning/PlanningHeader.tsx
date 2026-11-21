@@ -67,6 +67,8 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
     moduleFilter === 'discipline' ||
     clientModuleConfiguration === 'discipline_only';
 
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
+
   const tabs = isDisciplineOnly
     ? [
         { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
@@ -218,21 +220,21 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                     <div>
                       <strong style={{ color: 'var(--text-primary)' }}>Subtotal:</strong>{' '}
-                      <span>₹{Number(planning.quotation_subtotal || planning.subtotal_amount || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <span>{curSym} {Number(planning.quotation_subtotal || planning.subtotal_amount || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     </div>
                     {Number(planning.quotation_discount || planning.discount_amount || 0) > 0 && (
                       <div style={{ color: 'var(--danger)' }}>
-                        <strong>Discount:</strong> -₹{Number(planning.quotation_discount || planning.discount_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        <strong>Discount:</strong> -{curSym} {Number(planning.quotation_discount || planning.discount_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </div>
                     )}
                     <div>
                       <strong style={{ color: 'var(--text-primary)' }}>Tax:</strong>{' '}
-                      <span>+₹{Number(planning.quotation_tax_amount || planning.total_tax_amount || planning.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <span>+{curSym} {Number(planning.quotation_tax_amount || planning.total_tax_amount || planning.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     </div>
                     <div style={{ background: 'rgba(34, 197, 94, 0.1)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
                       <strong style={{ color: 'var(--text-primary)' }}>Total Planned Budget:</strong>{' '}
                       <span style={{ color: 'var(--success)', fontWeight: 700 }}>
-                        ₹{Number(planning.quotation_total || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {curSym} {Number(planning.quotation_total || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                   </div>
@@ -240,7 +242,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   <div>
                     <strong style={{ color: 'var(--text-primary)' }}>Planned Budget:</strong>{' '}
                     <span style={{ color: 'var(--success)', fontWeight: 700 }}>
-                      ₹{Number(planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {curSym} {Number(planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                 )}
@@ -382,7 +384,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   <Layers size={16} color="var(--accent-primary)" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Discipline Budget:</span>
                   <strong style={{ fontSize: '0.92rem', color: 'var(--text-primary)' }}>
-                    ₹{totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
 
@@ -392,7 +394,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   <Briefcase size={16} color="#6366f1" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Tasks Budget:</span>
                   <strong style={{ fontSize: '0.92rem', color: isTasksBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
-                    ₹{totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
 
@@ -402,7 +404,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   <DollarSign size={16} color="#10b981" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Slabs Total:</span>
                   <strong style={{ fontSize: '0.92rem', color: isSlabsBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
-                    ₹{totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
               </div>
@@ -438,7 +440,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                           borderRadius: '12px',
                         }}
                       >
-                        Tasks Delta: ₹{(totalDisciplineBudget - totalTasksBudget).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        Tasks Delta: {curSym} {(totalDisciplineBudget - totalTasksBudget).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </span>
                     )}
                     {!isSlabsBalanced && (
@@ -453,7 +455,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                             borderRadius: '12px',
                           }}
                         >
-                          Slabs Delta: ₹{(totalDisciplineBudget - totalSlabsAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          Slabs Delta: {curSym} {(totalDisciplineBudget - totalSlabsAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                         {onSyncSlabs && (
                           <Button

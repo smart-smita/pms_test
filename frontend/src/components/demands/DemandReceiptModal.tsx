@@ -13,6 +13,7 @@ interface DemandReceiptModalProps {
   quotationId?: number;
   projectName?: string;
   customerName?: string;
+  currencySymbol?: string;
   onSuccess: (demand: any) => void;
 }
 
@@ -24,6 +25,7 @@ export const DemandReceiptModal: React.FC<DemandReceiptModalProps> = ({
   quotationId = 1,
   projectName = 'Project',
   customerName = 'Customer',
+  currencySymbol = 'AED',
   onSuccess,
 }) => {
   const [unitNumber, setUnitNumber] = useState('Unit 902');
@@ -57,7 +59,7 @@ export const DemandReceiptModal: React.FC<DemandReceiptModalProps> = ({
   const pendingBalance = Math.max(0, grandTotal - numPrevPaid - numNowPay);
 
   const formatCurr = (v: number) =>
-    `₹ ${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    `${currencySymbol} ${v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

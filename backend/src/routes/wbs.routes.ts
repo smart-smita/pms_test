@@ -10,6 +10,9 @@ router.use(authenticateJwt);
 
 router.get('/', wbsController.getMasterList);
 router.get('/project-type-wise', wbsController.getProjectTypeWiseWbs);
+router.get('/project-wbs/:projectId', requirePermission('projects', 'view'), wbsController.getProjectWbs);
+router.get('/project-disciplines/:projectId', requirePermission('projects', 'view'), wbsController.getProjectWbs);
+router.get('/project/:projectId', requirePermission('projects', 'view'), wbsController.getProjectWbs);
 router.post('/project-wbs', requirePermission('projects', 'create'), wbsController.addProjectWbs);
 router.post('/project-disciplines', requirePermission('projects', 'create'), wbsController.addProjectWbs);
 router.get('/project-wbs/:id/dependencies', requirePermission('projects', 'view'), wbsController.getDependencies);

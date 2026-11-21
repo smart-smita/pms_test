@@ -248,8 +248,8 @@ export class InvoiceRepository {
                       p.project_address,
                       q.quotation_code, 
                       bs.billing_month, 
-                      c.currency_code, 
-                      c.symbol AS currency_symbol, 
+                      COALESCE(c.currency_code, cur_p.currency_code, cur_q.currency_code, 'AED') AS currency_code, 
+                      COALESCE(c.symbol, cur_p.symbol, cur_q.symbol, 'AED') AS currency_symbol, 
                       t.tax_percentage, 
                       t.tax_name, 
                       s.survey_code, 
@@ -264,6 +264,8 @@ export class InvoiceRepository {
                LEFT JOIN quotations q ON i.quotation_id = q.quotation_id
                LEFT JOIN billing_schedules bs ON i.schedule_id = bs.schedule_id
                LEFT JOIN currencies c ON i.currency_id = c.currency_id
+               LEFT JOIN currencies cur_p ON p.currency_id = cur_p.currency_id
+               LEFT JOIN currencies cur_q ON q.currency_id = cur_q.currency_id
                LEFT JOIN taxes t ON i.tax_id = t.tax_id
                LEFT JOIN site_surveys s ON i.survey_id = s.survey_id
                LEFT JOIN payment_slabs ps ON i.slab_id = ps.id
@@ -315,8 +317,8 @@ export class InvoiceRepository {
               p.project_address,
               q.quotation_code, 
               bs.billing_month, 
-              c.currency_code, 
-              c.symbol AS currency_symbol, 
+              COALESCE(c.currency_code, cur_p.currency_code, cur_q.currency_code, 'AED') AS currency_code, 
+              COALESCE(c.symbol, cur_p.symbol, cur_q.symbol, 'AED') AS currency_symbol, 
               t.tax_percentage, 
               t.tax_name, 
               s.survey_code, 
@@ -332,6 +334,8 @@ export class InvoiceRepository {
        LEFT JOIN quotations q ON i.quotation_id = q.quotation_id
        LEFT JOIN billing_schedules bs ON i.schedule_id = bs.schedule_id
        LEFT JOIN currencies c ON i.currency_id = c.currency_id
+       LEFT JOIN currencies cur_p ON p.currency_id = cur_p.currency_id
+       LEFT JOIN currencies cur_q ON q.currency_id = cur_q.currency_id
        LEFT JOIN taxes t ON i.tax_id = t.tax_id 
        LEFT JOIN site_surveys s ON i.survey_id = s.survey_id
        LEFT JOIN payment_slabs ps ON i.slab_id = ps.id
