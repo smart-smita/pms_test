@@ -91,16 +91,12 @@ export const ReportsHub: React.FC<ReportsHubProps> = ({
       icon: Wrench,
       description: 'Owned vs rented machinery',
     },
-    ...(isLabourEnabled
-      ? [
-          {
-            id: 'attendance',
-            label: 'Staff Attendance',
-            icon: CalendarCheck,
-            description: 'Employee & labour attendance matrix',
-          },
-        ]
-      : []),
+    {
+      id: 'attendance',
+      label: 'Staff Attendance & Cost',
+      icon: CalendarCheck,
+      description: 'Employee attendance, timesheets & workforce cost',
+    },
   ];
 
   return (

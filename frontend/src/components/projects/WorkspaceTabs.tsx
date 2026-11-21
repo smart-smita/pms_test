@@ -1,8 +1,9 @@
 import { useWorkCategory } from '../../context/WorkCategoryContext';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
 import React, { useRef, useEffect, useState } from 'react';
-import { 
-  Home, Layers, CheckSquare, Package, MapPin, Clock, 
-  Users, BarChart2, FileText, ChevronLeft, ChevronRight, Building2
+import {
+  Home, Layers, CheckSquare, Package, MapPin, Clock,
+  Users, BarChart2, FileText, ChevronLeft, ChevronRight, Building2, Wallet, FileSpreadsheet
 } from 'lucide-react';
 
 export interface WorkspaceTabItem {
@@ -23,6 +24,7 @@ export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'list', label: 'Project List', icon: Home },
   { id: 'manage-work', label: 'Manage Project Work', icon: Layers },
   { id: 'tasks', label: 'Task Management', icon: CheckSquare },
+  { id: 'demands', label: 'Payment Demands', icon: FileSpreadsheet },
   { id: 'materials', label: 'Material Management', icon: Package },
   { id: 'site-surveys', label: 'Site Survey', icon: MapPin },
   { id: 'timesheets', label: 'Timesheets', icon: Clock },
@@ -31,6 +33,7 @@ export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'gantt', label: 'Gantt Chart', icon: BarChart2 },
   { id: 'allotments', label: 'Customers & Units', icon: Building2 },
   { id: 'invoices', label: 'Monthly Invoices', icon: FileText },
+  { id: 'receipts', label: 'Receipts & Allocations', icon: Wallet },
 ];
 
 export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
@@ -40,7 +43,8 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<{ [key: string]: HTMLButtonElement | null }>({});
-  const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
+  const { moduleFilter } = useModuleFilter();
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -137,12 +141,29 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
         }}
       >
         {ALL_WORKSPACE_TABS.filter((tab) => {
+          if (moduleFilter === 'discipline') {
+            if (['materials', 'timesheets', 'attendance', 'labour-work', 'receipts'].includes(tab.id)) {
+              return false;
+            }
+          } else if (moduleFilter === 'labour') {
+            if (['materials', 'demands'].includes(tab.id)) {
+              return false;
+            }
+          } else if (moduleFilter === 'materials') {
+            if (['timesheets', 'attendance', 'labour-work', 'demands'].includes(tab.id)) {
+              return false;
+            }
+          }
+          if (tab.id === "demands") return isDisciplineEnabled;
           if (tab.id === "materials") return isMaterialEnabled;
           if (tab.id === "timesheets" || tab.id === "attendance" || tab.id === "labour-work") return isLabourEnabled;
+          if (tab.id === "allotments" || tab.id === "receipts") return isDisciplineEnabled;
           return true;
         }).map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
+
+          const displayLabel = (tab.id === 'invoices' && moduleFilter === 'discipline') ? 'Invoices & Receipts' : tab.label;
 
           return (
             <button
@@ -165,10 +186,10 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
                 flexShrink: 0,
                 transition: 'all 0.15s ease',
               }}
-              title={tab.label}
+              title={displayLabel}
             >
               <Icon size={16} strokeWidth={isActive ? 2.5 : 2} color={isActive ? '#4f46e5' : 'currentColor'} style={{ flexShrink: 0 }} />
-              <span>{tab.label}</span>
+              <span>{displayLabel}</span>
               {tab.badgeCount !== undefined && tab.badgeCount > 0 && (
                 <span
                   style={{

@@ -18,6 +18,8 @@ import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
 import { useConfirm } from '../../context/ConfirmationContext';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
 
 interface PlanningTasksTabProps {
   planning: any;
@@ -32,10 +34,49 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
 }) => {
   const tasksList = planning.tasks || [];
   const wbsList = planning.wbs || [];
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+
+  const isDisciplineOnly =
+    planning.quotation_type === 'discipline' ||
+    planning.module_type === 'discipline' ||
+    moduleFilter === 'discipline' ||
+    clientModuleConfiguration === 'discipline_only';
 
   const [selectedWbsFilter, setSelectedWbsFilter] = useState<string>('all');
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<any>({});
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+
+  // Helper date & working days functions
+  const calculateDays = (start: string, end: string) => {
+    if (!start || !end) return 1;
+    const s = new Date(start);
+    const e = new Date(end);
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || s > e) return 1;
+    const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    return Math.max(1, diff);
+  };
+
+  const calculateEndDate = (start: string, duration: number) => {
+    if (!start) return '';
+    const d = new Date(start);
+    if (isNaN(d.getTime())) return '';
+    d.setDate(d.getDate() + Math.max(0, duration - 1));
+    return d.toISOString().split('T')[0];
+  };
+
+  // Auto-fetch remaining budget for a discipline
+  const autoFetchBudgetForDiscipline = (wbsId: number, excludeTaskId?: number) => {
+    const parent = wbsList.find((w: any) => w.id === Number(wbsId));
+    if (!parent) return 0;
+    const parentBudget = Number(parent.budget_amount || (Number(parent.planned_quantity || 1) * Number(parent.rate || 0)) || 0);
+    const existingTasksSum = tasksList
+      .filter((t: any) => t.planning_wbs_id === Number(wbsId) && t.id !== excludeTaskId)
+      .reduce((sum: number, t: any) => sum + Number(t.budget_amount ?? (t.planned_labour_cost || 0)), 0);
+    const remaining = Math.max(0, parentBudget - existingTasksSum);
+    return remaining > 0 ? remaining : parentBudget;
+  };
 
   // Add Task Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -50,6 +91,42 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
   const [newTaskLabourCost, setNewTaskLabourCost] = useState(0);
   const [newTaskMaterialCost, setNewTaskMaterialCost] = useState(0);
 
+  const handleOpenAddModal = () => {
+    const initialWbs = wbsList[0];
+    const initialWbsId = initialWbs?.id || 0;
+    const start = initialWbs?.start_date ? String(initialWbs.start_date).split('T')[0] : (planning.start_date || '');
+    const end = initialWbs?.end_date ? String(initialWbs.end_date).split('T')[0] : (planning.end_date || '');
+    const dur = initialWbs?.duration || calculateDays(start, end);
+    const autoBudget = autoFetchBudgetForDiscipline(initialWbsId);
+
+    setNewTaskWbsId(initialWbsId);
+    setNewTaskName('');
+    setNewTaskCode(`TSK-${tasksList.length + 1}`);
+    setNewTaskStartDate(start);
+    setNewTaskEndDate(end);
+    setNewTaskDuration(dur);
+    setNewTaskHours(dur * 8);
+    setNewTaskLabourCost(autoBudget);
+    setNewTaskMaterialCost(0);
+    setIsAddModalOpen(true);
+  };
+
+  const handleWbsChangeInAdd = (wbsId: number) => {
+    setNewTaskWbsId(wbsId);
+    const parent = wbsList.find((w: any) => w.id === Number(wbsId));
+    if (parent) {
+      const start = parent.start_date ? String(parent.start_date).split('T')[0] : newTaskStartDate;
+      const end = parent.end_date ? String(parent.end_date).split('T')[0] : newTaskEndDate;
+      const dur = parent.duration || calculateDays(start, end);
+      const autoBudget = autoFetchBudgetForDiscipline(wbsId);
+      setNewTaskStartDate(start);
+      setNewTaskEndDate(end);
+      setNewTaskDuration(dur);
+      setNewTaskHours(dur * 8);
+      setNewTaskLabourCost(autoBudget);
+    }
+  };
+
   const filteredTasks = tasksList.filter((t: any) => {
     if (selectedWbsFilter === 'all') return true;
     return String(t.planning_wbs_id) === selectedWbsFilter;
@@ -58,20 +135,47 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
   const handleStartEdit = (task: any) => {
     if (isReadOnly) return;
     setEditingTaskId(task.id);
-    setEditForm({ ...task });
+    const start = task.start_date ? String(task.start_date).split('T')[0] : '';
+    const end = task.end_date ? String(task.end_date).split('T')[0] : '';
+    const dur = task.duration || calculateDays(start, end);
+    const hours = task.planned_hours || (dur * 8);
+    const cost = Number(task.budget_amount ?? (task.planned_labour_cost || 0));
+
+    setEditForm({
+      ...task,
+      start_date: start,
+      end_date: end,
+      duration: dur,
+      planned_hours: hours,
+      budget_amount: cost,
+      planned_labour_cost: cost,
+    });
+    setIsEditModalOpen(true);
   };
 
   const handleSaveEdit = () => {
     if (!editingTaskId) return;
+    const parent = wbsList.find((w: any) => w.id === Number(editForm.planning_wbs_id));
+    const cost = Number(editForm.budget_amount ?? (editForm.planned_labour_cost || 0));
     const updated = tasksList.map((t: any) =>
-      t.id === editingTaskId ? { ...editForm, manually_adjusted: 1 } : t
+      t.id === editingTaskId
+        ? {
+          ...editForm,
+          wbs_name: parent?.wbs_name || t.wbs_name,
+          budget_amount: cost,
+          planned_labour_cost: cost,
+          manually_adjusted: 1,
+        }
+        : t
     );
     onUpdateTasksList(updated);
     setEditingTaskId(null);
+    setIsEditModalOpen(false);
   };
 
   const handleCancelEdit = () => {
     setEditingTaskId(null);
+    setIsEditModalOpen(false);
   };
 
   const { confirm } = useConfirm();
@@ -94,6 +198,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     if (!newTaskName.trim() || !newTaskWbsId) return;
 
     const parentWbs = wbsList.find((w: any) => w.id === Number(newTaskWbsId));
+    const cost = isDisciplineOnly ? Number(newTaskLabourCost || 0) : (Number(newTaskLabourCost || 0) + Number(newTaskMaterialCost || 0));
+
     const newTask = {
       id: undefined,
       planning_wbs_id: Number(newTaskWbsId),
@@ -108,6 +214,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
       baseline_end: newTaskEndDate || null,
       baseline_duration: newTaskDuration,
       planned_hours: newTaskHours,
+      budget_amount: cost,
       planned_labour_cost: Number(newTaskLabourCost || 0),
       planned_material_cost: Number(newTaskMaterialCost || 0),
       planned_other_cost: 0,
@@ -121,13 +228,29 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     setNewTaskCode('');
   };
 
+  // Summary Metrics calculations
+  const totalTasksCount = tasksList.length;
+  const totalPlannedHoursSum = tasksList.reduce((sum: number, t: any) => sum + Number(t.planned_hours || 0), 0);
+  const totalTasksBudgetSum = tasksList.reduce((sum: number, t: any) => {
+    const fallbackCost = Number(t.planned_labour_cost || 0) + Number(t.planned_material_cost || 0);
+    const cost = t.budget_amount !== undefined && t.budget_amount !== null ? t.budget_amount : fallbackCost;
+    return sum + Number(cost || 0);
+  }, 0);
+  const totalDisciplineBudgetSum = wbsList.reduce(
+    (sum: number, w: any) => sum + Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0),
+    0
+  );
+  const budgetVariance = Math.abs(totalDisciplineBudgetSum - totalTasksBudgetSum);
+  const isBudgetBalanced = tasksList.length === 0 || budgetVariance < 1.0;
+  const totalTaskDaysSum = filteredTasks.reduce((sum: number, t: any) => sum + Number(t.duration || 0), 0);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
       {/* ── TOOLBAR & FILTER BAR ─────────────────────────────────────── */}
       <div
         className="glass-card"
         style={{
-          padding: '1rem 1.5rem',
+          padding: '1.25rem 1.5rem',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -137,12 +260,12 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Briefcase size={18} color="var(--accent-primary)" />
-              Task Execution Planning ({tasksList.length} Tasks)
+            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-primary)' }}>
+              <Briefcase size={20} color="var(--accent-primary)" />
+              Task Execution Planning ({totalTasksCount} Tasks)
             </h3>
             <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Configure task schedules, working day durations, cost allocations, and priority levels.
+              Configure task dates, duration, planned hours, and cost allocations synced from discipline packages.
             </p>
           </div>
 
@@ -167,18 +290,72 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
         {!isReadOnly && (
           <Button
             variant="primary"
-            onClick={() => {
-              if (wbsList.length > 0) {
-                setNewTaskWbsId(wbsList[0].id);
-                setIsAddModalOpen(true);
-              }
-            }}
+            onClick={handleOpenAddModal}
             disabled={wbsList.length === 0}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 600 }}
           >
             <Plus size={16} /> Add Task
           </Button>
         )}
+      </div>
+
+      {/* ── 4 KPI SUMMARY CARDS ───────────────────────────────────────── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '1rem' }}>
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Tasks Planned
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.25rem' }}>
+            {totalTasksCount} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Tasks</span>
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            Across {wbsList.length} disciplines
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Total Planned Hours
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--accent-primary)', marginTop: '0.25rem' }}>
+            {totalPlannedHoursSum.toLocaleString()} <span style={{ fontSize: '0.85rem', fontWeight: 500 }}>hrs</span>
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            Estimated workforce capacity
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Tasks Execution Budget
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: isBudgetBalanced ? 'var(--success)' : 'var(--warning)', marginTop: '0.25rem' }}>
+            ₹{totalTasksBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            Discipline Budget: ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Amount Matching
+          </div>
+          <div style={{ fontSize: '1.1rem', fontWeight: 800, marginTop: '0.35rem' }}>
+            {isBudgetBalanced ? (
+              <span style={{ color: '#10b981', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                <Sparkles size={16} /> 100% Balanced
+              </span>
+            ) : (
+              <span style={{ color: '#d97706' }}>
+                Delta: ₹{budgetVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            {isBudgetBalanced ? 'Tasks match Discipline Budget' : 'Unallocated budget remaining'}
+          </div>
+        </div>
       </div>
 
       {/* ── TASKS TABLE ──────────────────────────────────────────────── */}
@@ -193,8 +370,14 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <th style={{ padding: '0.85rem 1rem' }}>Current Planned Dates</th>
               <th style={{ padding: '0.85rem 1rem' }}>Working Days</th>
               <th style={{ padding: '0.85rem 1rem' }}>Planned Hours</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Labour Cost</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Material Cost</th>
+              {isDisciplineOnly ? (
+                <th style={{ padding: '0.85rem 1rem' }}>Task Budget / Cost</th>
+              ) : (
+                <>
+                  <th style={{ padding: '0.85rem 1rem' }}>Labour Cost</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Material Cost</th>
+                </>
+              )}
               {!isReadOnly && <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>}
             </tr>
           </thead>
@@ -286,10 +469,10 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                           task.priority === 'critical'
                             ? 'danger'
                             : task.priority === 'high'
-                            ? 'warning'
-                            : task.priority === 'low'
-                            ? 'neutral'
-                            : 'info'
+                              ? 'warning'
+                              : task.priority === 'low'
+                                ? 'neutral'
+                                : 'info'
                         }
                       >
                         {task.priority?.toUpperCase() || 'MEDIUM'}
@@ -362,35 +545,59 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                     )}
                   </td>
 
-                  {/* Labour Cost */}
-                  <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                    {isEditing ? (
-                      <input
-                        type="number"
-                        className="form-input"
-                        value={editForm.planned_labour_cost || 0}
-                        onChange={(e) => setEditForm({ ...editForm, planned_labour_cost: Number(e.target.value) })}
-                        style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
-                      />
-                    ) : (
-                      `₹${Number(task.planned_labour_cost || 0).toLocaleString()}`
-                    )}
-                  </td>
+                  {/* Cost Columns */}
+                  {isDisciplineOnly ? (
+                    <td style={{ padding: '0.85rem 1rem' }}>
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          className="form-input"
+                          value={editForm.planned_labour_cost ?? editForm.budget_amount ?? 0}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setEditForm({ ...editForm, planned_labour_cost: val, budget_amount: val });
+                          }}
+                          style={{ width: '90px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
+                        />
+                      ) : (
+                        <span style={{ fontWeight: 600, color: 'var(--success)' }}>
+                          ₹{Number(task.planned_labour_cost || task.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                    </td>
+                  ) : (
+                    <>
+                      {/* Labour Cost */}
+                      <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                        {isEditing ? (
+                          <input
+                            type="number"
+                            className="form-input"
+                            value={editForm.planned_labour_cost || 0}
+                            onChange={(e) => setEditForm({ ...editForm, planned_labour_cost: Number(e.target.value) })}
+                            style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
+                          />
+                        ) : (
+                          `₹${Number(task.planned_labour_cost || 0).toLocaleString()}`
+                        )}
+                      </td>
 
-                  {/* Material Cost */}
-                  <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                    {isEditing ? (
-                      <input
-                        type="number"
-                        className="form-input"
-                        value={editForm.planned_material_cost || 0}
-                        onChange={(e) => setEditForm({ ...editForm, planned_material_cost: Number(e.target.value) })}
-                        style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
-                      />
-                    ) : (
-                      `₹${Number(task.planned_material_cost || 0).toLocaleString()}`
-                    )}
-                  </td>
+                      {/* Material Cost */}
+                      <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                        {isEditing ? (
+                          <input
+                            type="number"
+                            className="form-input"
+                            value={editForm.planned_material_cost || 0}
+                            onChange={(e) => setEditForm({ ...editForm, planned_material_cost: Number(e.target.value) })}
+                            style={{ width: '80px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
+                          />
+                        ) : (
+                          `₹${Number(task.planned_material_cost || 0).toLocaleString()}`
+                        )}
+                      </td>
+                    </>
+                  )}
 
                   {/* Actions */}
                   {!isReadOnly && (
@@ -431,6 +638,34 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               </tr>
             )}
           </tbody>
+          <tfoot>
+            <tr style={{ background: 'var(--bg-secondary)', borderTop: '2px solid var(--border-color)', fontWeight: 700 }}>
+              <td colSpan={5} style={{ padding: '0.85rem 1rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                Total Filtered Tasks Schedule & Budget:
+              </td>
+              <td style={{ padding: '0.85rem 1rem' }}>
+                <Badge variant="info">{totalTaskDaysSum} Days Total</Badge>
+              </td>
+              <td style={{ padding: '0.85rem 1rem', color: 'var(--accent-primary)', fontWeight: 700 }}>
+                {filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_hours || 0), 0).toLocaleString()} hrs
+              </td>
+              {isDisciplineOnly ? (
+                <td style={{ padding: '0.85rem 1rem', color: isBudgetBalanced ? 'var(--success)' : 'var(--warning)', fontSize: '0.98rem' }}>
+                  ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.budget_amount ?? (t.planned_labour_cost || 0)), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </td>
+              ) : (
+                <>
+                  <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                    ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_labour_cost || 0), 0).toLocaleString()}
+                  </td>
+                  <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                    ₹{filteredTasks.reduce((s: number, t: any) => s + Number(t.planned_material_cost || 0), 0).toLocaleString()}
+                  </td>
+                </>
+              )}
+              {!isReadOnly && <td></td>}
+            </tr>
+          </tfoot>
         </table>
       </div>
 
@@ -442,14 +677,26 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
             <select
               className="form-select"
               value={newTaskWbsId}
-              onChange={(e) => setNewTaskWbsId(Number(e.target.value))}
+              onChange={(e) => handleWbsChangeInAdd(Number(e.target.value))}
             >
-              {wbsList.map((w: any) => (
-                <option key={w.id} value={w.id}>
-                  {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`})
-                </option>
-              ))}
+              {wbsList.map((w: any) => {
+                const b = Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
+                return (
+                  <option key={w.id} value={w.id}>
+                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: ₹{b.toLocaleString()}
+                  </option>
+                );
+              })}
             </select>
+            {(() => {
+              const selectedParent = wbsList.find((w: any) => w.id === Number(newTaskWbsId));
+              const parentBudget = Number(selectedParent?.budget_amount || (Number(selectedParent?.planned_quantity || 1) * Number(selectedParent?.rate || 0)) || 0);
+              return (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.3rem' }}>
+                  Discipline Total Budget: <strong style={{ color: 'var(--accent-primary)' }}>₹{parentBudget.toLocaleString()}</strong>. Task budget auto-populated below.
+                </div>
+              );
+            })()}
           </div>
 
           <div>
@@ -469,7 +716,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g., TSK-01-01"
+                placeholder="e.g., TSK-01"
                 value={newTaskCode}
                 onChange={(e) => setNewTaskCode(e.target.value)}
               />
@@ -496,7 +743,13 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 type="date"
                 className="form-input"
                 value={newTaskStartDate}
-                onChange={(e) => setNewTaskStartDate(e.target.value)}
+                onChange={(e) => {
+                  const s = e.target.value;
+                  setNewTaskStartDate(s);
+                  const dur = calculateDays(s, newTaskEndDate);
+                  setNewTaskDuration(dur);
+                  setNewTaskHours(dur * 8);
+                }}
               />
             </div>
             <div>
@@ -505,48 +758,85 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 type="date"
                 className="form-input"
                 value={newTaskEndDate}
-                onChange={(e) => setNewTaskEndDate(e.target.value)}
+                onChange={(e) => {
+                  const end = e.target.value;
+                  setNewTaskEndDate(end);
+                  const dur = calculateDays(newTaskStartDate, end);
+                  setNewTaskDuration(dur);
+                  setNewTaskHours(dur * 8);
+                }}
               />
             </div>
             <div>
-              <label className="form-label">Duration (Days)</label>
+              <label className="form-label">Working Days</label>
               <input
                 type="number"
+                min="1"
                 className="form-input"
                 value={newTaskDuration}
-                onChange={(e) => setNewTaskDuration(Number(e.target.value))}
+                onChange={(e) => {
+                  const dur = Math.max(1, Number(e.target.value));
+                  setNewTaskDuration(dur);
+                  const newEnd = calculateEndDate(newTaskStartDate, dur);
+                  if (newEnd) setNewTaskEndDate(newEnd);
+                  setNewTaskHours(dur * 8);
+                }}
               />
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isDisciplineOnly ? '1fr 1fr' : '1fr 1fr 1fr', gap: '1rem' }}>
             <div>
-              <label className="form-label">Planned Hours</label>
+              <label className="form-label">Planned Working Hours</label>
               <input
                 type="number"
+                min="0"
                 className="form-input"
                 value={newTaskHours}
                 onChange={(e) => setNewTaskHours(Number(e.target.value))}
               />
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Default: 8 hrs / day</span>
             </div>
-            <div>
-              <label className="form-label">Labour Cost (₹)</label>
-              <input
-                type="number"
-                className="form-input"
-                value={newTaskLabourCost}
-                onChange={(e) => setNewTaskLabourCost(Number(e.target.value))}
-              />
-            </div>
-            <div>
-              <label className="form-label">Material Cost (₹)</label>
-              <input
-                type="number"
-                className="form-input"
-                value={newTaskMaterialCost}
-                onChange={(e) => setNewTaskMaterialCost(Number(e.target.value))}
-              />
-            </div>
+
+            {isDisciplineOnly ? (
+              <div>
+                <label className="form-label">Task Budget / Cost (₹) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={newTaskLabourCost}
+                  onChange={(e) => setNewTaskLabourCost(Number(e.target.value))}
+                />
+                <span style={{ fontSize: '0.72rem', color: 'var(--success)' }}>Auto-fetched from parent discipline</span>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="form-label">Labour Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input"
+                    value={newTaskLabourCost}
+                    onChange={(e) => setNewTaskLabourCost(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Material Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input"
+                    value={newTaskMaterialCost}
+                    onChange={(e) => setNewTaskMaterialCost(Number(e.target.value))}
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
@@ -555,6 +845,183 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
             </Button>
             <Button variant="primary" onClick={handleCreateTask}>
               Create Task
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ── EDIT TASK MODAL ─────────────────────────────────────────── */}
+      <Modal isOpen={isEditModalOpen} onClose={handleCancelEdit} title={`Edit Planning Task: ${editForm.task_name || 'Task'}`}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label className="form-label">Parent WBS Discipline *</label>
+            <select
+              className="form-select"
+              value={editForm.planning_wbs_id}
+              onChange={(e) => {
+                const wId = Number(e.target.value);
+                const parent = wbsList.find((w: any) => w.id === wId);
+                const autoBudget = autoFetchBudgetForDiscipline(wId, editForm.id);
+                setEditForm({
+                  ...editForm,
+                  planning_wbs_id: wId,
+                  wbs_name: parent?.wbs_name || editForm.wbs_name,
+                  budget_amount: editForm.budget_amount || autoBudget,
+                  planned_labour_cost: editForm.planned_labour_cost || autoBudget,
+                });
+              }}
+            >
+              {wbsList.map((w: any) => {
+                const b = Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
+                return (
+                  <option key={w.id} value={w.id}>
+                    {w.wbs_name} ({w.wbs_code || `WBS-${w.id}`}) — Budget: ₹{b.toLocaleString()}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div>
+            <label className="form-label">Task Name *</label>
+            <input
+              type="text"
+              className="form-input"
+              value={editForm.task_name || ''}
+              onChange={(e) => setEditForm({ ...editForm, task_name: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label className="form-label">Task Code</label>
+              <input
+                type="text"
+                className="form-input"
+                value={editForm.task_code || ''}
+                onChange={(e) => setEditForm({ ...editForm, task_code: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Priority Level</label>
+              <select
+                className="form-select"
+                value={editForm.priority || 'medium'}
+                onChange={(e: any) => setEditForm({ ...editForm, priority: e.target.value })}
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label className="form-label">Start Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
+                onChange={(e) => {
+                  const s = e.target.value;
+                  const dur = calculateDays(s, editForm.end_date);
+                  setEditForm({ ...editForm, start_date: s, duration: dur, planned_hours: dur * 8 });
+                }}
+              />
+            </div>
+            <div>
+              <label className="form-label">End Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
+                onChange={(e) => {
+                  const end = e.target.value;
+                  const dur = calculateDays(editForm.start_date, end);
+                  setEditForm({ ...editForm, end_date: end, duration: dur, planned_hours: dur * 8 });
+                }}
+              />
+            </div>
+            <div>
+              <label className="form-label">Working Days</label>
+              <input
+                type="number"
+                min="1"
+                className="form-input"
+                value={editForm.duration || 1}
+                onChange={(e) => {
+                  const dur = Math.max(1, Number(e.target.value));
+                  const newEnd = calculateEndDate(editForm.start_date, dur);
+                  setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date, planned_hours: dur * 8 });
+                }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: isDisciplineOnly ? '1fr 1fr' : '1fr 1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label className="form-label">Planned Working Hours</label>
+              <input
+                type="number"
+                min="0"
+                className="form-input"
+                value={editForm.planned_hours || 0}
+                onChange={(e) => setEditForm({ ...editForm, planned_hours: Number(e.target.value) })}
+              />
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Calculated as {editForm.duration || 1}d × 8 hrs/day</span>
+            </div>
+
+            {isDisciplineOnly ? (
+              <div>
+                <label className="form-label">Task Budget / Cost (₹) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={editForm.budget_amount ?? (editForm.planned_labour_cost || 0)}
+                  onChange={(e) => {
+                    const cost = Number(e.target.value);
+                    setEditForm({ ...editForm, budget_amount: cost, planned_labour_cost: cost });
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="form-label">Labour Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input"
+                    value={editForm.planned_labour_cost || 0}
+                    onChange={(e) => setEditForm({ ...editForm, planned_labour_cost: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Material Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className="form-input"
+                    value={editForm.planned_material_cost || 0}
+                    onChange={(e) => setEditForm({ ...editForm, planned_material_cost: Number(e.target.value) })}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
+            <Button variant="secondary" onClick={handleCancelEdit}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleSaveEdit}>
+              Save Task Changes
             </Button>
           </div>
         </div>

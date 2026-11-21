@@ -1,4 +1,5 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import React, { useEffect, useState, useMemo } from 'react';
 import { DataTable, Column } from '../components/common/DataTable';
 import { Modal } from '../components/common/Modal';
@@ -28,8 +29,9 @@ const getTodayStr = () => {
 
 export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) => void }> = ({ projectId: propProjectId, onNavigate }) => {
   const { user } = useAuth();
-  const isAdmin = user?.role_name === 'Admin';
-  const canManage = user?.role_name === 'Admin' || user?.role_name === 'Manager';
+  const isSuperAdmin = user?.role_name === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
+  const isAdmin = user?.role_name === 'Admin' || isSuperAdmin;
+  const canManage = user?.role_name === 'Admin' || isSuperAdmin || user?.role_name === 'Manager';
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -75,6 +77,9 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const [targetTime, setTargetTime] = useState('');
   const [priority, setPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
   const [progressPercentage, setProgressPercentage] = useState<number>(0);
+  const [taskBudgetAmount, setTaskBudgetAmount] = useState<number | ''>('');
+  const { moduleFilter } = useModuleFilter();
+  const isDisciplineMode = moduleFilter === 'discipline';
   const [taskAddress, setTaskAddress] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
@@ -360,6 +365,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     setAllocations([]);
     setUsedMaterials([]);
     resetMaterialForm();
+    setTaskBudgetAmount('');
     setTaskName('');
     setDescription('');
     setWorkerCount(1);
@@ -435,6 +441,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
     setWorkerCount(t.required_worker_count);
     setWorkingHours(Number(t.estimated_hours));
+    setTaskBudgetAmount((t as any).budget_amount !== undefined && (t as any).budget_amount !== null ? Number((t as any).budget_amount) : '');
     setStartDate(t.start_date ? t.start_date.split('T')[0] : '');
     setStartTime(t.start_time || '');
     setTargetDate(t.target_date ? t.target_date.split('T')[0] : '');
@@ -636,6 +643,10 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       showError('Please enter valid work hours greater than 0');
       return;
     }
+    if (hrs > 24) {
+      showError('Working hours cannot exceed 24 hours per log');
+      return;
+    }
 
     const today = getTodayStr();
     if (timesheetForm.log_date && timesheetForm.log_date < today) {
@@ -825,6 +836,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       task_code: taskCode,
       task_name: taskName,
       description,
+      budget_amount: taskBudgetAmount !== '' ? Number(taskBudgetAmount) : 0,
       required_worker_count: finalWorkerCount,
       estimated_hours: typeof workingHours === 'string' ? parseFloat(workingHours) || 0 : workingHours,
       start_date: startDate || undefined,
@@ -930,7 +942,119 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     return true;
   });
 
-  const columns: Column<Task>[] = [
+  const columns: Column<Task>[] = isDisciplineMode ? [
+    { header: 'Project', accessor: (r) => r.project_name || '-', sortKey: 'project_name' },
+    { header: 'Discipline', accessor: (r) => r.wbs_name || '-', sortKey: 'wbs_name' },
+    { header: 'Task / Scope Name', accessor: 'task_name', sortKey: 'task_name' },
+    {
+      header: 'Working Hours',
+      accessor: (r: Task) => {
+        const est = Number(r.estimated_hours || 0);
+        const act = Number(r.actual_hours || 0);
+        const rem = Math.max(est - act, 0);
+        const alloc = r.allocation_status || (act > est ? 'Hours Exceeded' : act >= est * 0.85 ? 'Near Limit' : 'Within Allocation');
+        const badgeBg = alloc === 'Hours Exceeded' ? 'rgba(239, 68, 68, 0.12)' : alloc === 'Near Limit' ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.12)';
+        const badgeColor = alloc === 'Hours Exceeded' ? '#ef4444' : alloc === 'Near Limit' ? '#f59e0b' : '#10b981';
+
+        return (
+          <div>
+            <div style={{ fontWeight: 600 }}>Plan: {est}h <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>(Rem: {rem}h)</span></div>
+            <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>Actual: {act}h</div>
+            <div style={{ marginTop: '0.2rem' }}>
+              <span style={{ fontSize: '0.7rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: badgeBg, color: badgeColor, fontWeight: 700 }}>
+                {alloc}
+              </span>
+            </div>
+          </div>
+        );
+      },
+      csvAccessor: (r: Task) => `Plan: ${r.estimated_hours || 0}h, Actual: ${r.actual_hours || 0}h`,
+      sortKey: 'estimated_hours',
+    },
+    {
+      header: 'Costing & Budget',
+      accessor: (r: any) => {
+        const planCost = Number(r.budget_amount || r.cost || 0);
+        const actCost = Number(r.actual_cost || 0);
+        const isCostExceeded = planCost > 0 && actCost > planCost;
+        const isNearCost = planCost > 0 && !isCostExceeded && actCost >= planCost * 0.85;
+        const costBadgeBg = isCostExceeded ? 'rgba(239, 68, 68, 0.12)' : isNearCost ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.12)';
+        const costBadgeColor = isCostExceeded ? '#ef4444' : isNearCost ? '#f59e0b' : '#10b981';
+        const costBadgeText = isCostExceeded ? 'Budget Exceeded' : isNearCost ? 'Near Budget' : (actCost > 0 ? 'Within Budget' : 'Allocated');
+
+        return (
+          <div>
+            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+              Plan: {currencySymbol} {planCost > 0 ? planCost.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '0.00'}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: isCostExceeded ? '#ef4444' : '#10b981', fontWeight: 600 }}>
+              Actual: {currencySymbol} {actCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </div>
+            {planCost > 0 && (
+              <div style={{ marginTop: '0.2rem' }}>
+                <span style={{ fontSize: '0.7rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: costBadgeBg, color: costBadgeColor, fontWeight: 700 }}>
+                  {costBadgeText}
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      },
+      csvAccessor: (r: any) => `Plan: ${r.budget_amount || 0}, Actual: ${r.actual_cost || 0}`,
+      sortKey: (r: any) => Number(r.budget_amount || r.cost || 0),
+    },
+    {
+      header: 'Start Date & Time',
+      accessor: (r) => formatDateTime(r.start_date, r.start_time),
+      csvAccessor: (r) => formatDateTime(r.start_date, r.start_time),
+      sortKey: (r) => `${r.start_date || ''} ${r.start_time || ''}`,
+    },
+    {
+      header: 'End Date & Time',
+      accessor: (r) => formatDateTime(r.target_date, r.target_time),
+      csvAccessor: (r) => formatDateTime(r.target_date, r.target_time),
+      sortKey: (r) => `${r.target_date || ''} ${r.target_time || ''}`,
+    },
+    {
+      header: 'Progress',
+      accessor: (r: any) => {
+        const pct = Number(r.progress_percentage || (r.status === 'completed' ? 100 : 0));
+        return (
+          <div style={{ minWidth: '85px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', fontWeight: 600, marginBottom: '0.15rem' }}>
+              <span>{pct}%</span>
+            </div>
+            <div style={{ width: '100%', height: '6px', background: 'var(--bg-secondary)', borderRadius: '3px', overflow: 'hidden' }}>
+              <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#10b981' : '#6366f1' }} />
+            </div>
+          </div>
+        );
+      },
+      sortKey: (r: any) => Number(r.progress_percentage || 0),
+    },
+    {
+      header: 'Status',
+      accessor: (r) => (
+        <Badge
+          variant={
+            r.status === 'completed'
+              ? 'success'
+              : r.status === 'in-progress'
+              ? 'info'
+              : r.status === 'delayed'
+              ? 'danger'
+              : r.status === 'cancelled'
+              ? 'danger'
+              : 'warning'
+          }
+        >
+          {r.status}
+        </Badge>
+      ),
+      csvAccessor: (r) => r.status.charAt(0).toUpperCase() + r.status.slice(1),
+      sortKey: 'status',
+    },
+  ] : [
     { header: 'Project', accessor: (r) => r.project_name || '-', sortKey: 'project_name' },
     { header: 'WBS / Discipline', accessor: (r) => r.wbs_name || '-', sortKey: 'wbs_name' },
     { header: 'Task Name', accessor: 'task_name', sortKey: 'task_name' },
@@ -983,8 +1107,8 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
         return (
           <div>
-            <div style={{ fontWeight: 600 }}>{est}h <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>(Rem: {rem}h)</span></div>
-            <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>Logged: {act}h</div>
+            <div style={{ fontWeight: 600 }}>Plan: {est}h <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>(Rem: {rem}h)</span></div>
+            <div style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600 }}>Actual: {act}h</div>
             <div style={{ marginTop: '0.2rem' }}>
               <span style={{ fontSize: '0.7rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: badgeBg, color: badgeColor, fontWeight: 700 }}>
                 {alloc}
@@ -995,6 +1119,38 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       },
       csvAccessor: (r: Task) => `${r.estimated_hours}h (Actual: ${r.actual_hours || 0}h, Rem: ${Math.max((r.estimated_hours || 0) - (r.actual_hours || 0), 0)}h)`,
       sortKey: 'estimated_hours',
+    },
+    {
+      header: 'Costing & Budget',
+      accessor: (r: any) => {
+        const planCost = Number(r.budget_amount || 0);
+        const actCost = Number(r.actual_cost || 0);
+        const isCostExceeded = planCost > 0 && actCost > planCost;
+        const isNearCost = planCost > 0 && !isCostExceeded && actCost >= planCost * 0.85;
+        const costBadgeBg = isCostExceeded ? 'rgba(239, 68, 68, 0.12)' : isNearCost ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.12)';
+        const costBadgeColor = isCostExceeded ? '#ef4444' : isNearCost ? '#f59e0b' : '#10b981';
+        const costBadgeText = isCostExceeded ? 'Budget Exceeded' : isNearCost ? 'Near Budget' : (actCost > 0 ? 'Within Budget' : 'Allocated');
+
+        return (
+          <div>
+            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+              Plan: {currencySymbol} {planCost > 0 ? planCost.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '0.00'}
+            </div>
+            <div style={{ fontSize: '0.75rem', color: isCostExceeded ? '#ef4444' : '#10b981', fontWeight: 600 }}>
+              Actual: {currencySymbol} {actCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </div>
+            {planCost > 0 && (
+              <div style={{ marginTop: '0.2rem' }}>
+                <span style={{ fontSize: '0.7rem', padding: '0.15rem 0.4rem', borderRadius: '4px', background: costBadgeBg, color: costBadgeColor, fontWeight: 700 }}>
+                  {costBadgeText}
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      },
+      csvAccessor: (r: any) => `Plan: ${r.budget_amount || 0}, Actual: ${r.actual_cost || 0}`,
+      sortKey: (r: any) => Number(r.budget_amount || 0),
     },
     {
       header: 'Start Date & Time',
@@ -1326,6 +1482,41 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 </div>
               </div>
 
+              {/* Costing & Budget Breakdown */}
+              <div style={{ padding: '1rem', borderRadius: '8px', background: 'var(--card-bg, #ffffff)', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <DollarSign size={15} color="#10b981" /> Costing & Budget Breakdown
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.75rem' }}>
+                  <div style={{ padding: '0.65rem 0.85rem', borderRadius: '6px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>PLANNED BUDGET</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px' }}>
+                      {currencySymbol} {Number(viewingTask.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div style={{ padding: '0.65rem 0.85rem', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                    <div style={{ fontSize: '0.7rem', color: '#059669', fontWeight: 600 }}>ACTUAL LOGGED COST</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#059669', marginTop: '2px' }}>
+                      {currencySymbol} {Number(viewingTask.actual_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  <div style={{ padding: '0.65rem 0.85rem', borderRadius: '6px', background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.25)' }}>
+                    <div style={{ fontSize: '0.7rem', color: '#6366f1', fontWeight: 600 }}>REMAINING BUDGET</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6366f1', marginTop: '2px' }}>
+                      {currencySymbol} {Math.max(Number(viewingTask.budget_amount || 0) - Number(viewingTask.actual_cost || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                  {Number(viewingTask.actual_cost || 0) > Number(viewingTask.budget_amount || 0) && Number(viewingTask.budget_amount || 0) > 0 && (
+                    <div style={{ padding: '0.65rem 0.85rem', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
+                      <div style={{ fontSize: '0.7rem', color: '#ef4444', fontWeight: 600 }}>BUDGET OVERRUN</div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#ef4444', marginTop: '2px' }}>
+                        +{currencySymbol} {(Number(viewingTask.actual_cost || 0) - Number(viewingTask.budget_amount || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Description & Work Scope */}
               <div style={{ padding: '1rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
                 <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
@@ -1431,13 +1622,31 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           title="Log Time Sheet"
         >
           <form noValidate onSubmit={handleSaveTimesheet}>
-            <div style={{ marginBottom: '1rem', background: 'rgba(99, 102, 241, 0.05)', padding: '0.85rem 1rem', borderRadius: '8px' }}>
+            <div style={{ marginBottom: '1rem', background: 'rgba(99, 102, 241, 0.05)', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.15)' }}>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Project & Discipline</div>
               <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>
                 {timesheetTask.project_name} &rarr; {timesheetTask.wbs_name || 'General'}
               </div>
-              <div style={{ fontSize: '0.85rem', color: '#6366f1', marginTop: '0.25rem', fontWeight: 500 }}>
+              <div style={{ fontSize: '0.85rem', color: '#6366f1', marginTop: '0.25rem', fontWeight: 600 }}>
                 Task: {timesheetTask.task_name}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.5rem', marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px solid rgba(99, 102, 241, 0.15)', fontSize: '0.78rem' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Plan Hours: </span>
+                  <strong>{Number(timesheetTask.estimated_hours || 0)}h</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Logged Actual: </span>
+                  <strong style={{ color: '#059669' }}>{Number(timesheetTask.actual_hours || 0)}h</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Plan Budget: </span>
+                  <strong>{currencySymbol} {Number(timesheetTask.budget_amount || 0).toLocaleString('en-IN')}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Actual Cost: </span>
+                  <strong style={{ color: '#059669' }}>{currencySymbol} {Number(timesheetTask.actual_cost || 0).toLocaleString('en-IN')}</strong>
+                </div>
               </div>
             </div>
 
@@ -1471,14 +1680,38 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               <FormInput
                 label="Work HRs. *"
                 type="number"
-                step="any"
-                min="0"
+                step="0.25"
+                min="0.25"
+                max="24"
                 placeholder="e.g. 6"
                 value={timesheetForm.working_hours}
                 onChange={(e) => setTimesheetForm({ ...timesheetForm, working_hours: e.target.value })}
                 required
               />
             </div>
+
+            {/* Hours Exceeded Realtime Validation Banner */}
+            {Number(timesheetForm.working_hours || 0) > 0 &&
+             Number(timesheetTask.estimated_hours || 0) > 0 &&
+             (Number(timesheetTask.actual_hours || 0) + Number(timesheetForm.working_hours || 0)) > Number(timesheetTask.estimated_hours || 0) && (
+              <div style={{
+                marginBottom: '1rem',
+                padding: '0.55rem 0.85rem',
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '6px',
+                color: '#b45309',
+                fontSize: '0.78rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+              }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0, color: '#f59e0b' }} />
+                <span>
+                  <strong>Validation Warning:</strong> Logging {Number(timesheetForm.working_hours)} hrs will cause actual hours ({(Number(timesheetTask.actual_hours || 0) + Number(timesheetForm.working_hours)).toFixed(2)}h) to exceed the planned allocation ({Number(timesheetTask.estimated_hours || 0)}h) by {((Number(timesheetTask.actual_hours || 0) + Number(timesheetForm.working_hours)) - Number(timesheetTask.estimated_hours || 0)).toFixed(2)}h.
+                </span>
+              </div>
+            )}
 
             <div className="form-group">
               <label className="form-label">Log Description / Remarks</label>
@@ -1700,81 +1933,74 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-            <div>
-              <FormInput
-                label="Planned Hours"
-                type="number"
-                step="any"
-                min="0"
-                value={workingHours}
-                onChange={(e) => {
-                  setWorkingHours(e.target.value === '' ? '' : parseFloat(e.target.value));
-                  setFormErrors((prev) => ({ ...prev, estimated_hours: '' }));
-                }}
-                error={formErrors.estimated_hours}
-              />
-              {isHoursExceeded && (
-                <div style={{
-                  marginTop: '0.35rem',
-                  padding: '0.4rem 0.6rem',
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  borderRadius: '6px',
-                  color: '#b45309',
-                  fontSize: '0.75rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.35rem'
-                }}>
-                  <AlertTriangle size={14} style={{ flexShrink: 0 }} />
-                  <span>
-                    <strong>Notice:</strong> Task hours ({parsedWorkingHours} hrs) exceed parent WBS allocated hours ({wbsTotalHours} hrs).
-                  </span>
+          {/* Planned Hours & Log Time Tracking */}
+          <div style={{ marginBottom: '1.5rem', background: 'var(--bg-card)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <h4 style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.75rem' }}>
+              Planned Hours & Execution (Log-Time Driven)
+            </h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
+              <div>
+                <FormInput
+                  label="Planned Hours *"
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={workingHours}
+                  placeholder="e.g. 40"
+                  onChange={(e) => {
+                    setWorkingHours(e.target.value === '' ? '' : parseFloat(e.target.value));
+                    setFormErrors((prev) => ({ ...prev, estimated_hours: '' }));
+                  }}
+                  error={formErrors.estimated_hours}
+                />
+                {isHoursExceeded && (
+                  <div style={{
+                    marginTop: '0.35rem',
+                    padding: '0.4rem 0.6rem',
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: '6px',
+                    color: '#b45309',
+                    fontSize: '0.75rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.35rem'
+                  }}>
+                    <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong>Notice:</strong> Task hours ({parsedWorkingHours} hrs) exceed parent WBS allocated hours ({wbsTotalHours} hrs).
+                    </span>
+                  </div>
+                )}
+                {wbsTotalHours > 0 && !isHoursExceeded && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                    Parent WBS allocation: {wbsTotalHours} hrs
+                  </div>
+                )}
+              </div>
+              <div>
+                <FormInput
+                  label="Actual Logged Hours"
+                  type="number"
+                  value={editingTask?.actual_hours || 0.00}
+                  readOnly
+                  disabled
+                />
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  Derived from timesheets & work logs
                 </div>
-              )}
-              {wbsTotalHours > 0 && !isHoursExceeded && (
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                  Parent WBS allocation: {wbsTotalHours} hrs
-                </div>
-              )}
+              </div>
+              <div>
+                <FormInput
+                  label="Remaining Hours"
+                  type="number"
+                  value={editingTask ? Math.max((Number(editingTask.estimated_hours || 0) - Number(editingTask.actual_hours || 0)), 0) : workingHours || 0.00}
+                  readOnly
+                  disabled
+                />
+              </div>
             </div>
-            <FormInput
-              label="Actual Hours"
-              type="number"
-              value={editingTask?.actual_hours || 0.00}
-              readOnly
-              disabled
-            />
-            <FormInput
-              label="Remaining Hours"
-              type="number"
-              value={editingTask ? Math.max((Number(editingTask.estimated_hours || 0) - Number(editingTask.actual_hours || 0)), 0) : workingHours || 0.00}
-              readOnly
-              disabled
-            />
           </div>
-
-          {/* WBS Budget / Cost Warning */}
-          {isCostExceeded && (
-            <div style={{
-              marginBottom: '1.25rem',
-              padding: '0.55rem 0.85rem',
-              background: '#fffbeb',
-              border: '1px solid #fde68a',
-              borderRadius: '6px',
-              color: '#b45309',
-              fontSize: '0.82rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem'
-            }}>
-              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-              <span>
-                <strong>Cost Exceeded:</strong> Total task cost ({currencySymbol}{totalTaskCost.toFixed(2)}) exceeds parent WBS budget ({currencySymbol}{wbsBudgetAmount.toFixed(2)}).
-              </span>
-            </div>
-          )}
 
           <div className="form-group" style={{ marginBottom: '1.5rem' }}>
             <label className="form-label">Description</label>
@@ -1848,7 +2074,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           </div>
 
           {/* Labour / Contractor Daily Allocation (respects Global Work Category Settings) */}
-          {isLabourEnabled && (
+          {isLabourEnabled && !isDisciplineMode && (
             <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
               <div style={{ background: '#6366f1', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
                 <Calendar size={16} /> Labour / Contractor Daily Allocation
@@ -2076,7 +2302,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           )}
 
           {/* Used Materials & Equipment Allocation (respects Global Work Category Settings) */}
-          {isMaterialEnabled && (
+          {isMaterialEnabled && !isDisciplineMode && (
           <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
             <div style={{ background: '#10b981', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
               <Package size={16} /> Used Materials & Equipment Allocation (Quantities & Costs to match Quotation)
@@ -2377,55 +2603,78 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           )}
 
           {/* Dynamic Task Costing & Category Validation Summary */}
-          <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginTop: '1.25rem', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <DollarSign size={16} color="#10b981" /> Task Costing Summary & Category Status
-              </span>
-              <div style={{ display: 'flex', gap: '0.4rem', fontSize: '0.75rem' }}>
-                <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isLabourEnabled ? 'rgba(99,102,241,0.12)' : 'rgba(239,68,68,0.1)', color: isLabourEnabled ? '#6366f1' : '#ef4444', fontWeight: 600 }}>
-                  Labour: {isLabourEnabled ? 'Enabled' : 'Disabled'}
-                </span>
-                <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isMaterialEnabled ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.1)', color: isMaterialEnabled ? '#10b981' : '#ef4444', fontWeight: 600 }}>
-                  Material & Equipment: {isMaterialEnabled ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
-              {isLabourEnabled && (
-                <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Labour / Contractor Cost</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#6366f1', marginTop: '0.15rem' }}>
-                    {currencySymbol}{totalLabourCost.toFixed(2)}
+          {isDisciplineMode ? (
+            <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginTop: '1.25rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                    Discipline Commercial Scope Budget
+                  </span>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent-primary)', marginTop: '0.2rem' }}>
+                    {currencySymbol}{Number(taskBudgetAmount || 0).toLocaleString()}
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{allocations.length} daily allocations</div>
-                </div>
-              )}
-
-              {isMaterialEnabled && (
-                <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Material & Equipment Cost</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#10b981', marginTop: '0.15rem' }}>
-                    {currencySymbol}{totalMaterialCost.toFixed(2)}
-                  </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{usedMaterials.length} items logged</div>
-                </div>
-              )}
-
-              <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Total Task Cost</div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 800, color: isCostExceeded ? '#ef4444' : 'var(--text-primary)', marginTop: '0.15rem' }}>
-                  {currencySymbol}{totalTaskCost.toFixed(2)}
                 </div>
                 {wbsBudgetAmount > 0 && (
-                  <div style={{ fontSize: '0.7rem', color: isCostExceeded ? '#ef4444' : '#059669', fontWeight: 600 }}>
-                    {isCostExceeded ? `Exceeds budget by ${currencySymbol}${(totalTaskCost - wbsBudgetAmount).toFixed(2)}` : `Budget: ${currencySymbol}${wbsBudgetAmount.toFixed(2)}`}
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Parent Discipline Budget</div>
+                    <div style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {currencySymbol}{Number(wbsBudgetAmount).toLocaleString()}
+                    </div>
                   </div>
                 )}
               </div>
             </div>
-          </div>
+          ) : (
+            <div style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', marginTop: '1.25rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <DollarSign size={16} color="#10b981" /> Task Costing Summary & Category Status
+                </span>
+                <div style={{ display: 'flex', gap: '0.4rem', fontSize: '0.75rem' }}>
+                  <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isLabourEnabled ? 'rgba(99,102,241,0.12)' : 'rgba(239,68,68,0.1)', color: isLabourEnabled ? '#6366f1' : '#ef4444', fontWeight: 600 }}>
+                    Labour: {isLabourEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                  <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', background: isMaterialEnabled ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.1)', color: isMaterialEnabled ? '#10b981' : '#ef4444', fontWeight: 600 }}>
+                    Material & Equipment: {isMaterialEnabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
+                {isLabourEnabled && (
+                  <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Labour / Contractor Cost</div>
+                    <div style={{ fontSize: '1rem', fontWeight: 700, color: '#6366f1', marginTop: '0.15rem' }}>
+                      {currencySymbol}{totalLabourCost.toFixed(2)}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{allocations.length} daily allocations</div>
+                  </div>
+                )}
+
+                {isMaterialEnabled && (
+                  <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Material & Equipment Cost</div>
+                    <div style={{ fontSize: '1rem', fontWeight: 700, color: '#10b981', marginTop: '0.15rem' }}>
+                      {currencySymbol}{totalMaterialCost.toFixed(2)}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{usedMaterials.length} items logged</div>
+                  </div>
+                )}
+
+                <div style={{ background: 'var(--bg-card)', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Total Task Cost</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 800, color: isCostExceeded ? '#ef4444' : 'var(--text-primary)', marginTop: '0.15rem' }}>
+                    {currencySymbol}{totalTaskCost.toFixed(2)}
+                  </div>
+                  {wbsBudgetAmount > 0 && (
+                    <div style={{ fontSize: '0.7rem', color: isCostExceeded ? '#ef4444' : '#059669', fontWeight: 600 }}>
+                      {isCostExceeded ? `Exceeds budget by ${currencySymbol}${(totalTaskCost - wbsBudgetAmount).toFixed(2)}` : `Budget: ${currencySymbol}${wbsBudgetAmount.toFixed(2)}`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
             <Button type="button" variant="secondary" onClick={() => setIsModalOpen(false)}>

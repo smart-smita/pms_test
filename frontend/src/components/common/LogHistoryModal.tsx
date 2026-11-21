@@ -58,7 +58,7 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
   onLogUpdated,
 }) => {
   const { user } = useAuth();
-  const canManage = user?.role_name === 'Admin' || user?.role_name === 'Manager';
+  const canManage = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || user?.role_id === 4 || user?.role_name === 'Manager';
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<TaskHistoryData | null>(null);

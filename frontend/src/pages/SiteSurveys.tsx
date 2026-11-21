@@ -7,7 +7,7 @@ import { FormInput } from '../components/forms/FormInput';
 import { FormSelect } from '../components/forms/FormSelect';
 import { apiRequest, API_BASE_URL } from '../services/api';
 import { SiteSurvey, Project, Discipline, Employee, Customer, SiteSurveyPhoto } from '../types';
-import { Plus, Edit, Trash2, Camera, FileText, CheckCircle2, Building2, FolderKanban, MapPin, Eye, Upload, Image, Layers, User, Download, ClipboardCheck, Package, Mail, Send } from 'lucide-react';
+import { Plus, Edit, Trash2, Camera, FileText, CheckCircle2, Building2, FolderKanban, MapPin, Eye, Upload, Image, Layers, User, Download, ClipboardCheck, Package, Mail, Send, CheckSquare } from 'lucide-react';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
@@ -49,9 +49,12 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
 
   // Create / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [entryMode, setEntryMode] = useState<'system_entry' | 'report_attachment'>('system_entry');
   const [editingSurvey, setEditingSurvey] = useState<SiteSurvey | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Project tasks and WBS items for completed work linkage
+  const [projectTasks, setProjectTasks] = useState<any[]>([]);
+  const [projectWbs, setProjectWbs] = useState<any[]>([]);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -59,6 +62,11 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     project_id: '',
     customer_id: '',
     discipline_id: '',
+    wbs_id: '',
+    task_id: '',
+    work_scope_title: '',
+    completed_quantity: '',
+    completed_unit: 'Sq. Mtr',
     survey_date: new Date().toISOString().split('T')[0],
     conducted_by: user ? String(user.employee_id) : '',
     location_details: '',
@@ -66,7 +74,6 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     longitude: '',
     comments: '',
     remarks: '',
-    wbs_id: '',
     site_conditions: '',
     measurements: '',
     labour_requirements: '',
@@ -83,10 +90,10 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     status: 'completed' as 'draft' | 'completed' | 'verified' | 'rejected',
   });
 
-  // Photo uploads (Option 1)
+  // Photo uploads
   const [photosList, setPhotosList] = useState<{ file_base64: string; photo_name: string; caption: string; display_order?: number }[]>([]);
 
-  // Attached Report File (Option 2)
+  // Attached Report File (PDF / DOCX)
   const [reportFile, setReportFile] = useState<{ base64: string; name: string } | null>(null);
 
   // Survey Detail / Photo Gallery Modal
@@ -141,14 +148,41 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     fetchSurveys();
   }, [filterProject, filterDiscipline, filterStatus]);
 
+  useEffect(() => {
+    if (formData.project_id) {
+      apiRequest<any[]>(`/tasks?project_id=${formData.project_id}`)
+        .then((res) => {
+          if (res.success && res.data) setProjectTasks(res.data);
+          else setProjectTasks([]);
+        })
+        .catch(() => setProjectTasks([]));
+
+      apiRequest<any[]>(`/wbs/project-wbs/${formData.project_id}`)
+        .then((res) => {
+          if (res.success && res.data) setProjectWbs(res.data);
+          else setProjectWbs([]);
+        })
+        .catch(() => setProjectWbs([]));
+    } else {
+      setProjectTasks([]);
+      setProjectWbs([]);
+    }
+  }, [formData.project_id]);
+
   const openCreateModal = () => {
     setEditingSurvey(null);
-    setEntryMode('system_entry');
+    const initialProjectId = projectId ? String(projectId) : (projects.length > 0 ? String(projects[0].project_id) : '');
+    const proj = projects.find((p) => String(p.project_id) === initialProjectId);
     setFormData({
       survey_code: '',
-      project_id: projects.length > 0 ? String(projects[0].project_id) : '',
-      customer_id: projects.length > 0 && projects[0].customer_id ? String(projects[0].customer_id) : '',
+      project_id: initialProjectId,
+      customer_id: proj && proj.customer_id ? String(proj.customer_id) : '',
       discipline_id: disciplines.length > 0 ? String(disciplines[0].discipline_id) : '',
+      wbs_id: '',
+      task_id: '',
+      work_scope_title: '',
+      completed_quantity: '',
+      completed_unit: 'Sq. Mtr',
       survey_date: new Date().toISOString().split('T')[0],
       conducted_by: user ? String(user.employee_id) : '',
       location_details: '',
@@ -156,13 +190,12 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
       longitude: '',
       comments: '',
       remarks: '',
-      wbs_id: '',
       site_conditions: '',
       measurements: '',
       labour_requirements: '',
       material_requirements: '',
       observations: '',
-      report_number: '',
+      report_number: `PL1348PR${Math.floor(10 + Math.random() * 90)}`,
       period_from: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       period_to: new Date().toISOString().split('T')[0],
       prepared_by_name: user?.name ? `${user.name} (Senior Engineer)` : 'Kishan Khatke (Senior Engineer)',
@@ -179,12 +212,16 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
 
   const openEditModal = (s: SiteSurvey) => {
     setEditingSurvey(s);
-    setEntryMode(s.entry_type || 'system_entry');
     setFormData({
       survey_code: s.survey_code || '',
       project_id: s.project_id ? String(s.project_id) : '',
       customer_id: s.customer_id ? String(s.customer_id) : '',
       discipline_id: s.discipline_id ? String(s.discipline_id) : '',
+      wbs_id: s.wbs_id ? String(s.wbs_id) : '',
+      task_id: (s as any).task_id ? String((s as any).task_id) : '',
+      work_scope_title: s.comments || '',
+      completed_quantity: '',
+      completed_unit: 'Sq. Mtr',
       survey_date: s.survey_date ? s.survey_date.split('T')[0] : new Date().toISOString().split('T')[0],
       conducted_by: s.conducted_by ? String(s.conducted_by) : (user ? String(user.employee_id) : ''),
       location_details: s.location_details || '',
@@ -192,7 +229,6 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
       longitude: s.longitude ? String(s.longitude) : '',
       comments: s.comments || '',
       remarks: s.remarks || '',
-      wbs_id: s.wbs_id ? String(s.wbs_id) : '',
       site_conditions: s.site_conditions || '',
       measurements: s.measurements || '',
       labour_requirements: s.labour_requirements || '',
@@ -320,13 +356,14 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
       customer_id: selectedProj?.customer_id || (formData.customer_id ? Number(formData.customer_id) : null),
       discipline_id: formData.discipline_id ? Number(formData.discipline_id) : null,
       wbs_id: formData.wbs_id ? Number(formData.wbs_id) : null,
+      task_id: formData.task_id ? Number(formData.task_id) : null,
       conducted_by: Number(formData.conducted_by),
       latitude: formData.latitude ? Number(formData.latitude) : null,
       longitude: formData.longitude ? Number(formData.longitude) : null,
-      entry_type: entryMode,
-      photos: entryMode === 'system_entry' ? photosList : [],
-      report_base64: entryMode === 'report_attachment' && reportFile ? reportFile.base64 : undefined,
-      report_file_name: entryMode === 'report_attachment' && reportFile ? reportFile.name : undefined,
+      entry_type: reportFile ? 'report_attachment' : 'system_entry',
+      photos: photosList,
+      report_base64: reportFile ? reportFile.base64 : undefined,
+      report_file_name: reportFile ? reportFile.name : undefined,
     };
 
     const endpoint = editingSurvey ? `/site-surveys/${editingSurvey.survey_id}` : '/site-surveys';
@@ -606,213 +643,240 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
         />
       </div>
 
-      {/* Create Modal with Option 1 vs Option 2 Tabs */}
+      {/* Single Unified Site Inspection & Survey Modal */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={editingSurvey ? `Edit Site Survey (${editingSurvey.survey_code})` : 'New Site Inspection & Survey'}
       >
-        {/* Option Toggle */}
-        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-          <button
-            type="button"
-            onClick={() => setEntryMode('system_entry')}
-            style={{
-              padding: '0.6rem 1.2rem',
-              borderRadius: '8px',
-              border: 'none',
-              background: entryMode === 'system_entry' ? '#4f46e5' : 'transparent',
-              color: entryMode === 'system_entry' ? '#ffffff' : 'var(--text-secondary)',
-              fontWeight: 600,
-              fontSize: '0.88rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-            }}
-          >
-            <Camera size={16} /> Option 1: System Survey Entry & Site Pics
-          </button>
+        <form onSubmit={handleSubmit} style={{ maxHeight: '76vh', overflowY: 'auto', paddingRight: '0.3rem' }}>
+          {/* Section 1: Project & Discipline Scope */}
+          <div style={{ marginBottom: '1.25rem', background: 'var(--bg-card)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#4f46e5', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <Layers size={16} /> 1. Project & Discipline Scope
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <FormSelect
+                label="Select Project *"
+                value={formData.project_id}
+                onChange={(e) => {
+                  const pid = e.target.value;
+                  const proj = projects.find((p) => String(p.project_id) === pid);
+                  setFormData({
+                    ...formData,
+                    project_id: pid,
+                    customer_id: proj && proj.customer_id ? String(proj.customer_id) : formData.customer_id,
+                    task_id: '',
+                    wbs_id: '',
+                  });
+                }}
+                options={[
+                  { value: '', label: '-- Select Project --' },
+                  ...projects.map((p) => ({ value: String(p.project_id), label: `${p.project_name} (${p.project_code})` })),
+                ]}
+                required
+              />
 
-          <button
-            type="button"
-            onClick={() => setEntryMode('report_attachment')}
-            style={{
-              padding: '0.6rem 1.2rem',
-              borderRadius: '8px',
-              border: 'none',
-              background: entryMode === 'report_attachment' ? '#4f46e5' : 'transparent',
-              color: entryMode === 'report_attachment' ? '#ffffff' : 'var(--text-secondary)',
-              fontWeight: 600,
-              fontSize: '0.88rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-            }}
-          >
-            <Upload size={16} /> Option 2: Upload Survey Report PDF
-          </button>
-        </div>
+              <FormSelect
+                label="Mapped Discipline *"
+                value={formData.discipline_id}
+                onChange={(e) => setFormData({ ...formData, discipline_id: e.target.value, task_id: '' })}
+                options={[
+                  { value: '', label: '-- Select Discipline --' },
+                  ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
+                ]}
+              />
 
-        <form onSubmit={handleSubmit} style={{ maxHeight: '72vh', overflowY: 'auto', paddingRight: '0.3rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <FormSelect
-              label="Select Project"
-              value={formData.project_id}
-              onChange={(e) => {
-                const pid = e.target.value;
-                const proj = projects.find((p) => String(p.project_id) === pid);
-                setFormData({
-                  ...formData,
-                  project_id: pid,
-                  customer_id: proj && proj.customer_id ? String(proj.customer_id) : formData.customer_id,
-                });
-              }}
-              options={[
-                { value: '', label: '-- Select Project --' },
-                ...projects.map((p) => ({ value: String(p.project_id), label: `${p.project_name} (${p.project_code})` })),
-              ]}
-              required
-            />
+              <FormSelect
+                label="Completed Work Item / Task"
+                value={formData.task_id}
+                onChange={(e) => {
+                  const tId = e.target.value;
+                  const t = projectTasks.find((pt) => String(pt.task_id) === tId);
+                  setFormData((prev) => ({
+                    ...prev,
+                    task_id: tId,
+                    wbs_id: t ? String(t.wbs_id || '') : prev.wbs_id,
+                    work_scope_title: t ? t.task_name : prev.work_scope_title,
+                    location_details: t?.task_address || prev.location_details,
+                    observations: t?.description || prev.observations,
+                    completed_quantity: t?.planned_quantity ? String(t.planned_quantity) : (prev.completed_quantity || '1'),
+                  }));
+                }}
+                options={[
+                  { value: '', label: '-- Select Completed Task / Scope --' },
+                  ...projectTasks
+                    .filter((t) => !formData.discipline_id || Number(t.discipline_id) === Number(formData.discipline_id) || Number(t.wbs_id) === Number(formData.wbs_id))
+                    .map((t) => ({ value: String(t.task_id), label: `${t.task_name} (${t.status})` })),
+                ]}
+              />
 
-            <FormSelect
-              label="Mapped Discipline"
-              value={formData.discipline_id}
-              onChange={(e) => setFormData({ ...formData, discipline_id: e.target.value })}
-              options={[
-                { value: '', label: '-- Select Discipline --' },
-                ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
-              ]}
-            />
+              <FormInput
+                label="Survey / Inspection Date *"
+                type="date"
+                value={formData.survey_date}
+                onChange={(e) => setFormData({ ...formData, survey_date: e.target.value })}
+                required
+              />
 
-            <FormInput
-              label="Survey Date"
-              type="date"
-              value={formData.survey_date}
-              onChange={(e) => setFormData({ ...formData, survey_date: e.target.value })}
-              required
-            />
+              <FormSelect
+                label="Conducting Inspector / Employee *"
+                value={formData.conducted_by}
+                onChange={(e) => setFormData({ ...formData, conducted_by: e.target.value })}
+                options={[
+                  { value: '', label: '-- Select Inspector --' },
+                  ...employees.map((emp) => ({ value: String(emp.employee_id), label: `${emp.name} (${emp.role_name})` })),
+                ]}
+                required
+              />
 
-            <FormSelect
-              label="Conducting Inspector / Employee"
-              value={formData.conducted_by}
-              onChange={(e) => setFormData({ ...formData, conducted_by: e.target.value })}
-              options={[
-                { value: '', label: '-- Select Inspector --' },
-                ...employees.map((emp) => ({ value: String(emp.employee_id), label: `${emp.name} (${emp.role_name})` })),
-              ]}
-              required
-            />
+              <FormSelect
+                label="Inspection Status"
+                value={formData.status}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
+                options={[
+                  { value: 'completed', label: 'Completed' },
+                  { value: 'verified', label: 'Verified & Approved' },
+                  { value: 'draft', label: 'Draft' },
+                ]}
+              />
+            </div>
           </div>
 
-          {/* OPTION 1 DETAILS: Form Fields + Photos */}
-          {entryMode === 'system_entry' && (
-            <div style={{ marginTop: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
-                <FormInput
-                  label="Location Details"
-                  placeholder="Specific zone, floor, or block..."
-                  value={formData.location_details}
-                  onChange={(e) => setFormData({ ...formData, location_details: e.target.value })}
-                />
-                <FormInput
-                  label="GPS Latitude"
-                  type="number"
-                  placeholder="e.g. 25.2048"
-                  value={formData.latitude}
-                  onChange={(e) => setFormData({ ...formData, latitude: e.target.value })}
-                />
-                <FormInput
-                  label="GPS Longitude"
-                  type="number"
-                  placeholder="e.g. 55.2708"
-                  value={formData.longitude}
-                  onChange={(e) => setFormData({ ...formData, longitude: e.target.value })}
-                />
+          {/* Section 2: Completed Work Quantities & Details */}
+          <div style={{ marginBottom: '1.25rem', background: 'var(--bg-card)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#059669', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <CheckSquare size={16} /> 2. Completed Work Scope & Quantities
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+              <FormInput
+                label="Scope / Work Title"
+                placeholder="e.g. Blockwork & Plastering Execution"
+                value={formData.work_scope_title}
+                onChange={(e) => setFormData({ ...formData, work_scope_title: e.target.value })}
+              />
+              <FormInput
+                label="Actual Completed Quantity"
+                type="number"
+                placeholder="e.g. 250"
+                value={formData.completed_quantity}
+                onChange={(e) => setFormData({ ...formData, completed_quantity: e.target.value })}
+              />
+              <FormInput
+                label="Unit of Measurement"
+                placeholder="e.g. Sq. Mtr, Cu. Mtr, Lot"
+                value={formData.completed_unit}
+                onChange={(e) => setFormData({ ...formData, completed_unit: e.target.value })}
+              />
+              <FormInput
+                label="Location Details"
+                placeholder="Zone, floor, or block..."
+                value={formData.location_details}
+                onChange={(e) => setFormData({ ...formData, location_details: e.target.value })}
+              />
+            </div>
+          </div>
+
+          {/* Section 3: Evidence & Attachments (Both Photos and PDF in One Place) */}
+          <div style={{ marginBottom: '1.25rem', background: 'rgba(99, 102, 241, 0.03)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#4f46e5', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <Camera size={16} /> 3. Inspection Evidence: Photos & Report Document
+            </div>
+
+            {/* Photo Gallery Upload */}
+            <div style={{ marginBottom: '1.25rem', padding: '0.85rem', background: 'var(--bg-card)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <label style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Image size={15} color="#6366f1" /> Site Inspection Photos ({photosList.length})
+                </label>
+                <label style={{ background: '#4f46e5', color: '#fff', padding: '0.35rem 0.75rem', borderRadius: '6px', fontSize: '0.78rem', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                  <Plus size={14} /> Add Photos
+                  <input type="file" accept="image/*" multiple onChange={handlePhotoAdd} style={{ display: 'none' }} />
+                </label>
               </div>
 
-              {/* Photo Upload Gallery Section */}
-              <div style={{ background: 'rgba(99,102,241,0.03)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(99,102,241,0.15)', marginBottom: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <label style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Image size={16} color="#6366f1" /> Attach Site Inspection Photos ({photosList.length})
-                  </label>
-                  <label style={{ background: '#4f46e5', color: '#fff', padding: '0.4rem 0.8rem', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                    <Plus size={14} /> Select Photos
-                    <input type="file" accept="image/*" multiple onChange={handlePhotoAdd} style={{ display: 'none' }} />
-                  </label>
-                </div>
-
-                {photosList.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '0.75rem' }}>
-                    {photosList.map((p, idx) => (
-                      <div key={idx} style={{ position: 'relative', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}>
-                        <img src={p.file_base64} alt={p.photo_name} style={{ width: '100%', height: '85px', objectFit: 'cover' }} />
-                        <div style={{ padding: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                          <input
-                            type="text"
-                            placeholder="Caption (e.g. Beam work)..."
-                            value={p.caption}
-                            onChange={(e) => {
-                              const updated = [...photosList];
-                              updated[idx].caption = e.target.value;
-                              setPhotosList(updated);
-                            }}
-                            style={{ width: '100%', padding: '0.25rem 0.4rem', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-                          />
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                            <span>Order #{idx + 1}</span>
-                            <span style={{ fontSize: '0.68rem', color: '#6366f1', fontWeight: 600 }}>Box {idx + 1}</span>
-                          </div>
+              {photosList.length > 0 ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '0.75rem' }}>
+                  {photosList.map((p, idx) => (
+                    <div key={idx} style={{ position: 'relative', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-color)', background: 'var(--bg-primary)' }}>
+                      <img src={p.file_base64} alt={p.photo_name} style={{ width: '100%', height: '85px', objectFit: 'cover' }} />
+                      <div style={{ padding: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                        <input
+                          type="text"
+                          placeholder="Caption (e.g. Beam work)..."
+                          value={p.caption}
+                          onChange={(e) => {
+                            const updated = [...photosList];
+                            updated[idx].caption = e.target.value;
+                            setPhotosList(updated);
+                          }}
+                          style={{ width: '100%', padding: '0.25rem 0.4rem', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                        />
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                          <span>Photo #{idx + 1}</span>
+                          <span style={{ fontSize: '0.68rem', color: '#6366f1', fontWeight: 600 }}>Box {idx + 1}</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => removePhoto(idx)}
-                          style={{ position: 'absolute', top: '4px', right: '4px', background: 'rgba(239,68,68,0.9)', color: '#fff', border: 'none', borderRadius: '50%', width: '22px', height: '22px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          ×
-                        </button>
                       </div>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => removePhoto(idx)}
+                        style={{ position: 'absolute', top: '4px', right: '4px', background: 'rgba(239,68,68,0.9)', color: '#fff', border: 'none', borderRadius: '50%', width: '22px', height: '22px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.8rem', background: 'rgba(99,102,241,0.02)', borderRadius: '6px', border: '1px dashed var(--border-color)' }}>
+                  No photos attached yet. Click "Add Photos" to upload site inspection photographs.
+                </div>
+              )}
+            </div>
+
+            {/* Document PDF Upload */}
+            <div style={{ padding: '0.85rem', background: 'var(--bg-card)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+              <label style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.5rem' }}>
+                <Upload size={15} color="#0284c7" /> Attach Formal Survey Report Document (PDF / DOCX)
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx"
+                  onChange={handleReportFileChange}
+                  style={{
+                    flex: 1,
+                    minWidth: '220px',
+                    padding: '0.45rem',
+                    borderRadius: '6px',
+                    background: 'var(--bg-primary)',
+                    border: '1px solid var(--border-color)',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                {reportFile && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span style={{ fontSize: '0.82rem', color: '#0284c7', fontWeight: 600, padding: '0.3rem 0.6rem', background: 'rgba(2,132,199,0.1)', borderRadius: '4px' }}>
+                      Attached: {reportFile.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReportFile(null)}
+                      style={{ background: 'transparent', border: 'none', color: '#ef4444', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
+                    >
+                      Remove
+                    </button>
                   </div>
                 )}
               </div>
             </div>
-          )}
+          </div>
 
-          {/* OPTION 2 DETAILS: PDF Report File */}
-          {entryMode === 'report_attachment' && (
-            <div style={{ marginTop: '1rem', background: 'rgba(56,189,248,0.03)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(56,189,248,0.2)', marginBottom: '1rem' }}>
-              <label style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', display: 'block', marginBottom: '0.5rem' }}>
-                Upload Survey Report File (PDF / DOCX)
-              </label>
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                onChange={handleReportFileChange}
-                style={{
-                  width: '100%',
-                  padding: '0.6rem',
-                  borderRadius: '6px',
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)',
-                  fontSize: '0.85rem',
-                }}
-              />
-              {reportFile && (
-                <div style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: '#38bdf8', fontWeight: 600 }}>
-                  Selected Report: {reportFile.name}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Formal Photographic Report (PLN-03-F04) Metadata */}
+          {/* Section 4: Formal Photographic Report (PLN-03-F04) Metadata */}
           <div style={{ marginTop: '1.25rem', background: 'rgba(99, 102, 241, 0.04)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
-            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#4f46e5', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <FileText size={16} /> Formal Photographic Report Metadata (PLN-03-F04 Reference)
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#4f46e5', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <FileText size={16} /> 4. Formal Report Reference (PLN-03-F04 Governance)
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
               <FormInput

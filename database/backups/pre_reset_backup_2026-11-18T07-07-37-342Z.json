@@ -1,0 +1,362 @@
+{
+  "timestamp": "2026-11-18T07-07-37-342Z",
+  "settingsCount": 36,
+  "employeesCount": 4,
+  "projectsCount": 22,
+  "settings": [
+    {
+      "setting_key": "address",
+      "setting_value": "Plot 45, Prime Commercial Hub, Andheri East",
+      "setting_group": "company_profile",
+      "description": "Registered Office Address",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "cin_number",
+      "setting_value": "U45200MH2021PTC123456",
+      "setting_group": "company_profile",
+      "description": "Corporate Identity Number (CIN)",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "city",
+      "setting_value": "Mumbai",
+      "setting_group": "company_profile",
+      "description": "City of Operation",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "client_module_configuration",
+      "setting_value": "all_modules",
+      "setting_group": "project_configuration",
+      "description": "Client Installation Module Configuration: labour_only, materials_only, discipline_only, all_modules",
+      "updated_by": null,
+      "created_at": "2026-11-17 17:21:50",
+      "updated_at": "2026-11-18 12:09:59"
+    },
+    {
+      "setting_key": "company_business_reg_label",
+      "setting_value": "CIN / Corporate ID",
+      "setting_group": "company_profile",
+      "description": "Business Registration Label",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_country_code",
+      "setting_value": "IN",
+      "setting_group": "company_profile",
+      "description": "ISO Country Code",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_country_id",
+      "setting_value": "1",
+      "setting_group": "company_profile",
+      "description": "Country of Corporate HQ",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_iban",
+      "setting_value": "",
+      "setting_group": "company_profile",
+      "description": "International Bank Account Number (IBAN)",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_name",
+      "setting_value": "Azure Buildcon Private Limited",
+      "setting_group": "company_profile",
+      "description": "Official Trading Brand Name",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "company_routing_number",
+      "setting_value": "",
+      "setting_group": "company_profile",
+      "description": "Bank Clearing / Routing Number",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_swift_bic",
+      "setting_value": "",
+      "setting_group": "company_profile",
+      "description": "SWIFT / BIC Banking Code",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "company_tax_id_label",
+      "setting_value": "GSTIN",
+      "setting_group": "company_profile",
+      "description": "Primary Tax Identification Label",
+      "updated_by": 1,
+      "created_at": "2026-11-05 13:39:03",
+      "updated_at": "2026-11-05 13:39:03"
+    },
+    {
+      "setting_key": "country",
+      "setting_value": "India",
+      "setting_group": "company_profile",
+      "description": "Country of Registration",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "cron_enabled",
+      "setting_value": "1",
+      "setting_group": "system_configuration",
+      "description": "Enable Automated Cron Tasks",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "cron_payment_reminder",
+      "setting_value": "0 10 * * 1",
+      "setting_group": "system_configuration",
+      "description": "Cron Schedule: Payment Slab Reminders",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "cron_timesheet_reminder",
+      "setting_value": "0 9 * * 1",
+      "setting_group": "system_configuration",
+      "description": "Cron Schedule: Weekly Timesheet Reminders",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "currency_code",
+      "setting_value": "INR",
+      "setting_group": "company_profile",
+      "description": "Base Accounting Currency",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "date_format",
+      "setting_value": "DD/MM/YYYY",
+      "setting_group": "company_profile",
+      "description": "Preferred System Display Date Format",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "email",
+      "setting_value": "accounts@azurebuildcon.com",
+      "setting_group": "company_profile",
+      "description": "Official Corporate Email",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "financial_year_start",
+      "setting_value": "04-01",
+      "setting_group": "company_profile",
+      "description": "Financial Year Start (MM-DD)",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "gst_number",
+      "setting_value": "27AABCA9999P1Z5",
+      "setting_group": "company_profile",
+      "description": "Statutory GSTIN Identification",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "is_discipline_enabled",
+      "setting_value": "1",
+      "setting_group": "project_configuration",
+      "description": "Enable Discipline work category",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-18 12:09:59"
+    },
+    {
+      "setting_key": "is_labour_enabled",
+      "setting_value": "1",
+      "setting_group": "project_configuration",
+      "description": "Enable Labour work category",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-18 12:09:59"
+    },
+    {
+      "setting_key": "is_material_enabled",
+      "setting_value": "1",
+      "setting_group": "project_configuration",
+      "description": "Enable Materials work category",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-18 12:09:59"
+    },
+    {
+      "setting_key": "legal_name",
+      "setting_value": "Azure Buildcon Private Limited",
+      "setting_group": "company_profile",
+      "description": "Registered Corporate Name",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "pan_number",
+      "setting_value": "AABCA9999P",
+      "setting_group": "company_profile",
+      "description": "Corporate PAN Number",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "phone",
+      "setting_value": "+91 22 2850 1234",
+      "setting_group": "company_profile",
+      "description": "Corporate Contact Number",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "pincode",
+      "setting_value": "400069",
+      "setting_group": "company_profile",
+      "description": "Postal Code",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:49:20"
+    },
+    {
+      "setting_key": "smtp_from_email",
+      "setting_value": "noreply@pms.local",
+      "setting_group": "email_configuration",
+      "description": "System Outgoing From Email Address",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "smtp_host",
+      "setting_value": "smtp.sendgrid.net",
+      "setting_group": "email_configuration",
+      "description": "SMTP Configuration: smtp_host",
+      "updated_by": 1,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 14:41:26"
+    },
+    {
+      "setting_key": "smtp_pass",
+      "setting_value": "SuperSecretSmtp123!",
+      "setting_group": "email_configuration",
+      "description": "SMTP Secret",
+      "updated_by": 1,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 14:41:26"
+    },
+    {
+      "setting_key": "smtp_port",
+      "setting_value": "587",
+      "setting_group": "email_configuration",
+      "description": "SMTP Port (587 TLS or 465 SSL)",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "smtp_user",
+      "setting_value": "",
+      "setting_group": "email_configuration",
+      "description": "SMTP Username / Login Email",
+      "updated_by": null,
+      "created_at": "2026-11-17 13:51:22",
+      "updated_at": "2026-11-17 13:51:22"
+    },
+    {
+      "setting_key": "state",
+      "setting_value": "Maharashtra",
+      "setting_group": "company_profile",
+      "description": "State of Operation",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "timezone",
+      "setting_value": "Asia/Kolkata",
+      "setting_group": "company_profile",
+      "description": "Standard Timezone",
+      "updated_by": 1,
+      "created_at": "2026-10-28 17:18:29",
+      "updated_at": "2026-10-28 17:19:07"
+    },
+    {
+      "setting_key": "work_category",
+      "setting_value": "both",
+      "setting_group": "project_configuration",
+      "description": "Global Work Category backward-compatible string",
+      "updated_by": null,
+      "created_at": "2026-10-17 17:49:47",
+      "updated_at": "2026-11-18 12:09:59"
+    }
+  ],
+  "employees": [
+    {
+      "employee_id": 1,
+      "employee_code": "ADMIN001",
+      "name": "Client Administrator",
+      "email": "admin@htco.com",
+      "role_id": 1
+    },
+    {
+      "employee_id": 2,
+      "employee_code": "EMP-002",
+      "name": "Rajesh Sharma",
+      "email": "rajesh.sharma@azurebuildcon.com",
+      "role_id": 2
+    },
+    {
+      "employee_id": 3,
+      "employee_code": "EMP-003",
+      "name": "Vikram Patel",
+      "email": "vikram.patel@azurebuildcon.com",
+      "role_id": 3
+    },
+    {
+      "employee_id": 5,
+      "employee_code": "SUPERADMIN001",
+      "name": "Super Admin",
+      "email": "superadmin@gap-tm.com",
+      "role_id": 4
+    }
+  ]
+}

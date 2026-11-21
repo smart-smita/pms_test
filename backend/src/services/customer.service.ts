@@ -22,6 +22,9 @@ export class CustomerService {
       contact_number?: string | null;
       phone_country_code?: string | null;
       email?: string | null;
+      billing_email?: string | null;
+      additional_recipients?: string | null;
+      cc_recipients?: string | null;
       country_id?: number | null;
       state?: string | null;
       city?: string | null;

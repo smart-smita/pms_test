@@ -1,5 +1,6 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
-import React, { useEffect, useState } from 'react';
+import { useModuleFilter } from '../context/ModuleFilterContext';
+import React, { useEffect, useState, useMemo } from 'react';
 import { DataTable, Column } from '../components/common/DataTable';
 import { Modal } from '../components/common/Modal';
 import { Button } from '../components/common/Button';
@@ -16,6 +17,7 @@ import { useAuth } from '../context/AuthContext';
 export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = ({ projectId, hideHeader = false }) => {
   const { user } = useAuth();
   const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { moduleFilter } = useModuleFilter();
   const isAdminOrManager = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || user?.role_name === 'Manager';
 
   const [activeTab, setActiveTab] = useState<'invoices' | 'schedules' | 'completed_work' | 'masters'>('invoices');
@@ -33,6 +35,19 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   const [schedules, setSchedules] = useState<BillingSchedule[]>([]);
   const [completedWorks, setCompletedWorks] = useState<MonthlyCompletedWork[]>([]);
   const [payments, setPayments] = useState<InvoicePayment[]>([]);
+
+  const filteredInvoices = useMemo(() => {
+    if (moduleFilter === 'discipline') {
+      return invoices.filter((inv) => (inv as any).module_type === 'discipline' || (inv as any).payment_slab_id || !(inv as any).module_type);
+    }
+    if (moduleFilter === 'labour') {
+      return invoices.filter((inv) => (inv as any).module_type === 'labour');
+    }
+    if (moduleFilter === 'materials') {
+      return invoices.filter((inv) => (inv as any).module_type === 'materials');
+    }
+    return invoices;
+  }, [invoices, moduleFilter]);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<number | null>(null);
@@ -1363,8 +1378,14 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       {!hideHeader && (
         <div className="page-header">
           <div>
-            <h1 className="page-title">Project Monthly Invoices & Billing Workflow</h1>
-            <p className="page-subtitle">Manage project billing schedules, monthly completion, tax calculations, & payments</p>
+            <h1 className="page-title">
+              {moduleFilter === 'discipline' ? 'Discipline Invoices & Billing Register' : 'Project Monthly Invoices & Billing Workflow'}
+            </h1>
+            <p className="page-subtitle">
+              {moduleFilter === 'discipline'
+                ? 'Manage discipline milestone invoices, slab billing, tax calculations, and payment tracking'
+                : 'Manage project billing schedules, monthly completion, tax calculations, & payments'}
+            </p>
           </div>
         </div>
       )}
@@ -1447,7 +1468,7 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
             <div className="glass-card">
               <DataTable
                 columns={invoiceColumns}
-                data={invoices}
+                data={filteredInvoices}
                 searchPlaceholder="Search invoices by number, customer, project, date..."
                 exportFilename="monthly_invoices"
                 isLoading={isLoading}
@@ -1861,7 +1882,7 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                     <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Presets:</span>
                     {projectCosts && (
                       <>
-                        {isMaterialEnabled && isLabourEnabled && (
+                        {moduleFilter !== 'discipline' && isMaterialEnabled && isLabourEnabled && (
                           <button
                             type="button"
                             onClick={handlePopulateCombined}
@@ -1882,7 +1903,7 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                           </button>
                         )}
 
-                        {isLabourEnabled && (
+                        {moduleFilter !== 'discipline' && isLabourEnabled && (
                           <button
                             type="button"
                             onClick={handlePopulateLabourOnly}
@@ -1903,7 +1924,7 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                           </button>
                         )}
 
-                        {isMaterialEnabled && (
+                        {moduleFilter !== 'discipline' && isMaterialEnabled && (
                           <button
                             type="button"
                             onClick={handlePopulateMaterialsOnly}
@@ -1939,9 +1960,9 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
                         fontWeight: 600,
                         cursor: 'pointer'
                       }}
-                      title="Generate invoice items grouped by WBS milestone package"
+                      title={moduleFilter === 'discipline' ? "Generate invoice items grouped by Discipline scope" : "Generate invoice items grouped by WBS milestone package"}
                     >
-                      📑 Group by WBS
+                      📑 Group by {moduleFilter === 'discipline' ? 'Discipline' : 'WBS'}
                     </button>
                     <button
                       type="button"

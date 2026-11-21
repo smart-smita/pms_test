@@ -56,7 +56,8 @@ export class TimesheetService {
   }): Promise<TimesheetRow> {
     if (!data.employee_id) throw new Error('Employee ID is required');
     if (!data.log_date) throw new Error('Log date is required');
-    if (!data.working_hours || data.working_hours <= 0) throw new Error('Working hours is required and must be greater than 0');
+    if (!data.working_hours || Number(data.working_hours) <= 0) throw new Error('Working hours is required and must be greater than 0');
+    if (Number(data.working_hours) > 24) throw new Error('Working hours cannot exceed 24 hours per day');
 
     let finalTaskId: number | null = data.task_id ? Number(data.task_id) : null;
     let projectId = data.project_id;
@@ -168,7 +169,8 @@ export class TimesheetService {
   }) {
     if (!data.employee_id && !data.labour_id) throw new Error('Employee or Labour ID is required');
     if (!data.log_date) throw new Error('Log date is required');
-    if (!data.working_hours || data.working_hours <= 0) throw new Error('Working hours must be greater than 0');
+    if (!data.working_hours || Number(data.working_hours) <= 0) throw new Error('Working hours must be greater than 0');
+    if (Number(data.working_hours) > 24) throw new Error('Working hours cannot exceed 24 hours per day');
 
     // Create the task using the existing createTimesheet helper logic but stripped down for task finding/creation
     let finalTaskId: number | null = data.task_id ? Number(data.task_id) : null;

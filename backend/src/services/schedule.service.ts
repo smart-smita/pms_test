@@ -223,9 +223,12 @@ export class ScheduleService {
     const tasksMap = new Map<number, any>();
     tasksRows.forEach((t: any) => {
       const dur = Math.max(1, Number(t.duration || 1));
+      const parentWbs = wbsRows.find((w: any) => w.id === t.planning_wbs_id);
       let initialStart: Date | null = null;
       if (t.start_date) {
         initialStart = this.getNextWorkDay(this.parseDate(t.start_date), cal);
+      } else if (parentWbs?.start_date) {
+        initialStart = this.getNextWorkDay(this.parseDate(parentWbs.start_date), cal);
       }
       tasksMap.set(t.id, {
         ...t,
@@ -385,43 +388,49 @@ export class ScheduleService {
       let wbsStart: Date | null = null;
       let wbsEnd: Date | null = null;
 
-      // 1) From tasks
+      // 1) Respect WBS's own planned dates if explicitly set
+      if (wbs.start_date) {
+        wbsStart = this.parseDate(wbs.start_date);
+      }
+      if (wbs.end_date) {
+        wbsEnd = this.parseDate(wbs.end_date);
+      }
+
+      // 2) From tasks (only if WBS dates are not explicitly set or tasks extend beyond)
       if (childTasks.length > 0) {
         for (const t of childTasks) {
           if (t.calculated_start) {
-            if (!wbsStart || t.calculated_start < wbsStart) wbsStart = new Date(t.calculated_start);
+            if (!wbsStart) wbsStart = new Date(t.calculated_start);
           }
           if (t.calculated_end) {
-            if (!wbsEnd || t.calculated_end > wbsEnd) wbsEnd = new Date(t.calculated_end);
+            if (!wbsEnd || (!wbs.end_date && t.calculated_end > wbsEnd)) {
+              wbsEnd = new Date(t.calculated_end);
+            }
           }
         }
       }
 
-      // 2) From Labour / Materials dates if WBS has no tasks or earlier/later
+      // 3) From Labour / Materials dates if WBS has no dates
       for (const l of childLabour) {
-        if (l.start_date) {
-          const ls = this.parseDate(l.start_date);
-          if (!wbsStart || ls < wbsStart) wbsStart = ls;
+        if (l.start_date && !wbsStart) {
+          wbsStart = this.parseDate(l.start_date);
         }
-        if (l.end_date) {
-          const le = this.parseDate(l.end_date);
-          if (!wbsEnd || le > wbsEnd) wbsEnd = le;
+        if (l.end_date && (!wbsEnd || (!wbs.end_date && this.parseDate(l.end_date) > wbsEnd))) {
+          wbsEnd = this.parseDate(l.end_date);
         }
       }
       for (const m of childMaterials) {
-        if (m.start_date) {
-          const ms = this.parseDate(m.start_date);
-          if (!wbsStart || ms < wbsStart) wbsStart = ms;
+        if (m.start_date && !wbsStart) {
+          wbsStart = this.parseDate(m.start_date);
         }
-        if (m.end_date) {
-          const me = this.parseDate(m.end_date);
-          if (!wbsEnd || me > wbsEnd) wbsEnd = me;
+        if (m.end_date && (!wbsEnd || (!wbs.end_date && this.parseDate(m.end_date) > wbsEnd))) {
+          wbsEnd = this.parseDate(m.end_date);
         }
       }
 
-      // 3) Fallback to WBS's own dates
+      // 4) Fallback to defaultPlanStart if still not set
       if (!wbsStart) {
-        wbsStart = wbs.start_date ? this.parseDate(wbs.start_date) : (wbs.baseline_start ? this.parseDate(wbs.baseline_start) : defaultPlanStart);
+        wbsStart = wbs.baseline_start ? this.parseDate(wbs.baseline_start) : defaultPlanStart;
       }
       wbsStart = this.getNextWorkDay(wbsStart, cal);
 

@@ -16,6 +16,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
 
 interface PlanningOverviewTabProps {
   planning: any;
@@ -28,11 +30,24 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
   const labourList = planning.labour || [];
   const materialsList = planning.materials || [];
   const taxesList = planning.taxes || [];
+  const slabsList = planning.payment_slabs || [];
+
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+
+  const isDisciplineOnly =
+    planning.quotation_type === 'discipline' ||
+    planning.module_type === 'discipline' ||
+    moduleFilter === 'discipline' ||
+    clientModuleConfiguration === 'discipline_only';
 
   const totalLabourCost = Number(planning.total_labour_cost || 0);
   const totalMaterialCost = Number(planning.total_material_cost || 0);
-  const totalTaxAmount = Number(planning.total_tax_amount || 0);
-  const totalBudget = Number(planning.total_budget || 0);
+  const subtotalAmount = Number(planning.quotation_subtotal || planning.subtotal_amount || planning.total_budget || 0);
+  const discountAmount = Number(planning.quotation_discount || planning.discount_amount || 0);
+  const taxableAmount = Math.max(0, subtotalAmount - discountAmount);
+  const totalTaxAmount = Number(planning.quotation_tax_amount || planning.total_tax_amount || planning.tax_amount || 0);
+  const totalBudget = Number(planning.quotation_total || planning.total_budget || (taxableAmount + totalTaxAmount));
 
   const workflowSteps = [
     { label: 'Quotation Approved', completed: true, desc: 'Commercial quotation finalized' },
@@ -119,10 +134,18 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
           <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)' }}>
             ₹{totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem', display: 'flex', gap: '0.8rem' }}>
-            <span>Labour: ₹{totalLabourCost.toLocaleString()}</span>
-            <span>Mat: ₹{totalMaterialCost.toLocaleString()}</span>
-          </div>
+          {isDisciplineOnly ? (
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <span>Sub: ₹{subtotalAmount.toLocaleString()}</span>
+              {discountAmount > 0 && <span style={{ color: 'var(--danger)' }}>Disc: -₹{discountAmount.toLocaleString()}</span>}
+              <span>Tax: +₹{totalTaxAmount.toLocaleString()}</span>
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem', display: 'flex', gap: '0.8rem' }}>
+              <span>Labour: ₹{totalLabourCost.toLocaleString()}</span>
+              <span>Mat: ₹{totalMaterialCost.toLocaleString()}</span>
+            </div>
+          )}
         </div>
 
         {/* Card 2: Timeline */}
@@ -157,20 +180,35 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
           </div>
         </div>
 
-        {/* Card 4: Labour & Material Resources */}
+        {/* Card 4: Labour & Material Resources or Discipline Milestones */}
         <div className="glass-card" style={{ padding: '1.25rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 500 }}>Planned Resources</span>
+            <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+              {isDisciplineOnly ? 'Billing Milestones' : 'Planned Resources'}
+            </span>
             <div style={{ width: 34, height: 34, borderRadius: '8px', background: 'rgba(245, 158, 11, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Users size={18} color="var(--warning)" />
+              {isDisciplineOnly ? <DollarSign size={18} color="var(--accent-primary)" /> : <Users size={18} color="var(--warning)" />}
             </div>
           </div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-            {labourList.length} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>Labour</span> • {materialsList.length} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>Materials</span>
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
-            {planning.terms_snapshots?.length || 0} Terms & Conditions Clauses
-          </div>
+          {isDisciplineOnly ? (
+            <>
+              <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {slabsList.length} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>Slabs</span>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
+                {planning.terms_snapshots?.length || 0} Terms & Conditions Clauses
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {labourList.length} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>Labour</span> • {materialsList.length} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>Materials</span>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
+                {planning.terms_snapshots?.length || 0} Terms & Conditions Clauses
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -275,26 +313,53 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
             </div>
           </div>
 
-          {/* Budget Cost Split */}
+          {/* Budget Cost Split / Commercial Summary */}
           <div className="glass-card" style={{ padding: '1.25rem' }}>
             <h4 style={{ margin: '0 0 0.85rem 0', fontSize: '0.95rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <DollarSign size={16} color="var(--success)" /> Cost Split
+              <DollarSign size={16} color="var(--success)" /> {isDisciplineOnly ? 'Commercial Breakdown' : 'Cost Split'}
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Labour Cost:</span>
-                <strong style={{ color: 'var(--text-primary)' }}>₹{totalLabourCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Material Cost:</span>
-                <strong style={{ color: 'var(--text-primary)' }}>₹{totalMaterialCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Taxes:</span>
-                <strong style={{ color: 'var(--text-primary)' }}>₹{totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
-              </div>
+              {isDisciplineOnly ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Discipline Subtotal:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>₹{subtotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                  </div>
+                  {discountAmount > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--danger)' }}>Discount:</span>
+                      <strong style={{ color: 'var(--danger)' }}>-₹{discountAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    </div>
+                  )}
+                  {discountAmount > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Taxable Amount:</span>
+                      <strong style={{ color: 'var(--text-primary)' }}>₹{taxableAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Taxes:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>+₹{totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Labour Cost:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalLabourCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Material Cost:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalMaterialCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Taxes:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>₹{totalTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+                  </div>
+                </>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.4rem', fontWeight: 700 }}>
-                <span style={{ color: 'var(--text-primary)' }}>Grand Total:</span>
+                <span style={{ color: 'var(--text-primary)' }}>Grand Total Budget:</span>
                 <span style={{ color: 'var(--success)' }}>₹{totalBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
             </div>

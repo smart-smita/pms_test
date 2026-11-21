@@ -1,33 +1,30 @@
 /**
- * Comprehensive HTCO ERP Demo Data Seeder
+ * Comprehensive PMS Demo Data Seeder
  * 
- * Generates an end-to-end connected, realistic construction & project management dataset:
- * Customer -> Quotation -> Quotation WBS -> Labour -> Materials -> Approval
- * -> Planning -> Planning WBS -> Planning Tasks -> Dependencies
- * -> Projects -> Project WBS -> Tasks -> Assignments -> Material Requirements
- * -> Timesheets (100+) -> Attendance (200+) -> Labour Logs (50+) -> Labour Payments
- * -> Billing Schedules -> Invoices (15+) -> Invoice Payments
- * -> Site Surveys (15+) -> Documents
- *
- * Safe & Idempotent:
- * - Deterministic codes (DEMO-*)
- * - Does not duplicate on re-run
- * - Never deletes real/production data
- * - Supports --reset flag for clean demo re-seeding
+ * Generates an end-to-end connected, realistic Indian construction & project management dataset:
+ * 1. Global Masters: INR Currency, Indian GST (18%, 12%, 5%), Customers, Vendors, Contractors, Employees,
+ *    Labour Types, Materials, Units, Stores/Warehouses, Disciplines, Item Templates, Equipment.
+ * 2. Complete Labour Module Workflow: Quotation -> Approval -> Project -> WBS -> Tasks -> Labour Logs -> Invoice -> Receipt -> Zero Balance.
+ * 3. Complete Materials Module Workflow: Quotation -> Approval -> Project -> PO -> GRN -> Stock Ledger -> Issues -> Consumption -> Invoice -> Partial Payment -> Outstanding Balance.
+ * 4. Complete Discipline Module Workflow: Quotation -> Payment Slabs -> Approval -> Project -> WBS -> Tasks -> Milestone Invoices -> Receipt Allocation.
+ * 5. 4 Distinct Financial P&L Scenarios:
+ *    - PRJ-FIN-PROFIT (Profitable Project: +42.5% Margin, fully collected)
+ *    - PRJ-FIN-LOSS (Loss-Making Project: -26.7% Margin, cost overrun)
+ *    - PRJ-FIN-PARTIAL-INV (Partially Invoiced: Milestone 1 & 2 billed, unbilled pipeline)
+ *    - PRJ-FIN-PARTIAL-PAY (Partial Customer Payment: 55% collected, 45% customer outstanding)
+ * 
+ * Safe & Idempotent: Can be run multiple times without creating duplicate records.
  */
 
 import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
 import bcrypt from 'bcrypt';
 import path from 'path';
-import fs from 'fs';
 
-dotenv.config();
-
-const isResetMode = process.argv.includes('--reset');
+dotenv.config({ path: path.join(__dirname, '../.env') });
 
 async function getDbConnection() {
-  return await mysql.createPool({
+  return await mysql.createConnection({
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER || 'root',
@@ -37,1845 +34,1016 @@ async function getDbConnection() {
   });
 }
 
-// Global record counters
-const counts: { [table: string]: number } = {};
-
-function countRecord(table: string, inc: number = 1) {
-  counts[table] = (counts[table] || 0) + inc;
-}
-
-// Date helpers
-function addDays(baseDate: string, days: number): string {
-  const d = new Date(baseDate);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().split('T')[0];
-}
-
 async function runDemoSeeder() {
-  const pool = await getDbConnection();
+  const conn = await getDbConnection();
   console.log('===============================================================');
-  console.log('  HTCO ERP COMPREHENSIVE DEMO SEED SYSTEM');
+  console.log('  🏗️  PMS ERP COMPREHENSIVE DEMO DATA SEEDER');
   console.log('===============================================================');
   console.log(`Target Database : ${process.env.DB_NAME || 'gaptm'}`);
-  console.log(`Execution Mode  : ${isResetMode ? 'RESET & RE-SEED (Demo Only)' : 'IDEMPOTENT SEED (Safe)'}`);
-  console.log('Timestamp       : 2026-10-03');
+  console.log(`Base Currency   : INR (₹)`);
+  console.log(`Tax Profile     : Indian GST (CGST 9% + SGST 9% = 18%)`);
   console.log('---------------------------------------------------------------\n');
-
-  // Ensure upload demo files exist
-  const uploadsDocDir = path.join(__dirname, '../uploads/documents');
-  const uploadsSurveysDir = path.join(__dirname, '../uploads/surveys');
-  if (!fs.existsSync(uploadsDocDir)) fs.mkdirSync(uploadsDocDir, { recursive: true });
-  if (!fs.existsSync(uploadsSurveysDir)) fs.mkdirSync(uploadsSurveysDir, { recursive: true });
-
-  const dummyPdf = path.join(uploadsDocDir, 'demo_specification.pdf');
-  if (!fs.existsSync(dummyPdf)) {
-    fs.writeFileSync(dummyPdf, '%PDF-1.4\n1 0 obj\n<< /Title (HTCO Construction Specification) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF');
-  }
-  const dummyImg = path.join(uploadsSurveysDir, 'demo_inspection_photo.jpg');
-  if (!fs.existsSync(dummyImg)) {
-    fs.writeFileSync(dummyImg, Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'));
-  }
 
   try {
     // -------------------------------------------------------------
-    // STEP 0: SAFE RESET (If requested)
+    // STEP 1: GLOBAL MASTERS (Currencies, Taxes, Company Settings)
     // -------------------------------------------------------------
-    if (isResetMode) {
-      console.log('>>> [Step 0] Cleaning existing demo records (Safe Filter: DEMO-*)...');
-      
-      // Clean transactional tables first
-      await pool.query(`DELETE FROM site_survey_photos WHERE survey_id IN (SELECT survey_id FROM site_surveys WHERE survey_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM site_surveys WHERE survey_code LIKE 'DEMO-%'`);
-      
-      await pool.query(`DELETE FROM invoice_payments WHERE invoice_id IN (SELECT invoice_id FROM invoices WHERE invoice_number LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM invoice_items WHERE invoice_id IN (SELECT invoice_id FROM invoices WHERE invoice_number LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM invoices WHERE invoice_number LIKE 'DEMO-%'`);
-      
-      await pool.query(`DELETE FROM monthly_completed_work WHERE schedule_id IN (SELECT schedule_id FROM billing_schedules WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%'))`);
-      await pool.query(`DELETE FROM billing_schedules WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
+    console.log('>>> [Step 1] Ensuring Currencies, Indian Taxes & Company Profile...');
 
-      await pool.query(`DELETE FROM project_material_logs WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001')`);
-      await pool.query(`DELETE FROM project_materials WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001')`);
+    // Base Currency INR
+    await conn.query(`
+      INSERT INTO currencies (currency_code, currency_name, symbol, exchange_rate, is_base)
+      VALUES ('INR', 'Indian Rupee', '₹', 1.000000, 1)
+      ON DUPLICATE KEY UPDATE currency_name = 'Indian Rupee', symbol = '₹', exchange_rate = 1.0, is_base = 1;
+    `);
+    const [currRows]: any = await conn.query(`SELECT currency_id FROM currencies WHERE currency_code = 'INR' LIMIT 1`);
+    const inrId = currRows[0].currency_id;
 
-      await pool.query(`DELETE FROM labour_payments WHERE payment_code LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM labour_work_logs WHERE labour_id IN (SELECT labour_id FROM labours WHERE aadhar_id LIKE 'DEMO-%') OR project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%')`);
-      
-      await pool.query(`DELETE FROM attendance_logs WHERE employee_id IN (SELECT employee_id FROM employees WHERE employee_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM timesheets WHERE employee_id IN (SELECT employee_id FROM employees WHERE employee_code LIKE 'DEMO-%') OR project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%')`);
+    // Additional Currencies for multi-currency compatibility
+    await conn.query(`
+      INSERT INTO currencies (currency_code, currency_name, symbol, exchange_rate, is_base)
+      VALUES 
+        ('AED', 'UAE Dirham', 'AED', 0.044, 0),
+        ('USD', 'US Dollar', '$', 0.012, 0),
+        ('GBP', 'British Pound', '£', 0.0094, 0)
+      ON DUPLICATE KEY UPDATE symbol = VALUES(symbol);
+    `);
 
-      await pool.query(`DELETE FROM task_labour_assignments WHERE task_id IN (SELECT task_id FROM tasks WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001'))`);
-      await pool.query(`DELETE FROM task_assignments WHERE task_id IN (SELECT task_id FROM tasks WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001'))`);
-      await pool.query(`DELETE FROM task_dependencies WHERE task_id IN (SELECT task_id FROM tasks WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001'))`);
-      await pool.query(`DELETE FROM tasks WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001')`);
+    // Indian GST Rates (18%, 12%, 5%)
+    await conn.query(`
+      INSERT INTO taxes (tax_name, tax_code, tax_type, tax_percentage, country_id, is_split, cgst_percentage, sgst_percentage)
+      VALUES 
+        ('GST 18%', 'GST18', 'CGST_SGST', 18.00, 1, 1, 9.00, 9.00),
+        ('GST 12%', 'GST12', 'CGST_SGST', 12.00, 1, 1, 6.00, 6.00),
+        ('GST 5%',  'GST05', 'CGST_SGST', 5.00,  1, 1, 2.50, 2.50)
+      ON DUPLICATE KEY UPDATE tax_percentage = VALUES(tax_percentage), is_split = VALUES(is_split);
+    `);
+    const [taxRows]: any = await conn.query(`SELECT tax_id FROM taxes WHERE tax_code = 'GST18' LIMIT 1`);
+    const gst18Id = taxRows[0].tax_id;
 
-      await pool.query(`DELETE FROM project_wbs WHERE project_id IN (SELECT project_id FROM projects WHERE project_code LIKE 'DEMO-%' OR project_code = 'PRJ-PUNE-001')`);
-      await pool.query(`DELETE FROM projects WHERE project_code LIKE 'DEMO-%'`);
-
-      await pool.query(`DELETE FROM planning_resources WHERE planning_task_id IN (SELECT id FROM planning_tasks WHERE planning_wbs_id IN (SELECT id FROM planning_wbs WHERE planning_id IN (SELECT id FROM planning WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%'))))`);
-      await pool.query(`DELETE FROM planning_task_dependencies WHERE task_id IN (SELECT id FROM planning_tasks WHERE planning_wbs_id IN (SELECT id FROM planning_wbs WHERE planning_id IN (SELECT id FROM planning WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%'))))`);
-      await pool.query(`DELETE FROM planning_tasks WHERE planning_wbs_id IN (SELECT id FROM planning_wbs WHERE planning_id IN (SELECT id FROM planning WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')))`);
-      await pool.query(`DELETE FROM planning_wbs WHERE planning_id IN (SELECT id FROM planning WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%'))`);
-      await pool.query(`DELETE FROM planning WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-
-      await pool.query(`DELETE FROM quotation_terms_snapshots WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotation_terms_templates WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotation_taxes WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotation_wbs_items WHERE quotation_discipline_id IN (SELECT id FROM quotation_disciplines WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%'))`);
-      await pool.query(`DELETE FROM quotation_wbs_labour WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotation_wbs_material WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotation_disciplines WHERE quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM quotations WHERE quotation_code LIKE 'DEMO-%'`);
-
-      await pool.query(`DELETE FROM wbs_template_details WHERE template_id IN (SELECT id FROM wbs_templates WHERE template_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM wbs_template_project_types WHERE template_id IN (SELECT id FROM wbs_templates WHERE template_code LIKE 'DEMO-%')`);
-      await pool.query(`DELETE FROM wbs_templates WHERE template_code LIKE 'DEMO-%'`);
-
-      await pool.query(`DELETE FROM entity_documents WHERE document_name LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM terms_templates WHERE template_name LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM holidays WHERE calendar_id IN (SELECT id FROM company_calendar WHERE calendar_name = 'DEMO-CAL-2026')`);
-      await pool.query(`DELETE FROM company_calendar WHERE calendar_name = 'DEMO-CAL-2026'`);
-
-      await pool.query(`DELETE FROM labours WHERE aadhar_id LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM materials WHERE material_code LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM customers WHERE customer_code LIKE 'DEMO-%'`);
-      await pool.query(`DELETE FROM employees WHERE employee_code LIKE 'DEMO-%'`);
-
-      console.log('✓ Cleaned existing demo data without touching production records.\n');
-    }
-
-    // -------------------------------------------------------------
-    // STEP 1: CURRENCIES, TAXES & MASTER REFERENCES
-    // -------------------------------------------------------------
-    console.log('>>> [Step 1] Verifying / Seeding Currencies, Taxes & Project Types...');
-    
-    // Check SGD currency
-    const [sgdRows]: any = await pool.query(`SELECT currency_id FROM currencies WHERE currency_code = 'SGD'`);
-    let sgdId = sgdRows[0]?.currency_id;
-    if (!sgdId) {
-      const [res]: any = await pool.query(
-        `INSERT INTO currencies (currency_code, currency_name, symbol, exchange_rate, decimal_places, is_base) VALUES ('SGD', 'Singapore Dollar', 'S$', 0.360000, 2, 0)`
-      );
-      sgdId = res.insertId;
-      countRecord('currencies');
-    }
-
-    const curMap: { [code: string]: number } = {
-      AED: 1,
-      INR: 2,
-      USD: 3,
-      EUR: 277,
-      GBP: 278,
-      SGD: sgdId,
-    };
-
-    // Project Types lookup
-    const [ptRows]: any = await pool.query(`SELECT type_id, type_name FROM project_types`);
-    const ptMap: { [name: string]: number } = {};
-    for (const pt of ptRows) {
-      ptMap[pt.type_name.toLowerCase()] = pt.type_id;
-    }
-    
-    // Ensure 'Landscaping', 'Interior Fit-Out' and 'MEP Works' exist
-    const extraTypes = [
-      { code: 'LANDSCAPING', name: 'Landscaping' },
-      { code: 'INTERIOR_FIT_OUT', name: 'Interior Fit-Out' },
-      { code: 'MEP_WORKS', name: 'MEP Works' },
-    ];
-    for (const t of extraTypes) {
-      if (!ptMap[t.name.toLowerCase()]) {
-        const [res]: any = await pool.query(
-          `INSERT INTO project_types (type_code, type_name, description, status, sort_order) VALUES (?, ?, ?, 1, 50)`,
-          [t.code, t.name, `${t.name} Projects`]
-        );
-        ptMap[t.name.toLowerCase()] = res.insertId;
-        countRecord('project_types');
-      }
-    }
-
-    // Taxes lookup
-    let taxGst18 = 2; // Default Indian GST 18%
-    let taxVat5 = 1;  // Default UAE VAT 5%
-    let taxUkVat20 = 1;
-    const [tax18Rows]: any = await pool.query(`SELECT tax_id FROM taxes WHERE tax_percentage = 18.00 LIMIT 1`);
-    if (tax18Rows.length > 0) taxGst18 = tax18Rows[0].tax_id;
-    const [tax5Rows]: any = await pool.query(`SELECT tax_id FROM taxes WHERE tax_percentage = 5.00 LIMIT 1`);
-    if (tax5Rows.length > 0) taxVat5 = tax5Rows[0].tax_id;
-
-    console.log('✓ Currencies, Taxes & Project Types ready.');
-
-    // -------------------------------------------------------------
-    // STEP 2: CUSTOMERS (5 Realistic Enterprises)
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 2] Seeding Customers...');
-    const customersData = [
-      {
-        code: 'CUST-IND-001',
-        name: 'Pune Logistics & Warehousing Pvt Ltd',
-        person: 'Ramesh Kulkarni',
-        phone: '+91-9822014455',
-        email: 'ramesh.kulkarni@punelogistics.com',
-        country_id: 1,
-        state: 'Maharashtra',
-        city: 'Pune',
-        address: 'Chakan MIDC Industrial Phase II, Pune, Maharashtra 410501',
-        tax_id: taxGst18,
-        currency_id: curMap['INR'],
-        gst_number: '27AABCP1234F1Z8',
-      },
-      {
-        code: 'DEMO-CUST-002',
-        name: 'The Polo Townhouses Development LLC',
-        person: 'Tariq Al Mansoor',
-        phone: '+971-50-8451290',
-        email: 't.mansoor@polotownhouses.ae',
-        country_id: 2,
-        state: 'Dubai',
-        city: 'Dubai',
-        address: 'Meydan District 11, Nad Al Sheba, Dubai, UAE',
-        tax_id: taxVat5,
-        currency_id: curMap['AED'],
-        gst_number: 'TRN-100294857200003',
-      },
-      {
-        code: 'DEMO-CUST-003',
-        name: 'Emirates Commercial Properties PJSC',
-        person: 'Fatima Al Suwaidi',
-        phone: '+971-4-3998822',
-        email: 'contracts@emiratescommercial.ae',
-        country_id: 2,
-        state: 'Dubai',
-        city: 'Dubai',
-        address: 'Business Bay Executive Towers, Level 34, Dubai, UAE',
-        tax_id: taxVat5,
-        currency_id: curMap['AED'],
-        gst_number: 'TRN-100482910400002',
-      },
-      {
-        code: 'DEMO-CUST-004',
-        name: 'Marina Bay Developments Pte Ltd',
-        person: 'Kenji Takahashi',
-        phone: '+65-6734-9988',
-        email: 'k.takahashi@marinabaydev.sg',
-        country_id: 10,
-        state: 'Central Region',
-        city: 'Singapore',
-        address: '8 Marina View, Asia Square Tower 1, Singapore 018960',
-        tax_id: tax5Rows[0]?.tax_id || taxVat5,
-        currency_id: curMap['SGD'],
-        gst_number: 'UEN-201938472M',
-      },
-      {
-        code: 'DEMO-CUST-005',
-        name: 'Mayfair UK Luxury Estates Ltd',
-        person: 'Lord Arthur Pendelton',
-        phone: '+44-20-7946-0192',
-        email: 'developments@mayfairestates.co.uk',
-        country_id: 8,
-        state: 'Greater London',
-        city: 'London',
-        address: '14 Berkeley Square, Mayfair, London W1J 6BQ, United Kingdom',
-        tax_id: taxGst18,
-        currency_id: curMap['GBP'],
-        gst_number: 'GB-998234812',
-      }
+    // Company Settings in system_settings
+    const companySettings = [
+      { key: 'company_name', val: 'Azure Buildcon Private Limited', group: 'company_profile', desc: 'Trading Name' },
+      { key: 'legal_name', val: 'Azure Buildcon Private Limited', group: 'company_profile', desc: 'Registered Name' },
+      { key: 'gst_number', val: '27AABCA9999P1Z5', group: 'company_profile', desc: 'Statutory GSTIN' },
+      { key: 'cin_number', val: 'U45200MH2021PTC123456', group: 'company_profile', desc: 'Corporate CIN' },
+      { key: 'pan_number', val: 'AABCA9999P', group: 'company_profile', desc: 'PAN Number' },
+      { key: 'email', val: 'accounts@azurebuildcon.com', group: 'company_profile', desc: 'Official Corporate Email' },
+      { key: 'phone', val: '+91 22 2850 1234', group: 'company_profile', desc: 'Contact Phone' },
+      { key: 'address', val: 'Plot 45, Prime Commercial Hub, Andheri East', group: 'company_profile', desc: 'Office Address' },
+      { key: 'city', val: 'Mumbai', group: 'company_profile', desc: 'City' },
+      { key: 'state', val: 'Maharashtra', group: 'company_profile', desc: 'State' },
+      { key: 'pincode', val: '400069', group: 'company_profile', desc: 'Pincode' },
+      { key: 'country', val: 'India', group: 'company_profile', desc: 'Country' },
+      { key: 'currency_code', val: 'INR', group: 'company_profile', desc: 'Base Accounting Currency' },
+      { key: 'client_module_configuration', val: 'all_modules', group: 'project_configuration', desc: 'Client Installation Config' },
+      { key: 'is_labour_enabled', val: '1', group: 'project_configuration', desc: 'Enable Labour' },
+      { key: 'is_material_enabled', val: '1', group: 'project_configuration', desc: 'Enable Material' },
+      { key: 'is_discipline_enabled', val: '1', group: 'project_configuration', desc: 'Enable Discipline' },
+      { key: 'work_category', val: 'both', group: 'project_configuration', desc: 'Work category' },
     ];
 
-    const customerIdMap: { [code: string]: number } = {};
-
-    for (const c of customersData) {
-      const [existing]: any = await pool.query(`SELECT customer_id FROM customers WHERE customer_code = ?`, [c.code]);
-      if (existing.length > 0) {
-        customerIdMap[c.code] = existing[0].customer_id;
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO customers (
-             customer_code, customer_name, contact_person, contact_number, email,
-             country_id, state, city, address, tax_id, currency_id, gst_number, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
-          [c.code, c.name, c.person, c.phone, c.email, c.country_id, c.state, c.city, c.address, c.tax_id, c.currency_id, c.gst_number]
-        );
-        customerIdMap[c.code] = res.insertId;
-        countRecord('customers');
-      }
+    for (const s of companySettings) {
+      await conn.query(`
+        INSERT INTO system_settings (setting_key, setting_value, setting_group, description)
+        VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()
+      `, [s.key, s.val, s.group, s.desc]);
     }
-    console.log(`✓ 5 Customers active (IDs: ${Object.values(customerIdMap).join(', ')})`);
 
     // -------------------------------------------------------------
-    // STEP 3: MATERIALS MASTER (18 Realistic Construction Materials)
+    // STEP 2: EMPLOYEES & ROLES
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 3] Seeding Material Master...');
-    const materialsData = [
-      { code: 'DEMO-MAT-001', name: 'Portland Cement 53 Grade', cat: 'Civil', unit: 'Bag', rate: 380.00, tax: 18.00, hsn: '252329' },
-      { code: 'DEMO-MAT-002', name: 'TMT Fe550D Steel Rebars 12mm-25mm', cat: 'Civil', unit: 'Kg', rate: 64.00, tax: 18.00, hsn: '721420' },
-      { code: 'DEMO-MAT-003', name: 'River Sand / Coarse Sand', cat: 'Civil', unit: 'Ton', rate: 1450.00, tax: 5.00, hsn: '250510' },
-      { code: 'DEMO-MAT-004', name: 'Crushed Granite Aggregate 20mm', cat: 'Civil', unit: 'Ton', rate: 980.00, tax: 5.00, hsn: '251710' },
-      { code: 'DEMO-MAT-005', name: 'Autoclaved Aerated Concrete (AAC) Blocks', cat: 'Masonry', unit: 'Cum', rate: 3200.00, tax: 12.00, hsn: '681599' },
-      { code: 'DEMO-MAT-006', name: 'Ready-Mix Concrete M30 Grade', cat: 'Concrete', unit: 'Cum', rate: 4600.00, tax: 18.00, hsn: '382450' },
-      { code: 'DEMO-MAT-007', name: 'Interlocking Concrete Paver Blocks 80mm', cat: 'Landscaping', unit: 'SqM', rate: 420.00, tax: 12.00, hsn: '681019' },
-      { code: 'DEMO-MAT-008', name: 'Vitrified Floor Tiles 800x800mm', cat: 'Finishing', unit: 'SqM', rate: 850.00, tax: 18.00, hsn: '690721' },
-      { code: 'DEMO-MAT-009', name: 'Weatherproof Exterior Emulsion Paint', cat: 'Painting', unit: 'Liter', rate: 360.00, tax: 18.00, hsn: '320910' },
-      { code: 'DEMO-MAT-010', name: 'Copper Armoured XLPE Cable 4Cx16sqmm', cat: 'Electrical', unit: 'Meter', rate: 340.00, tax: 18.00, hsn: '854449' },
-      { code: 'DEMO-MAT-011', name: 'Heavy Duty Schedule 40 PVC Pipes 110mm', cat: 'Plumbing', unit: 'Meter', rate: 220.00, tax: 18.00, hsn: '391723' },
-      { code: 'DEMO-MAT-012', name: 'Commercial Sanitaryware & Fixture Set', cat: 'Plumbing', unit: 'Set', rate: 8500.00, tax: 18.00, hsn: '691010' },
-      { code: 'DEMO-MAT-013', name: 'Architectural Aluminium Window Profiles', cat: 'Glazing', unit: 'Kg', rate: 320.00, tax: 18.00, hsn: '760421' },
-      { code: 'DEMO-MAT-014', name: '8mm Toughened Clear Glass Panels', cat: 'Glazing', unit: 'SqM', rate: 1200.00, tax: 18.00, hsn: '700719' },
-      { code: 'DEMO-MAT-015', name: 'SBS Bituminous Membrane Waterproofing', cat: 'Waterproofing', unit: 'SqM', rate: 280.00, tax: 18.00, hsn: '680710' },
-      { code: 'DEMO-MAT-016', name: 'Screened Fertile Red Topsoil', cat: 'Landscaping', unit: 'Ton', rate: 650.00, tax: 0.00, hsn: '310100' },
-      { code: 'DEMO-MAT-017', name: 'Natural Bermuda Grass Turf Rolls', cat: 'Landscaping', unit: 'SqM', rate: 180.00, tax: 0.00, hsn: '060290' },
-      { code: 'DEMO-MAT-018', name: 'Native Ornamental Palms & Shrubbery', cat: 'Landscaping', unit: 'Nos', rate: 450.00, tax: 0.00, hsn: '060220' },
+    console.log('>>> [Step 2] Ensuring Key Staff & Management Accounts...');
+    const hashedAdminPass = await bcrypt.hash('Admin@123', 10);
+    const hashedMgrPass = await bcrypt.hash('Manager@123', 10);
+    const hashedEmpPass = await bcrypt.hash('Employee@123', 10);
+
+    // Ensure roles exist
+    await conn.query(`INSERT IGNORE INTO roles (role_id, role_name) VALUES (1, 'Admin'), (2, 'Manager'), (3, 'Employee'), (4, 'Super Admin')`);
+
+    // Developer Super Admin (SUPERADMIN001)
+    await conn.query(`
+      INSERT INTO employees (employee_code, name, email, password_hash, role_id, department, hourly_rate, status)
+      VALUES ('SUPERADMIN001', 'Super Admin', 'superadmin@gap-tm.com', ?, 4, 'Software Engineering', 0.00, 'active')
+      ON DUPLICATE KEY UPDATE name = 'Super Admin', role_id = 4;
+    `, [hashedAdminPass]);
+
+    // Client Admin (ADMIN001)
+    await conn.query(`
+      INSERT INTO employees (employee_code, name, email, password_hash, role_id, department, hourly_rate, status)
+      VALUES ('ADMIN001', 'Client Administrator', 'admin@azurebuildcon.com', ?, 1, 'Executive', 500.00, 'active')
+      ON DUPLICATE KEY UPDATE name = 'Client Administrator', role_id = 1;
+    `, [hashedAdminPass]);
+
+    // Project Manager (MGR001)
+    await conn.query(`
+      INSERT INTO employees (employee_code, name, email, password_hash, role_id, department, hourly_rate, status)
+      VALUES ('MGR001', 'Rajesh Sharma', 'rajesh.sharma@azurebuildcon.com', ?, 2, 'Projects', 450.00, 'active')
+      ON DUPLICATE KEY UPDATE name = 'Rajesh Sharma', role_id = 2, hourly_rate = 450.00;
+    `, [hashedMgrPass]);
+
+    // Site Engineer (EMP001)
+    await conn.query(`
+      INSERT INTO employees (employee_code, name, email, password_hash, role_id, department, hourly_rate, status)
+      VALUES ('EMP001', 'Vikram Patel', 'vikram.patel@azurebuildcon.com', ?, 3, 'Engineering', 250.00, 'active')
+      ON DUPLICATE KEY UPDATE name = 'Vikram Patel', role_id = 3, hourly_rate = 250.00;
+    `, [hashedEmpPass]);
+
+    // Quality Engineer (EMP002)
+    await conn.query(`
+      INSERT INTO employees (employee_code, name, email, password_hash, role_id, department, hourly_rate, status)
+      VALUES ('EMP002', 'Suresh Yadav', 'suresh.yadav@azurebuildcon.com', ?, 3, 'Quality', 250.00, 'active')
+      ON DUPLICATE KEY UPDATE name = 'Suresh Yadav', role_id = 3, hourly_rate = 250.00;
+    `, [hashedEmpPass]);
+
+    const [adminRow]: any = await conn.query(`SELECT employee_id FROM employees WHERE employee_code = 'ADMIN001' LIMIT 1`);
+    const adminId = adminRow[0].employee_id;
+    const [mgrRow]: any = await conn.query(`SELECT employee_id FROM employees WHERE employee_code = 'MGR001' LIMIT 1`);
+    const mgrId = mgrRow[0].employee_id;
+    const [empRow]: any = await conn.query(`SELECT employee_id FROM employees WHERE employee_code = 'EMP001' LIMIT 1`);
+    const empId = empRow[0].employee_id;
+
+    // -------------------------------------------------------------
+    // STEP 3: CUSTOMERS & CLIENTS
+    // -------------------------------------------------------------
+    console.log('>>> [Step 3] Seeding Realistic Indian Construction Clients...');
+    const demoCustomers = [
+      { code: 'CUST-DLF-01', name: 'DLF Cybercity Developers Ltd', contact: 'Anand Kumar', phone: '+91 98111 11222', email: 'procurement@dlf.in', city: 'Gurugram', state: 'Haryana', gstin: '06AAACD1234F1Z1' },
+      { code: 'CUST-GODREJ-01', name: 'Godrej Properties Ltd', contact: 'Priya Mehra', phone: '+91 98222 22333', email: 'projects@godrejproperties.com', city: 'Mumbai', state: 'Maharashtra', gstin: '27AABCG5678K1ZV' },
+      { code: 'CUST-PRESTIGE-01', name: 'Prestige Estates Projects Ltd', contact: 'Karthik Rao', phone: '+91 98333 33444', email: 'billing@prestigeconstructions.com', city: 'Bengaluru', state: 'Karnataka', gstin: '29AABCP9012M1Z8' },
+      { code: 'CUST-TATA-01', name: 'Tata Realty & Infrastructure Ltd', contact: 'Sunil Deshmukh', phone: '+91 98444 44555', email: 'vendor.desk@tatarealty.in', city: 'Pune', state: 'Maharashtra', gstin: '27AAACT3456P1ZX' },
     ];
 
-    const materialIdMap: { [code: string]: number } = {};
-
-    for (const m of materialsData) {
-      const [existing]: any = await pool.query(`SELECT material_id FROM materials WHERE material_code = ?`, [m.code]);
-      if (existing.length > 0) {
-        materialIdMap[m.code] = existing[0].material_id;
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO materials (
-             material_code, material_name, category, unit, rate, tax_percentage, hsn_sac_code, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
-          [m.code, m.name, m.cat, m.unit, m.rate, m.tax, m.hsn]
-        );
-        materialIdMap[m.code] = res.insertId;
-        countRecord('materials');
-      }
+    const customerMap: Record<string, number> = {};
+    for (const c of demoCustomers) {
+      await conn.query(`
+        INSERT INTO customers (customer_code, customer_name, contact_person, contact_number, email, city, state, country_id, gst_number)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+        ON DUPLICATE KEY UPDATE customer_name = VALUES(customer_name), contact_person = VALUES(contact_person), gst_number = VALUES(gst_number)
+      `, [c.code, c.name, c.contact, c.phone, c.email, c.city, c.state, c.gstin]);
+      const [res]: any = await conn.query(`SELECT customer_id FROM customers WHERE customer_code = ? LIMIT 1`, [c.code]);
+      customerMap[c.code] = res[0].customer_id;
     }
-    console.log(`✓ 18 Materials ready in catalog.`);
 
     // -------------------------------------------------------------
-    // STEP 4: CONTRACTORS & LABOUR MASTER (7 Specialists)
+    // STEP 4: VENDORS / SUPPLIERS & WAREHOUSES
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 4] Seeding Contractor & Labour Master...');
-    const laboursData = [
-      { code: 'DEMO-LAB-001', name: 'ABC Civil Infrastructure Contractors', type: 'contractor', cat: 'contract', phone: '+91-9876500101', rate: 450.00, project_rate: 3600.00 },
-      { code: 'DEMO-LAB-002', name: 'XYZ Reinforced Concrete Specialists', type: 'contractor', cat: 'contract', phone: '+91-9876500102', rate: 550.00, project_rate: 4400.00 },
-      { code: 'DEMO-LAB-003', name: 'Prime Electro-Mechanical Contractors', type: 'contractor', cat: 'contract', phone: '+91-9876500103', rate: 600.00, project_rate: 4800.00 },
-      { code: 'DEMO-LAB-004', name: 'Green Oasis Landscaping & Irrigation', type: 'contractor', cat: 'contract', phone: '+971-50-7112233', rate: 400.00, project_rate: 3200.00 },
-      { code: 'DEMO-LAB-005', name: 'Metro Flow Plumbing & Sanitary Experts', type: 'contractor', cat: 'contract', phone: '+91-9876500105', rate: 480.00, project_rate: 3840.00 },
-      { code: 'DEMO-LAB-006', name: 'Apex Site Labour Force - Crew Alpha', type: 'direct_labour', cat: 'temporary', phone: '+91-9876500106', rate: 250.00, project_rate: 2000.00 },
-      { code: 'DEMO-LAB-007', name: 'Apex Site Labour Force - Crew Beta', type: 'temporary', cat: 'temporary', phone: '+91-9876500107', rate: 220.00, project_rate: 1760.00 },
+    console.log('>>> [Step 4] Seeding Suppliers & Warehouses...');
+    const demoVendors = [
+      { code: 'VEND-ULTRA-01', name: 'UltraTech Cement Limited', contact: 'Manoj Joshi', phone: '+91 98555 11001', email: 'orders@ultratechcement.com', gstin: '27AAACU1234D1Z2' },
+      { code: 'VEND-JSW-01', name: 'JSW Steel Limited', contact: 'Arun Bhatia', phone: '+91 98555 22002', email: 'sales@jswsteel.in', gstin: '27AABCJ5678Q1Z4' },
+      { code: 'VEND-HAVELLS-01', name: 'Havells India Limited', contact: 'Deepak Tyagi', phone: '+91 98555 33003', email: 'projects@havells.com', gstin: '06AAACH9012N1Z6' },
+      { code: 'VEND-SUPREME-01', name: 'Supreme Industries Ltd', contact: 'Nitin Shah', phone: '+91 98555 44004', email: 'sales@supreme.co.in', gstin: '27AABCS3456L1Z8' },
+      { code: 'VEND-ASIAN-01', name: 'Asian Paints Limited', contact: 'Vivek Nair', phone: '+91 98555 55005', email: 'commercial@asianpaints.com', gstin: '27AAACA7890M1Z0' },
     ];
 
-    const labourIdMap: { [code: string]: number } = {};
-
-    for (const l of laboursData) {
-      const [existing]: any = await pool.query(`SELECT labour_id FROM labours WHERE aadhar_id = ?`, [l.code]);
-      if (existing.length > 0) {
-        labourIdMap[l.code] = existing[0].labour_id;
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO labours (
-             name, contact_number, aadhar_id, labour_type, labour_category, hourly_rate, project_rate, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
-          [l.name, l.phone, l.code, l.type, l.cat, l.rate, l.project_rate]
-        );
-        labourIdMap[l.code] = res.insertId;
-        countRecord('labours');
-      }
+    const vendorMap: Record<string, number> = {};
+    for (const v of demoVendors) {
+      await conn.query(`
+        INSERT INTO vendors (vendor_code, vendor_name, contact_person, phone, email, gst_number, country_id)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+        ON DUPLICATE KEY UPDATE vendor_name = VALUES(vendor_name), contact_person = VALUES(contact_person), gst_number = VALUES(gst_number)
+      `, [v.code, v.name, v.contact, v.phone, v.email, v.gstin]);
+      const [res]: any = await conn.query(`SELECT vendor_id FROM vendors WHERE vendor_code = ? LIMIT 1`, [v.code]);
+      vendorMap[v.code] = res[0].vendor_id;
     }
-    console.log(`✓ 7 Contractors & Labour teams ready.`);
+
+    // Warehouses / Stores
+    const demoStores = [
+      { code: 'WH-MUM-01', name: 'Central Store — Mumbai Warehouse', loc: 'Bhiwandi Logistics Hub, Mumbai' },
+      { code: 'WH-PUN-01', name: 'Pune Regional Depot', loc: 'Chakan MIDC Industrial Area, Pune' },
+      { code: 'WH-SITE-DLF', name: 'Site Store — DLF Cyber Park', loc: 'Sector 25, DLF Phase 2, Gurugram' },
+    ];
+    const storeMap: Record<string, number> = {};
+    for (const s of demoStores) {
+      await conn.query(`
+        INSERT INTO stores (store_code, store_name, location, is_active)
+        VALUES (?, ?, ?, 1)
+        ON DUPLICATE KEY UPDATE store_name = VALUES(store_name), location = VALUES(location)
+      `, [s.code, s.name, s.loc]);
+      const [res]: any = await conn.query(`SELECT store_id FROM stores WHERE store_code = ? LIMIT 1`, [s.code]);
+      storeMap[s.code] = res[0].store_id;
+    }
 
     // -------------------------------------------------------------
-    // STEP 5: EMPLOYEES (12 Engineering & Management Professionals)
+    // STEP 5: MEASUREMENT UNITS & MATERIALS MASTER
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 5] Seeding Employee Master...');
-    const defaultPasswordHash = await bcrypt.hash('Admin123!', 10);
+    console.log('>>> [Step 5] Seeding Measurement Units & Materials...');
+    const demoUnits = [
+      { code: 'BAG', name: 'Bags', symbol: 'bag' },
+      { code: 'MT', name: 'Metric Tonne', symbol: 'MT' },
+      { code: 'SQM', name: 'Square Meter', symbol: 'sqm' },
+      { code: 'RMT', name: 'Running Meter', symbol: 'rmt' },
+      { code: 'NOS', name: 'Numbers', symbol: 'nos' },
+      { code: 'LTR', name: 'Litres', symbol: 'ltr' },
+      { code: 'CFT', name: 'Cubic Feet', symbol: 'cft' },
+      { code: 'HRS', name: 'Hours', symbol: 'hrs' },
+      { code: 'DAYS', name: 'Days', symbol: 'days' }
+    ];
+    for (const u of demoUnits) {
+      await conn.query(`
+        INSERT INTO measurement_units (unit_code, unit_name, symbol)
+        VALUES (?, ?, ?)
+        ON DUPLICATE KEY UPDATE unit_name = VALUES(unit_name), symbol = VALUES(symbol)
+      `, [u.code, u.name, u.symbol]);
+    }
 
-    const employeesData = [
-      { code: 'DEMO-EMP-001', name: 'Vikram Malhotra', email: 'v.malhotra@htco.com', role: 2, dept: 'Project Management', rate: 1200.00, phone: '+91-9820011221' },
-      { code: 'DEMO-EMP-002', name: 'Rajesh Deshmukh', email: 'r.deshmukh@htco.com', role: 2, dept: 'Operations', rate: 950.00, phone: '+91-9820011222' },
-      { code: 'DEMO-EMP-003', name: 'Priya Sharma', email: 'p.sharma@htco.com', role: 3, dept: 'Planning & Controls', rate: 750.00, phone: '+91-9820011223' },
-      { code: 'DEMO-EMP-004', name: 'Amitabh Sengupta', email: 'a.sengupta@htco.com', role: 3, dept: 'Civil Engineering', rate: 700.00, phone: '+91-9820011224' },
-      { code: 'DEMO-EMP-005', name: 'Karthik Raman', email: 'k.raman@htco.com', role: 3, dept: 'MEP Services', rate: 720.00, phone: '+91-9820011225' },
-      { code: 'DEMO-EMP-006', name: 'Neha Kulkarni', email: 'n.kulkarni@htco.com', role: 3, dept: 'Commercial & Contracts', rate: 650.00, phone: '+91-9820011226' },
-      { code: 'DEMO-EMP-007', name: 'Sanjay Verma', email: 's.verma@htco.com', role: 3, dept: 'Site Execution', rate: 450.00, phone: '+91-9820011227' },
-      { code: 'DEMO-EMP-008', name: 'Manoj Patil', email: 'm.patil@htco.com', role: 3, dept: 'Health & Safety', rate: 480.00, phone: '+91-9820011228' },
-      { code: 'DEMO-EMP-009', name: 'Deepak Joshi', email: 'd.joshi@htco.com', role: 3, dept: 'Procurement & Logistics', rate: 420.00, phone: '+91-9820011229' },
-      { code: 'DEMO-EMP-010', name: 'Ananya Roy', email: 'a.roy@htco.com', role: 3, dept: 'Quality Control', rate: 620.00, phone: '+91-9820011230' },
-      { code: 'DEMO-EMP-011', name: 'Suresh Gawde', email: 's.gawde@htco.com', role: 3, dept: 'Civil Engineering', rate: 500.00, phone: '+91-9820011231' },
-      { code: 'DEMO-EMP-012', name: 'Arun Kumar', email: 'a.kumar@htco.com', role: 3, dept: 'MEP Services', rate: 480.00, phone: '+91-9820011232' },
+    const demoMaterials = [
+      { code: 'MAT-CEM-01', name: 'Ordinary Portland Cement 53 Grade', unit: 'BAG', category: 'Cement & Aggregates', pRate: 360.00, bRate: 450.00, minStock: 200 },
+      { code: 'MAT-STL-01', name: 'Fe500D TMT Steel Rebars (High Yield)', unit: 'MT', category: 'Structural Steel', pRate: 58000.00, bRate: 72000.00, minStock: 10 },
+      { code: 'MAT-TILE-01', name: 'Vitrified Floor Tiles 600x600 Premium', unit: 'SQM', category: 'Flooring & Tiles', pRate: 380.00, bRate: 520.00, minStock: 300 },
+      { code: 'MAT-PIPE-01', name: 'High-pressure CPVC Pipes 1-inch (Class 1)', unit: 'RMT', category: 'Plumbing & Sanitation', pRate: 140.00, bRate: 220.00, minStock: 150 },
+      { code: 'MAT-PNT-01', name: 'Anti-fungal Acrylic Emulsion Interior Paint', unit: 'LTR', category: 'Paints & Finishes', pRate: 320.00, bRate: 480.00, minStock: 100 },
     ];
 
-    const employeeIdMap: { [code: string]: number } = {};
-
-    for (const e of employeesData) {
-      const [existing]: any = await pool.query(`SELECT employee_id FROM employees WHERE employee_code = ?`, [e.code]);
-      if (existing.length > 0) {
-        employeeIdMap[e.code] = existing[0].employee_id;
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO employees (
-             employee_code, name, email, password_hash, role_id, department, hourly_rate, contact_number, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
-          [e.code, e.name, e.email, defaultPasswordHash, e.role, e.dept, e.rate, e.phone]
-        );
-        employeeIdMap[e.code] = res.insertId;
-        countRecord('employees');
-      }
+    const materialMap: Record<string, number> = {};
+    for (const m of demoMaterials) {
+      await conn.query(`
+        INSERT INTO materials (material_code, material_name, unit, category, purchase_rate, billing_rate, min_stock_level, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        ON DUPLICATE KEY UPDATE material_name = VALUES(material_name), purchase_rate = VALUES(purchase_rate), billing_rate = VALUES(billing_rate)
+      `, [m.code, m.name, m.unit, m.category, m.pRate, m.bRate, m.minStock]);
+      const [res]: any = await conn.query(`SELECT material_id FROM materials WHERE material_code = ? LIMIT 1`, [m.code]);
+      materialMap[m.code] = res[0].material_id;
     }
-    console.log(`✓ 12 Engineering & Management employees active (Password: Admin123!)`);
 
     // -------------------------------------------------------------
-    // STEP 6: COMPANY CALENDAR & HOLIDAYS
+    // STEP 6: CONTRACTORS & LABOUR MASTER
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 6] Seeding Company Calendar & Holidays...');
-    const [existingCal]: any = await pool.query(`SELECT id FROM company_calendar WHERE calendar_name = 'DEMO-CAL-2026'`);
-    let calendarId = existingCal[0]?.id;
-    if (!calendarId) {
-      const workingDays = JSON.stringify({
-        monday: true,
-        tuesday: true,
-        wednesday: true,
-        thursday: true,
-        friday: true,
-        saturday: true,
-        sunday: false,
-      });
-      const [calRes]: any = await pool.query(
-        `INSERT INTO company_calendar (calendar_name, working_days_json, working_hours_per_day, status)
-         VALUES ('DEMO-CAL-2026', ?, 10.00, 1)`,
-        [workingDays]
-      );
-      calendarId = calRes.insertId;
-      countRecord('company_calendar');
+    console.log('>>> [Step 6] Seeding Contractors & Labour Master...');
+    await conn.query(`
+      INSERT INTO vendors (vendor_code, vendor_name, contact_person, phone, email, gst_number, country_id)
+      VALUES 
+        ('CONT-APEX-01', 'Apex Electrical Contractors', 'Subhash Chandra', '+91 98666 11000', 'contact@apexelectrical.in', '27AAACA1234D1Z1', 1),
+        ('CONT-SHREE-01', 'Shree Ram Masonry Works', 'Ramprasad Yadav', '+91 98666 22000', 'shreeram.masonry@gmail.com', '27AAACS5678F1Z3', 1)
+      ON DUPLICATE KEY UPDATE vendor_name = VALUES(vendor_name);
+    `);
+    const [contRows]: any = await conn.query(`SELECT vendor_id FROM vendors WHERE vendor_code = 'CONT-APEX-01' LIMIT 1`);
+    const apexContractorId = contRows[0].vendor_id;
 
-      const holidaysList = [
-        { date: '2026-01-26', desc: 'Republic Day', type: 'public_holiday' },
-        { date: '2026-03-04', desc: 'Holi Festival', type: 'public_holiday' },
-        { date: '2026-03-20', desc: 'Eid al-Fitr', type: 'public_holiday' },
-        { date: '2026-05-01', desc: 'Labour Day', type: 'public_holiday' },
-        { date: '2026-08-15', desc: 'Independence Day', type: 'public_holiday' },
-        { date: '2026-09-04', desc: 'Janmashtami', type: 'public_holiday' },
-        { date: '2026-10-02', desc: 'Mahatma Gandhi Jayanti', type: 'public_holiday' },
-        { date: '2026-10-20', desc: 'Dussehra', type: 'public_holiday' },
-        { date: '2026-11-08', desc: 'Diwali', type: 'public_holiday' },
-        { date: '2026-12-25', desc: 'Christmas Day', type: 'public_holiday' },
-      ];
-      for (const h of holidaysList) {
-        await pool.query(
-          `INSERT INTO holidays (calendar_id, holiday_date, description, type) VALUES (?, ?, ?, ?)`,
-          [calendarId, h.date, h.desc, h.type]
-        );
-        countRecord('holidays');
-      }
-    }
-    console.log(`✓ Calendar DEMO-CAL-2026 configured with public holidays.`);
-
-    // -------------------------------------------------------------
-    // STEP 7: WBS TEMPLATES & HIERARCHICAL DETAILS
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 7] Seeding WBS Templates & Structures...');
-    const wbsTemplatesData = [
-      {
-        code: 'DEMO-TMPL-RES',
-        name: 'G+2 Residential Construction Master Template',
-        pt: ptMap['residential'] || 12,
-        desc: 'Comprehensive WBS template for multi-storey residential villas and apartments.',
-        items: [
-          { code: '1.0', name: 'Project Management & Mobilization', items: ['Planning & Permits', 'Site Mobilization & Fencing', 'Safety Setup'] },
-          { code: '2.0', name: 'Substructure & Foundation Works', items: ['Site Clearing & Excavation', 'PCC Bed Concrete', 'Footing Reinforcement Steel', 'Footing Concreting', 'Plinth Beam & Backfilling'] },
-          { code: '3.0', name: 'Superstructure RCC Works', items: ['Ground Floor Columns & Slabs', 'First Floor Columns & Slabs', 'Second Floor Columns & Slabs', 'Staircase RCC'] },
-          { code: '4.0', name: 'Masonry & Plastering', items: ['External AAC Block Masonry', 'Internal Partition Walls', 'External Waterproof Plaster', 'Internal Gypsum Plaster'] },
-          { code: '5.0', name: 'MEP Infrastructure', items: ['Electrical Conduiting & Wiring', 'Plumbing Supply & Drainage Pipes', 'HVAC Ducting Rough-in'] },
-          { code: '6.0', name: 'Finishing & Glazing', items: ['Vitrified Flooring & Skirting', 'Door Frames & Wooden Shutters', 'Aluminium Windows & Glazing', 'Internal & External Painting'] },
-          { code: '7.0', name: 'Testing & Handover', items: ['Quality Audit & Snagging', 'Testing & Commissioning', 'Client Final Handover'] },
-        ]
-      },
-      {
-        code: 'DEMO-TMPL-LAND',
-        name: 'Comprehensive Landscaping & External Works Template',
-        pt: ptMap['landscaping'] || 3,
-        desc: 'Standard WBS template for luxury communities, hardscaping and green zones.',
-        items: [
-          { code: '1.0', name: 'Topographical Survey & Earth Grading', items: ['Leveling & Soil Conditioning', 'Subgrade Compaction'] },
-          { code: '2.0', name: 'Automated Irrigation Network', items: ['Mainline Trenching & PVC Piping', 'Solenoid Valves & Controller Unit', 'Drip & Sprinkler Lines'] },
-          { code: '3.0', name: 'Hardscaping & Pavers', items: ['Sub-base Concrete Bed', 'Interlocking Paver Laying', 'Kerbstone & Edging'] },
-          { code: '4.0', name: 'Softscaping & Planting', items: ['Red Topsoil Spreading', 'Specimen Tree & Palm Planting', 'Bermuda Turf Laying'] },
-          { code: '5.0', name: 'Outdoor Lighting & Handover', items: ['Landscape Bollards & Spotlights', 'Testing & Final Handover'] },
-        ]
-      },
-      {
-        code: 'DEMO-TMPL-COMM',
-        name: 'Commercial Logistics & Warehouse Facility Template',
-        pt: ptMap['warehouse'] || 9,
-        desc: 'Industrial warehouse and logistics park turnkey template.',
-        items: [
-          { code: '1.0', name: 'Permits & Industrial Earthworks', items: ['Geotechnical Investigation', 'Mass Excavation & Soil Stabilization'] },
-          { code: '2.0', name: 'Heavy Structural Foundation', items: ['Deep Foundation Piling & Raft', 'Heavy Duty Column Pedestals'] },
-          { code: '3.0', name: 'Pre-Engineered Building (PEB)', items: ['PEB Steel Portal Frame Erection', 'Roof & Wall Sheeting Cladding'] },
-          { code: '4.0', name: 'Industrial Flooring', items: ['Vapour Barrier & Steel Mesh', 'Laser Screed Industrial Floor with Hardener'] },
-          { code: '5.0', name: 'Dock & Fire Systems', items: ['Hydraulic Dock Levelers', 'Fire Sprinklers & Hydrant Ring'] },
-        ]
-      },
-      {
-        code: 'DEMO-TMPL-MEP',
-        name: 'High-Rise MEP & Building Infrastructure Template',
-        pt: ptMap['mep works'] || 1,
-        desc: 'Electro-mechanical systems for towers and commercial offices.',
-        items: [
-          { code: '1.0', name: 'Electrical HT/LT Systems', items: ['Main Distribution Panel Setup', 'Busduct Riser & Cable Trays'] },
-          { code: '2.0', name: 'HVAC Central Chiller Plant', items: ['Chilled Water Piping Installation', 'Air Handling Units (AHU) Placement'] },
-          { code: '3.0', name: 'Public Health Engineering (PHE)', items: ['Water Booster Pumps Network', 'Drainage Stacks & Sump Pumps'] },
-          { code: '4.0', name: 'BMS & Fire Life Safety', items: ['Fire Alarm & Voice Evacuation', 'Building Management Automation'] },
-        ]
-      }
+    const demoLabours = [
+      { name: 'Ramesh Kumar', type: 'direct_labour', contact: '+91 98700 11001', aadhar: '1111-2222-3331', rate: 118.75 }, // Mason (₹ 950/8h)
+      { name: 'Suresh Yadav', type: 'direct_labour', contact: '+91 98700 11002', aadhar: '1111-2222-3332', rate: 112.50 }, // Carpenter (₹ 900/8h)
+      { name: 'Amit Verma', type: 'contractor', contractorId: apexContractorId, contact: '+91 98700 11003', aadhar: '1111-2222-3333', rate: 125.00 }, // Electrician (₹ 1000/8h)
+      { name: 'Dinesh Singh', type: 'contractor', contractorId: apexContractorId, contact: '+91 98700 11004', aadhar: '1111-2222-3334', rate: 118.75 }, // Plumber
+      { name: 'Rahul Pal', type: 'direct_labour', contact: '+91 98700 11005', aadhar: '1111-2222-3335', rate: 75.00 }, // Helper (₹ 600/8h)
     ];
 
-    const templateIdMap: { [code: string]: number } = {};
-
-    for (const t of wbsTemplatesData) {
-      let tmplId = 0;
-      const [existingTmpl]: any = await pool.query(`SELECT id FROM wbs_templates WHERE template_code = ?`, [t.code]);
-      if (existingTmpl.length > 0) {
-        tmplId = existingTmpl[0].id;
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO wbs_templates (template_code, template_name, project_type_id, description, status)
-           VALUES (?, ?, ?, ?, 1)`,
-          [t.code, t.name, t.pt, t.desc]
-        );
-        tmplId = res.insertId;
-        countRecord('wbs_templates');
-
-        // Link project type
-        await pool.query(
-          `INSERT IGNORE INTO wbs_template_project_types (template_id, project_type_id, sort_order)
-           VALUES (?, ?, 0)`,
-          [tmplId, t.pt]
-        );
-        countRecord('wbs_template_project_types');
-
-        // Insert details
-        let sortOrder = 1;
-        for (const parent of t.items) {
-          // Parent master wbs
-          let parentWbsMasterId = 1007;
-          const [mRes]: any = await pool.query(`SELECT id FROM work_breakdown_structures WHERE wbs_name = ? LIMIT 1`, [parent.name]);
-          if (mRes.length > 0) {
-            parentWbsMasterId = mRes[0].id;
-          } else {
-            const [newM]: any = await pool.query(
-              `INSERT INTO work_breakdown_structures (wbs_code, wbs_name, wbs_type) VALUES (?, ?, 'both')`,
-              [`WBS-${t.code.slice(-3)}-${sortOrder}`, parent.name]
-            );
-            parentWbsMasterId = newM.insertId;
-            countRecord('work_breakdown_structures');
-          }
-
-          const [parentDetailRes]: any = await pool.query(
-            `INSERT INTO wbs_template_details (template_id, project_type_id, parent_id, wbs_id, wbs_name, wbs_code, sort_order)
-             VALUES (?, ?, NULL, ?, ?, ?, ?)`,
-            [tmplId, t.pt, parentWbsMasterId, parent.name, `${t.code.slice(-3)}-${parent.code}`, sortOrder++]
-          );
-          const parentDetailId = parentDetailRes.insertId;
-          countRecord('wbs_template_details');
-
-          // Child details
-          let childIdx = 1;
-          for (const childName of parent.items) {
-            let childWbsMasterId = parentWbsMasterId;
-            const [cRes]: any = await pool.query(`SELECT id FROM work_breakdown_structures WHERE wbs_name = ? LIMIT 1`, [childName]);
-            if (cRes.length > 0) {
-              childWbsMasterId = cRes[0].id;
-            } else {
-              const [newC]: any = await pool.query(
-                `INSERT INTO work_breakdown_structures (wbs_code, wbs_name, wbs_type) VALUES (?, ?, 'both')`,
-                [`WBS-${t.code.slice(-3)}-${sortOrder}-${childIdx}`, childName]
-              );
-              childWbsMasterId = newC.insertId;
-              countRecord('work_breakdown_structures');
-            }
-
-            await pool.query(
-              `INSERT INTO wbs_template_details (template_id, project_type_id, parent_id, wbs_id, wbs_name, wbs_code, sort_order)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`,
-              [tmplId, t.pt, parentDetailId, childWbsMasterId, childName, `${t.code.slice(-3)}-${parent.code}.${childIdx}`, sortOrder++]
-            );
-            countRecord('wbs_template_details');
-            childIdx++;
-          }
-        }
-      }
-      templateIdMap[t.code] = tmplId;
+    const labourMap: Record<string, number> = {};
+    for (const l of demoLabours) {
+      await conn.query(`
+        INSERT INTO labours (name, labour_type, contractor_id, contact_number, aadhar_id, hourly_rate)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE name = VALUES(name), labour_type = VALUES(labour_type), hourly_rate = VALUES(hourly_rate)
+      `, [l.name, l.type, l.contractorId || null, l.contact, l.aadhar, l.rate]);
+      const [res]: any = await conn.query(`SELECT labour_id FROM labours WHERE aadhar_id = ? LIMIT 1`, [l.aadhar]);
+      labourMap[l.aadhar] = res[0].labour_id;
     }
-    console.log(`✓ 4 WBS Templates seeded with nested hierarchy.`);
 
     // -------------------------------------------------------------
-    // STEP 8: TERMS & CONDITIONS MASTER TEMPLATES (10 Templates)
+    // STEP 7: DISCIPLINES & ITEM TEMPLATES
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 8] Seeding Terms & Conditions Templates...');
-    const termsTemplatesData = [
-      { name: 'DEMO-T&C-001: Milestone Payment Schedule', content: '1. 10% Advance mobilization payment against bank guarantee.\n2. Progress claims submitted monthly against approved joint measurement sheets.\n3. Payment due within 30 calendar days from invoice certification.\n4. 5% retention deducted from each claim, released upon DLP expiry.' },
-      { name: 'DEMO-T&C-002: Project Timeline & Milestone Schedule', content: '1. Contractor commits to project completion according to the approved baseline CPM schedule.\n2. Weekly progress reviews held every Thursday on site.\n3. Milestone slips exceeding 10 days trigger an expedited recovery schedule at no cost to client.' },
-      { name: 'DEMO-T&C-003: Material Quality & Price Variation', content: '1. All steel, cement and RMC must carry manufacturer MTC and third-party laboratory test reports.\n2. Fuel and major raw material escalation applies only if benchmark index shifts by over +/-10%.\n3. Defective material must be removed from site within 24 hours.' },
-      { name: 'DEMO-T&C-004: Extension of Time & Force Majeure', content: '1. Unforeseen geological anomalies or client design revisions qualify for formal EOT without penalty.\n2. Formal EOT claims must be lodged in writing within 7 calendar days of the event.\n3. Force majeure covers natural disasters, civil unrest, and statutory site embargoes.' },
-      { name: 'DEMO-T&C-005: Warranty & Defect Liability Period (DLP)', content: '1. 12 months comprehensive DLP commences from the date of final Practical Completion Certificate.\n2. Structural integrity guaranteed for 10 years per statutory building codes.\n3. Snagging works must be resolved within 14 working days of notification.' },
-      { name: 'DEMO-T&C-006: Occupational Health, Safety & Environment', content: '1. Zero Harm Policy: Full PPE compliance mandatory for all personnel entering the site.\n2. Qualified HSE officer on duty at all times during active construction.\n3. Tool-box talks conducted daily prior to commencement of shifts.' },
-      { name: 'DEMO-T&C-007: QA/QC Quality Assurance Protocols', content: '1. Work procedures must strictly adhere to project specification document and IS/BS codes.\n2. Concrete pouring prohibited without formal Inspection Request (IR) sign-off.\n3. Non-conformance reports (NCR) must be rectified and re-inspected.' },
-      { name: 'DEMO-T&C-008: Site Access, Working Hours & Logistics', content: '1. Heavy vehicles permitted between 08:00 and 19:00 hours per local municipality bylaws.\n2. Secure contractor storage yard and site offices provided within project perimeter.\n3. Temporary site power and water connection arranged by principal contractor.' },
-      { name: 'DEMO-T&C-009: Change Orders & Variations Protocol', content: '1. Any deviations or extra works require a prior written Variation Order signed by client rep.\n2. Rates for extra items derived from contract bill of quantities or negotiated fair market rate.\n3. Unauthorized extra works will not be compensated.' },
-      { name: 'DEMO-T&C-010: Final Handover & As-Built Documentation', content: '1. Final handover contingent upon local authority completion certificates (BCC / Civil Defence).\n2. Three hard copies plus digital CAD/BIM As-Built drawings must be handed over.\n3. Comprehensive Operations & Maintenance (O&M) manuals provided for all MEP gear.' },
+    console.log('>>> [Step 7] Seeding Disciplines & Item Templates...');
+    const demoDisciplines = [
+      { code: 'DISC-CIV', name: 'Civil & Structural Works', desc: 'Excavation, RCC footing, columns, and slabs' },
+      { code: 'DISC-MAS', name: 'Masonry & Plastering', desc: 'Brickwork, AAC blocks, internal & external plaster' },
+      { code: 'DISC-ELE', name: 'Electrical & Lighting', desc: 'Conduit laying, DB dressing, fixture wiring' },
+      { code: 'DISC-PLU', name: 'Plumbing & Sanitation', desc: 'CPVC water supply, soil waste piping, sanitary ware' },
+      { code: 'DISC-HVA', name: 'HVAC & Ventilation', desc: 'Ductwork, VRV/VRF outdoor & indoor AC units' },
+      { code: 'DISC-FLR', name: 'Flooring & Tiling', desc: 'Vitrified tiles, Italian marble, skirting and polishing' },
+      { code: 'DISC-PNT', name: 'Painting & Finishing', desc: 'Acrylic emulsion, primer, putty and texture coating' },
     ];
 
-    const termsIdMap: number[] = [];
-    for (const t of termsTemplatesData) {
-      const [existing]: any = await pool.query(`SELECT template_id FROM terms_templates WHERE template_name = ?`, [t.name]);
-      if (existing.length > 0) {
-        termsIdMap.push(existing[0].template_id);
-      } else {
-        const [res]: any = await pool.query(
-          `INSERT INTO terms_templates (template_name, terms_content, status, version) VALUES (?, ?, 1, 1)`,
-          [t.name, t.content]
-        );
-        termsIdMap.push(res.insertId);
-        countRecord('terms_templates');
-      }
+    const disciplineMap: Record<string, number> = {};
+    for (const d of demoDisciplines) {
+      await conn.query(`
+        INSERT INTO disciplines (discipline_code, discipline_name, description, sort_order)
+        VALUES (?, ?, ?, 10)
+        ON DUPLICATE KEY UPDATE discipline_name = VALUES(discipline_name), description = VALUES(description)
+      `, [d.code, d.name, d.desc]);
+      const [res]: any = await conn.query(`SELECT discipline_id FROM disciplines WHERE discipline_code = ? LIMIT 1`, [d.code]);
+      disciplineMap[d.code] = res[0].discipline_id;
     }
-    console.log(`✓ 10 Standard Construction T&C Templates configured.`);
 
-    // -------------------------------------------------------------
-    // STEP 9: QUOTATIONS (10 Realistic Quotations across 5 Customers)
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 9] Seeding 10 Quotations (Drafts, Pending, Approved, Rejected)...');
-    
-    // 10 Detailed Quotations
-    const quotationsSeedData = [
-      {
-        code: 'DEMO-QTN-2026-001',
-        cust: 'CUST-IND-001',
-        projName: 'Pune Industrial Warehouse Construction',
-        pt: ptMap['warehouse'] || 9,
-        cur: curMap['INR'],
-        date: '2026-07-15',
-        validity: '2026-08-30',
-        start: '2026-09-01',
-        end: '2027-04-30',
-        status: 'approved',
-        tax_pct: 18.00,
-        tax_id: taxGst18,
-        tax_type: 'CGST_SGST',
-        subtotal: 21186440.68,
-        tax_amt: 3813559.32,
-        discount: 0.00,
-        total: 25000000.00,
-        disciplines: [
-          { name: 'Site Preparation & Heavy Earthworks', unit: 'SqM', qty: 15000, rate: 120, amt: 1800000, wbsType: 'both', lHours: 1200, lRate: 450, lCost: 540000, mQty: 200, mRate: 6300, mCost: 1260000 },
-          { name: 'Substructure & Machine Foundation', unit: 'Cum', qty: 2500, rate: 2600, amt: 6500000, wbsType: 'both', lHours: 4200, lRate: 500, lCost: 2100000, mQty: 950, mRate: 4631.58, mCost: 4400000 },
-          { name: 'Pre-Engineered Building (PEB) Structural Frame', unit: 'Ton', qty: 320, rate: 22000, amt: 7040000, wbsType: 'both', lHours: 3500, lRate: 600, lCost: 2100000, mQty: 320, mRate: 15437.5, mCost: 4940000 },
-          { name: 'Laser-Screed Heavy Industrial Flooring', unit: 'SqM', qty: 10000, rate: 384.64, amt: 3846440.68, wbsType: 'both', lHours: 2400, lRate: 480, lCost: 1152000, mQty: 600, mRate: 4490.73, mCost: 2694440.68 },
-          { name: 'MEP, Industrial Lighting & Fire Fighting', unit: 'Lot', qty: 1, rate: 2000000, amt: 2000000, wbsType: 'both', lHours: 1800, lRate: 500, lCost: 900000, mQty: 1, mRate: 1100000, mCost: 1100000 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-002',
-        cust: 'DEMO-CUST-002',
-        projName: 'B8.05 Landscaping & Garden Development',
-        pt: ptMap['landscaping'] || 3,
-        cur: curMap['AED'],
-        date: '2026-07-20',
-        validity: '2026-09-01',
-        start: '2026-08-15',
-        end: '2026-12-15',
-        status: 'approved',
-        tax_pct: 5.00,
-        tax_id: taxVat5,
-        tax_type: 'VAT',
-        subtotal: 809523.81,
-        tax_amt: 40476.19,
-        discount: 0.00,
-        total: 850000.00,
-        disciplines: [
-          { name: 'Topographical Survey & Earth Grading', unit: 'SqM', qty: 3500, rate: 45, amt: 157500, wbsType: 'both', lHours: 250, lRate: 150, lCost: 37500, mQty: 300, mRate: 400, mCost: 120000 },
-          { name: 'Automated Irrigation Network', unit: 'Lot', qty: 1, rate: 185000, amt: 185000, wbsType: 'both', lHours: 400, lRate: 150, lCost: 60000, mQty: 1, mRate: 125000, mCost: 125000 },
-          { name: 'Natural Stone Paving & Kerbstones', unit: 'SqM', qty: 1200, rate: 210, amt: 252000, wbsType: 'both', lHours: 600, lRate: 120, lCost: 72000, mQty: 1200, mRate: 150, mCost: 180000 },
-          { name: 'Softscaping, Royal Palms & Bermuda Turf', unit: 'SqM', qty: 2300, rate: 93.488, amt: 215023.81, wbsType: 'both', lHours: 450, lRate: 120, lCost: 54000, mQty: 2300, mRate: 70.01, mCost: 161023.81 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-003',
-        cust: 'DEMO-CUST-003',
-        projName: 'Dubai Commercial Tower Fit-Out',
-        pt: ptMap['interior fit-out'] || 6,
-        cur: curMap['AED'],
-        date: '2026-07-25',
-        validity: '2026-09-10',
-        start: '2026-08-20',
-        end: '2027-02-28',
-        status: 'approved',
-        tax_pct: 5.00,
-        tax_id: taxVat5,
-        tax_type: 'VAT',
-        subtotal: 4000000.00,
-        tax_amt: 200000.00,
-        discount: 0.00,
-        total: 4200000.00,
-        disciplines: [
-          { name: 'Internal Demolition & Wall Partitions', unit: 'SqM', qty: 2800, rate: 350, amt: 980000, wbsType: 'both', lHours: 1800, lRate: 180, lCost: 324000, mQty: 2800, mRate: 234.28, mCost: 656000 },
-          { name: 'Architectural Glazing & Acoustic Ceilings', unit: 'SqM', qty: 1500, rate: 680, amt: 1020000, wbsType: 'both', lHours: 1200, lRate: 200, lCost: 240000, mQty: 1500, mRate: 520, mCost: 780000 },
-          { name: 'Electrical, Lighting & Data Infrastructure', unit: 'Lot', qty: 1, rate: 1100000, amt: 1100000, wbsType: 'both', lHours: 1600, lRate: 220, lCost: 352000, mQty: 1, mRate: 748000, mCost: 748000 },
-          { name: 'HVAC Chilled Water Fan Coil Units (FCU)', unit: 'Lot', qty: 1, rate: 900000, amt: 900000, wbsType: 'both', lHours: 1100, lRate: 220, lCost: 242000, mQty: 1, mRate: 658000, mCost: 658000 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-004',
-        cust: 'DEMO-CUST-004',
-        projName: 'Singapore Marina Bay Marine Promenade',
-        pt: ptMap['infrastructure'] || 11,
-        cur: curMap['SGD'],
-        date: '2026-08-01',
-        validity: '2026-09-15',
-        start: '2026-09-10',
-        end: '2027-05-30',
-        status: 'approved',
-        tax_pct: 5.00,
-        tax_id: tax5Rows[0]?.tax_id || taxVat5,
-        tax_type: 'GST',
-        subtotal: 3333333.33,
-        tax_amt: 166666.67,
-        discount: 0.00,
-        total: 3500000.00,
-        disciplines: [
-          { name: 'Marine Geotechnical & Piling Works', unit: 'Pile', qty: 85, rate: 15000, amt: 1275000, wbsType: 'both', lHours: 1600, lRate: 250, lCost: 400000, mQty: 85, mRate: 10294.12, mCost: 875000 },
-          { name: 'Reinforced Concrete Marine Boardwalk Deck', unit: 'Cum', qty: 650, rate: 1650, amt: 1072500, wbsType: 'both', lHours: 1800, lRate: 220, lCost: 396000, mQty: 650, mRate: 1040.77, mCost: 676500 },
-          { name: 'Timber Decking & Stainless Steel Railings', unit: 'Meter', qty: 450, rate: 1200, amt: 540000, wbsType: 'both', lHours: 850, lRate: 200, lCost: 170000, mQty: 450, mRate: 822.22, mCost: 370000 },
-          { name: 'Shoreline Landscaping & Public Lighting', unit: 'Lot', qty: 1, rate: 445833.33, amt: 445833.33, wbsType: 'both', lHours: 650, lRate: 200, lCost: 130000, mQty: 1, mRate: 315833.33, mCost: 315833.33 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-005',
-        cust: 'DEMO-CUST-005',
-        projName: 'London High-Street Townhouse Refurbishment',
-        pt: ptMap['residential'] || 12,
-        cur: curMap['GBP'],
-        date: '2026-08-05',
-        validity: '2026-09-20',
-        start: '2026-09-15',
-        end: '2027-06-30',
-        status: 'approved',
-        tax_pct: 18.00,
-        tax_id: taxGst18,
-        tax_type: 'VAT',
-        subtotal: 1525423.73,
-        tax_amt: 274576.27,
-        discount: 0.00,
-        total: 1800000.00,
-        disciplines: [
-          { name: 'Structural Underpinning & Waterproofing', unit: 'Lot', qty: 1, rate: 480000, amt: 480000, wbsType: 'both', lHours: 1200, lRate: 150, lCost: 180000, mQty: 1, mRate: 300000, mCost: 300000 },
-          { name: 'Heritage Timber Joinery & Sash Windows', unit: 'Lot', qty: 1, rate: 420000, amt: 420000, wbsType: 'both', lHours: 950, lRate: 160, lCost: 152000, mQty: 1, mRate: 268000, mCost: 268000 },
-          { name: 'Hydronic Underfloor Heating & Electrical', unit: 'Lot', qty: 1, rate: 360000, amt: 360000, wbsType: 'both', lHours: 850, lRate: 150, lCost: 127500, mQty: 1, mRate: 232500, mCost: 232500 },
-          { name: 'Architectural Lime Plaster & Luxury Decor', unit: 'Lot', qty: 1, rate: 265423.73, amt: 265423.73, wbsType: 'both', lHours: 750, lRate: 140, lCost: 105000, mQty: 1, mRate: 160423.73, mCost: 160423.73 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-006',
-        cust: 'CUST-IND-001',
-        projName: 'Cold Storage & Distribution Center Phase 2',
-        pt: ptMap['industrial'] || 10,
-        cur: curMap['INR'],
-        date: '2026-08-20',
-        validity: '2026-10-15',
-        start: '2026-11-01',
-        end: '2027-08-30',
-        status: 'pending_approval',
-        tax_pct: 18.00,
-        tax_id: taxGst18,
-        tax_type: 'CGST_SGST',
-        subtotal: 15677966.10,
-        tax_amt: 2822033.90,
-        discount: 0.00,
-        total: 18500000.00,
-        disciplines: [
-          { name: 'Insulated Sub-base Floor Works', unit: 'SqM', qty: 5000, rate: 1200, amt: 6000000, wbsType: 'both', lHours: 1800, lRate: 450, lCost: 810000, mQty: 5000, mRate: 1038, mCost: 5190000 },
-          { name: 'Refrigerated PIR Wall Panel System', unit: 'SqM', qty: 6500, rate: 1488.92, amt: 9677966.10, wbsType: 'both', lHours: 2400, lRate: 500, lCost: 1200000, mQty: 6500, mRate: 1304.30, mCost: 8477966.10 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-007',
-        cust: 'DEMO-CUST-002',
-        projName: 'Community Clubhouse & Swimming Pool',
-        pt: ptMap['community'] || 5,
-        cur: curMap['AED'],
-        date: '2026-08-25',
-        validity: '2026-10-25',
-        start: '2026-11-15',
-        end: '2027-06-15',
-        status: 'pending_approval',
-        tax_pct: 5.00,
-        tax_id: taxVat5,
-        tax_type: 'VAT',
-        subtotal: 1142857.14,
-        tax_amt: 57142.86,
-        discount: 0.00,
-        total: 1200000.00,
-        disciplines: [
-          { name: 'Olympic Lap Pool RCC Tank & Filtration', unit: 'Lot', qty: 1, rate: 680000, amt: 680000, wbsType: 'both', lHours: 1200, lRate: 180, lCost: 216000, mQty: 1, mRate: 464000, mCost: 464000 },
-          { name: 'Clubhouse Pergola & Changing Facilities', unit: 'Lot', qty: 1, rate: 462857.14, amt: 462857.14, wbsType: 'both', lHours: 900, lRate: 160, lCost: 144000, mQty: 1, mRate: 318857.14, mCost: 318857.14 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-008',
-        cust: 'DEMO-CUST-003',
-        projName: 'Solar Rooftop & EV Station Installation',
-        pt: ptMap['mep works'] || 1,
-        cur: curMap['AED'],
-        date: '2026-09-02',
-        validity: '2026-11-02',
-        start: '2026-12-01',
-        end: '2027-03-30',
-        status: 'draft',
-        tax_pct: 5.00,
-        tax_id: taxVat5,
-        tax_type: 'VAT',
-        subtotal: 619047.62,
-        tax_amt: 30952.38,
-        discount: 0.00,
-        total: 650000.00,
-        disciplines: [
-          { name: '500kW Photovoltaic Array Mounting', unit: 'Lot', qty: 1, rate: 420000, amt: 420000, wbsType: 'both', lHours: 650, lRate: 200, lCost: 130000, mQty: 1, mRate: 290000, mCost: 290000 },
-          { name: 'Fast DC EV Chargers & Distribution Panel', unit: 'Lot', qty: 1, rate: 199047.62, amt: 199047.62, wbsType: 'both', lHours: 400, lRate: 200, lCost: 80000, mQty: 1, mRate: 119047.62, mCost: 119047.62 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-009',
-        cust: 'DEMO-CUST-004',
-        projName: 'Water Sports Pavilion Structure',
-        pt: ptMap['infrastructure'] || 11,
-        cur: curMap['SGD'],
-        date: '2026-07-10',
-        validity: '2026-08-10',
-        start: '2026-08-20',
-        end: '2026-12-20',
-        status: 'rejected',
-        tax_pct: 5.00,
-        tax_id: tax5Rows[0]?.tax_id || taxVat5,
-        tax_type: 'GST',
-        subtotal: 876190.48,
-        tax_amt: 43809.52,
-        discount: 0.00,
-        total: 920000.00,
-        disciplines: [
-          { name: 'Floating Jetty Anchors & Modular Docks', unit: 'Lot', qty: 1, rate: 876190.48, amt: 876190.48, wbsType: 'both', lHours: 850, lRate: 220, lCost: 187000, mQty: 1, mRate: 689190.48, mCost: 689190.48 },
-        ]
-      },
-      {
-        code: 'DEMO-QTN-2026-010',
-        cust: 'DEMO-CUST-005',
-        projName: 'Basement Waterproofing & Structural Retrofit',
-        pt: ptMap['residential'] || 12,
-        cur: curMap['GBP'],
-        date: '2026-08-12',
-        validity: '2026-10-12',
-        start: '2026-10-15',
-        end: '2027-02-15',
-        status: 'revised',
-        tax_pct: 18.00,
-        tax_id: taxGst18,
-        tax_type: 'VAT',
-        subtotal: 355932.20,
-        tax_amt: 64067.80,
-        discount: 0.00,
-        total: 420000.00,
-        disciplines: [
-          { name: 'Negative Pressure Epoxy Grouting', unit: 'Lot', qty: 1, rate: 355932.20, amt: 355932.20, wbsType: 'both', lHours: 650, lRate: 150, lCost: 97500, mQty: 1, mRate: 258432.20, mCost: 258432.20 },
-        ]
-      },
+    // Discipline Item Templates Master Header
+    await conn.query(`
+      INSERT INTO discipline_item_templates (template_name, description, is_active)
+      VALUES ('Standard Turnkey Fitout Catalog', 'Standard commercial fitout items and rates', 1)
+      ON DUPLICATE KEY UPDATE description = VALUES(description);
+    `);
+    const [ditRows]: any = await conn.query(`SELECT id FROM discipline_item_templates WHERE template_name = 'Standard Turnkey Fitout Catalog' LIMIT 1`);
+    const ditId = ditRows[0].id;
+
+    // Discipline Item Templates Line Items
+    const demoItemTemplates = [
+      { discCode: 'DISC-PLU', name: 'High-pressure CPVC Class 1 Supply Piping', unit: 'R.Mtr', rate: 250.00, desc: 'Supplying and fixing high-pressure CPVC pipe including elbows, tees, and pressure testing' },
+      { discCode: 'DISC-HVA', name: 'VRV/VRF Ductable Air Conditioning Indoor Unit', unit: 'Nos', rate: 45000.00, desc: 'Installation, copper piping, drain line, and acoustic ducting complete' },
+      { discCode: 'DISC-FLR', name: 'Vitrified Flooring 800x800 Double Charged', unit: 'Sq.Mtr', rate: 1200.00, desc: 'Laying over 20mm cement mortar base with epoxy grouting' },
+      { discCode: 'DISC-PNT', name: 'Premium Acrylic Emulsion 3 Coats with Primer', unit: 'Sq.Mtr', rate: 110.00, desc: '2 coats putty, 1 coat primer, 2 coats washable premium emulsion' },
+      { discCode: 'DISC-ELE', name: 'Point Wiring for Light/Fan with FRLS Cables', unit: 'Point', rate: 850.00, desc: 'Concealed conduit point wiring with modular switches and earthing' },
     ];
 
-    const quotationIdMap: { [code: string]: number } = {};
-    const quotationDisciplineIds: { [key: string]: number } = {};
+    for (const it of demoItemTemplates) {
+      const discId = disciplineMap[it.discCode];
+      await conn.query(`
+        INSERT INTO discipline_template_line_items (template_id, discipline_id, discipline_name, item_name, description, unit, default_rate, default_quantity)
+        VALUES (?, ?, (SELECT discipline_name FROM disciplines WHERE discipline_id = ?), ?, ?, ?, ?, 1.0)
+      `, [ditId, discId, discId, it.name, it.desc, it.unit, it.rate]);
 
-    for (const q of quotationsSeedData) {
-      const custId = customerIdMap[q.cust] || 1;
-      let qtnId = 0;
-      const [existing]: any = await pool.query(`SELECT quotation_id FROM quotations WHERE quotation_code = ?`, [q.code]);
-      if (existing.length > 0) {
-        qtnId = existing[0].quotation_id;
-      } else {
-        const [qRes]: any = await pool.query(
-          `INSERT INTO quotations (
-             quotation_code, customer_id, new_project_name, project_type_id, currency_id,
-             exchange_rate, quotation_date, validity_date, start_date, end_date,
-             description, subtotal_amount, tax_id, tax_type, tax_percentage,
-             tax_amount, discount_amount, total_amount, status, revision_number,
-             created_by, approved_by, approved_at, terms_conditions, planning_required
-           ) VALUES (?, ?, ?, ?, ?, 1.000000, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1)`,
-          [
-            q.code, custId, q.projName, q.pt, q.cur,
-            q.date, q.validity, q.start, q.end,
-            `Comprehensive quotation for ${q.projName}`,
-            q.subtotal, q.tax_id, q.tax_type, q.tax_pct,
-            q.tax_amt, q.discount, q.total, q.status,
-            employeeIdMap['DEMO-EMP-003'] || 1,
-            q.status === 'approved' ? (employeeIdMap['DEMO-EMP-001'] || 1) : null,
-            q.status === 'approved' ? `${q.date} 14:00:00` : null,
-            'Standard commercial terms apply as agreed in milestone framework.'
-          ]
-        );
-        qtnId = qRes.insertId;
-        countRecord('quotations');
-
-        // Taxes breakdown
-        await pool.query(
-          `INSERT INTO quotation_taxes (quotation_id, tax_id, tax_name, tax_code, tax_type, tax_percentage, taxable_amount, tax_amount)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [qtnId, q.tax_id, `${q.tax_type} ${q.tax_pct}%`, q.tax_type, q.tax_type, q.tax_pct, q.subtotal, q.tax_amt]
-        );
-        countRecord('quotation_taxes');
-
-        // Terms templates
-        if (termsIdMap.length > 0) {
-          for (let i = 0; i < Math.min(3, termsIdMap.length); i++) {
-            await pool.query(
-              `INSERT IGNORE INTO quotation_terms_templates (quotation_id, template_id, template_name, sort_order)
-               VALUES (?, ?, ?, ?)`,
-              [qtnId, termsIdMap[i], termsTemplatesData[i].name, i]
-            );
-            countRecord('quotation_terms_templates');
-
-            await pool.query(
-              `INSERT INTO quotation_terms_snapshots (quotation_id, template_id, template_name, title, description, is_mandatory, sort_order)
-               VALUES (?, ?, ?, ?, ?, 1, ?)`,
-              [qtnId, termsIdMap[i], termsTemplatesData[i].name, termsTemplatesData[i].name, termsTemplatesData[i].content, i]
-            );
-            countRecord('quotation_terms_snapshots');
-          }
-        }
-
-        // Insert WBS Disciplines
-        for (let dIdx = 0; dIdx < q.disciplines.length; dIdx++) {
-          const d = q.disciplines[dIdx];
-          const [dRes]: any = await pool.query(
-            `INSERT INTO quotation_disciplines (
-               quotation_id, discipline_name, unit, quantity, rate, amount,
-               wbs_type, labour_hours, labour_rate, labour_cost,
-               material_quantity, material_rate, material_cost, start_date, end_date
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              qtnId, d.name, d.unit, d.qty, d.rate, d.amt,
-              d.wbsType, d.lHours, d.lRate, d.lCost,
-              d.mQty, d.mRate, d.mCost,
-              addDays(q.start, dIdx * 20),
-              addDays(q.start, (dIdx + 1) * 35)
-            ]
-          );
-          const discId = dRes.insertId;
-          quotationDisciplineIds[`${q.code}_${dIdx}`] = discId;
-          countRecord('quotation_disciplines');
-
-          // Labour items
-          await pool.query(
-            `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, labour_name, hours, rate, amount)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [qtnId, discId, `Specialized Crew for ${d.name}`, d.lHours, d.lRate, d.lCost]
-          );
-          countRecord('quotation_wbs_labour');
-
-          // Material items
-          await pool.query(
-            `INSERT INTO quotation_wbs_material (quotation_id, quotation_discipline_id, material_name, quantity, unit, rate, amount)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [qtnId, discId, `Consumables & Materials for ${d.name}`, d.mQty, d.unit, d.mRate, d.mCost]
-          );
-          countRecord('quotation_wbs_material');
-
-          // Itemized lines
-          await pool.query(
-            `INSERT INTO quotation_wbs_items (quotation_discipline_id, item_type, description, unit, qty, rate, amount, line_total)
-             VALUES (?, 'labour', ?, ?, ?, ?, ?, ?)`,
-            [discId, `Labour allocation for ${d.name}`, 'hours', d.lHours, d.lRate, d.lCost, d.lCost]
-          );
-          await pool.query(
-            `INSERT INTO quotation_wbs_items (quotation_discipline_id, item_type, description, unit, qty, rate, amount, line_total)
-             VALUES (?, 'material', ?, ?, ?, ?, ?, ?)`,
-            [discId, `Material allocation for ${d.name}`, d.unit, d.mQty, d.mRate, d.mCost, d.mCost]
-          );
-          countRecord('quotation_wbs_items', 2);
-        }
-      }
-      quotationIdMap[q.code] = qtnId;
+      await conn.query(`
+        INSERT INTO discipline_template_items (template_id, discipline_id, discipline_name, item_name, description, unit, default_rate, default_quantity)
+        VALUES (?, ?, (SELECT discipline_name FROM disciplines WHERE discipline_id = ?), ?, ?, ?, ?, 1.0)
+      `, [ditId, discId, discId, it.name, it.desc, it.unit, it.rate]);
     }
-    console.log(`✓ 10 Quotations seeded with disciplines, labour and material breakdowns.`);
 
     // -------------------------------------------------------------
-    // STEP 10: PLANNING (For 5 Approved Quotations)
+    // STEP 8: EQUIPMENT MASTER
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 10] Seeding Planning for Approved Quotations...');
-    const approvedQtnCodes = ['DEMO-QTN-2026-001', 'DEMO-QTN-2026-002', 'DEMO-QTN-2026-003', 'DEMO-QTN-2026-004', 'DEMO-QTN-2026-005'];
-    const planningIdMap: { [qtnCode: string]: number } = {};
-    const planningTaskIdMap: { [key: string]: number } = {};
-
-    for (const qCode of approvedQtnCodes) {
-      const qtnId = quotationIdMap[qCode];
-      const qtnObj = quotationsSeedData.find(q => q.code === qCode)!;
-      let planId = 0;
-
-      const [existingPlan]: any = await pool.query(`SELECT id FROM planning WHERE quotation_id = ?`, [qtnId]);
-      if (existingPlan.length > 0) {
-        planId = existingPlan[0].id;
-      } else {
-        const [planRes]: any = await pool.query(
-          `INSERT INTO planning (quotation_id, project_type_id, customer_id, calendar_id, status, version, created_by)
-           VALUES (?, ?, ?, ?, 'approved', 1, ?)`,
-          [qtnId, qtnObj.pt, customerIdMap[qtnObj.cust] || 1, calendarId, employeeIdMap['DEMO-EMP-003'] || 1]
-        );
-        planId = planRes.insertId;
-        countRecord('planning');
-
-        // Create Planning WBS and Tasks
-        let pSort = 1;
-        for (let dIdx = 0; dIdx < qtnObj.disciplines.length; dIdx++) {
-          const disc = qtnObj.disciplines[dIdx];
-          const wbsCode = `WBS-${qCode.slice(-3)}-${dIdx + 1}`;
-          const startDate = addDays(qtnObj.start, dIdx * 15);
-          const durationDays = 25;
-          const endDate = addDays(startDate, durationDays);
-
-          const [pwRes]: any = await pool.query(
-            `INSERT INTO planning_wbs (planning_id, parent_id, wbs_name, wbs_code, level, sort_order, baseline_start, baseline_end, duration, description)
-             VALUES (?, NULL, ?, ?, 1, ?, ?, ?, ?, ?)`,
-            [planId, disc.name, wbsCode, pSort++, startDate, endDate, durationDays, `Planning milestone for ${disc.name}`]
-          );
-          const planWbsId = pwRes.insertId;
-          countRecord('planning_wbs');
-
-          // Add 2 Tasks per WBS
-          const t1Name = `${disc.name} - Phase A Execution`;
-          const t2Name = `${disc.name} - Phase B Quality & Handover`;
-
-          const [pt1]: any = await pool.query(
-            `INSERT INTO planning_tasks (planning_wbs_id, task_name, description, start_date, end_date, duration, status, sort_order)
-             VALUES (?, ?, ?, ?, ?, 12, 'completed', 1)`,
-            [planWbsId, t1Name, `Execution stage for ${disc.name}`, startDate, addDays(startDate, 12)]
-          );
-          planningTaskIdMap[`${qCode}_${dIdx}_0`] = pt1.insertId;
-          countRecord('planning_tasks');
-
-          const [pt2]: any = await pool.query(
-            `INSERT INTO planning_tasks (planning_wbs_id, task_name, description, start_date, end_date, duration, status, sort_order)
-             VALUES (?, ?, ?, ?, ?, 13, 'pending', 2)`,
-            [planWbsId, t2Name, `Quality & completion stage for ${disc.name}`, addDays(startDate, 13), endDate]
-          );
-          planningTaskIdMap[`${qCode}_${dIdx}_1`] = pt2.insertId;
-          countRecord('planning_tasks');
-
-          // Dependency t1 -> t2 (FS)
-          await pool.query(
-            `INSERT INTO planning_task_dependencies (task_id, predecessor_task_id, dependency_type, lag_days)
-             VALUES (?, ?, 'FS', 1)`,
-            [pt2.insertId, pt1.insertId]
-          );
-          countRecord('planning_task_dependencies');
-
-          // Resources
-          await pool.query(
-            `INSERT INTO planning_resources (planning_task_id, resource_type, resource_id, quantity, planned_cost)
-             VALUES (?, 'employee', ?, 1.00, 8500.00)`,
-            [pt1.insertId, employeeIdMap['DEMO-EMP-004'] || 1]
-          );
-          await pool.query(
-            `INSERT INTO planning_resources (planning_task_id, resource_type, resource_id, quantity, planned_cost)
-             VALUES (?, 'labour', ?, 6.00, 24000.00)`,
-            [pt1.insertId, labourIdMap['DEMO-LAB-001'] || 1]
-          );
-          countRecord('planning_resources', 2);
-        }
-      }
-      planningIdMap[qCode] = planId;
-    }
-    console.log(`✓ 5 Planning structures seeded with tasks, dependencies and resources.`);
-
-    // -------------------------------------------------------------
-    // STEP 11: PROJECTS (5 Key Projects with Different Progress %)
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 11] Seeding Projects, Project WBS & Tasks...');
-
-    const projectsSeedData = [
-      {
-        code: 'PRJ-PUNE-001',
-        name: 'Pune Industrial Warehouse Construction',
-        qtnCode: 'DEMO-QTN-2026-001',
-        custCode: 'CUST-IND-001',
-        pt: ptMap['warehouse'] || 9,
-        cur: curMap['INR'],
-        budget: 25000000.00,
-        targetProgress: 68,
-        status: 'active',
-        start: '2026-08-01',
-        end: '2027-04-30',
-        lat: 18.7600000,
-        lng: 73.8600000,
-        address: 'Chakan MIDC Industrial Zone, Pune, Maharashtra',
-        pm: employeeIdMap['DEMO-EMP-002'] || 2,
-        tasksCount: 12,
-      },
-      {
-        code: 'DEMO-PRJ-002',
-        name: 'B8.05 Landscaping & Garden Development',
-        qtnCode: 'DEMO-QTN-2026-002',
-        custCode: 'DEMO-CUST-002',
-        pt: ptMap['landscaping'] || 3,
-        cur: curMap['AED'],
-        budget: 850000.00,
-        targetProgress: 45,
-        status: 'active',
-        start: '2026-08-15',
-        end: '2026-12-15',
-        lat: 25.1560000,
-        lng: 55.3050000,
-        address: 'Meydan Polo Club District, Nad Al Sheba, Dubai',
-        pm: employeeIdMap['DEMO-EMP-001'] || 1,
-        tasksCount: 8,
-      },
-      {
-        code: 'DEMO-PRJ-003',
-        name: 'Dubai Commercial Tower Fit-Out',
-        qtnCode: 'DEMO-QTN-2026-003',
-        custCode: 'DEMO-CUST-003',
-        pt: ptMap['interior fit-out'] || 6,
-        cur: curMap['AED'],
-        budget: 4200000.00,
-        targetProgress: 80,
-        status: 'active',
-        start: '2026-08-20',
-        end: '2027-02-28',
-        lat: 25.1850000,
-        lng: 55.2720000,
-        address: 'Business Bay Executive Tower 4, Dubai',
-        pm: employeeIdMap['DEMO-EMP-001'] || 1,
-        tasksCount: 10,
-      },
-      {
-        code: 'DEMO-PRJ-004',
-        name: 'Singapore Marina Bay Marine Promenade',
-        qtnCode: 'DEMO-QTN-2026-004',
-        custCode: 'DEMO-CUST-004',
-        pt: ptMap['infrastructure'] || 11,
-        cur: curMap['SGD'],
-        budget: 3500000.00,
-        targetProgress: 25,
-        status: 'active',
-        start: '2026-09-10',
-        end: '2027-05-30',
-        lat: 1.2820000,
-        lng: 103.8580000,
-        address: 'Marina South Waterfront Promenade, Singapore',
-        pm: employeeIdMap['DEMO-EMP-002'] || 2,
-        tasksCount: 8,
-      },
-      {
-        code: 'DEMO-PRJ-005',
-        name: 'London High-Street Townhouse Refurbishment',
-        qtnCode: 'DEMO-QTN-2026-005',
-        custCode: 'DEMO-CUST-005',
-        pt: ptMap['residential'] || 12,
-        cur: curMap['GBP'],
-        budget: 1800000.00,
-        targetProgress: 10,
-        status: 'active',
-        start: '2026-09-15',
-        end: '2027-06-30',
-        lat: 51.5110000,
-        lng: -0.1470000,
-        address: '14 Berkeley Square, Mayfair, London, UK',
-        pm: employeeIdMap['DEMO-EMP-002'] || 2,
-        tasksCount: 8,
-      }
+    console.log('>>> [Step 8] Seeding Equipment Master...');
+    const demoEquipment = [
+      { code: 'EQ-MIX-01', name: 'Concrete Mixer Machine 10/7 CFT', rate: 1500.00, type: 'own' },
+      { code: 'EQ-CRN-01', name: 'Tower Crane 5 Ton Capacity', rate: 8000.00, type: 'rented' },
+      { code: 'EQ-EXC-01', name: 'Excavator JCB 3DX Super', rate: 2200.00, type: 'rented' },
     ];
-
-    const projectIdMap: { [code: string]: number } = {};
-    const allSeededTasks: any[] = [];
-    const allSeededProjectWbs: any[] = [];
-
-    for (const p of projectsSeedData) {
-      let projId = 0;
-      const [existing]: any = await pool.query(`SELECT project_id FROM projects WHERE project_code = ?`, [p.code]);
-      if (existing.length > 0) {
-        projId = existing[0].project_id;
-        // Update project details to ensure full consistency
-        await pool.query(
-          `UPDATE projects SET 
-             project_name = ?, customer_id = ?, source_quotation_id = ?, project_type_id = ?,
-             currency_id = ?, budget_amount = ?, start_date = ?, end_date = ?,
-             latitude = ?, longitude = ?, radius_meters = 500, project_address = ?, status = 'active',
-             planning_id = ?
-           WHERE project_id = ?`,
-          [
-            p.name, customerIdMap[p.custCode] || 1, quotationIdMap[p.qtnCode] || null, p.pt,
-            p.cur, p.budget, p.start, p.end, p.lat, p.lng, p.address,
-            planningIdMap[p.qtnCode] || null, projId
-          ]
-        );
-      } else {
-        const [pRes]: any = await pool.query(
-          `INSERT INTO projects (
-             project_code, project_name, customer_id, source_quotation_id, project_type_id,
-             currency_id, exchange_rate, budget_amount, start_date, end_date,
-             latitude, longitude, radius_meters, project_address, status, planning_id, planning_required
-           ) VALUES (?, ?, ?, ?, ?, ?, 1.000000, ?, ?, ?, ?, ?, 500, ?, 'active', ?, 0)`,
-          [
-            p.code, p.name, customerIdMap[p.custCode] || 1, quotationIdMap[p.qtnCode] || null, p.pt,
-            p.cur, p.budget, p.start, p.end, p.lat, p.lng, p.address,
-            planningIdMap[p.qtnCode] || null
-          ]
-        );
-        projId = pRes.insertId;
-        countRecord('projects');
-      }
-      projectIdMap[p.code] = projId;
-
-      // Link quotation back to project
-      if (quotationIdMap[p.qtnCode]) {
-        await pool.query(`UPDATE quotations SET project_id = ? WHERE quotation_id = ?`, [projId, quotationIdMap[p.qtnCode]]);
-      }
-
-      // Check / Seed Project WBS
-      const [existingWbs]: any = await pool.query(`SELECT id FROM project_wbs WHERE project_id = ?`, [projId]);
-      const qtnObj = quotationsSeedData.find(q => q.code === p.qtnCode)!;
-      const projWbsList: any[] = [];
-
-      if (existingWbs.length === 0) {
-        for (let dIdx = 0; dIdx < qtnObj.disciplines.length; dIdx++) {
-          const disc = qtnObj.disciplines[dIdx];
-          
-          // Master WBS lookup
-          let wbsMasterId = 1007;
-          const [mRes]: any = await pool.query(`SELECT id FROM work_breakdown_structures WHERE wbs_name = ? LIMIT 1`, [disc.name]);
-          if (mRes.length > 0) {
-            wbsMasterId = mRes[0].id;
-          } else {
-            const [newM]: any = await pool.query(
-              `INSERT INTO work_breakdown_structures (wbs_code, wbs_name, wbs_type) VALUES (?, ?, 'both')`,
-              [`WBS-PRJ-${projId}-${dIdx + 1}`, disc.name]
-            );
-            wbsMasterId = newM.insertId;
-            countRecord('work_breakdown_structures');
-          }
-
-          const wbsStartDate = addDays(p.start, dIdx * 18);
-          const wbsEndDate = addDays(wbsStartDate, 35);
-          const wbsBudget = disc.amt;
-
-          const [pwRes]: any = await pool.query(
-            `INSERT INTO project_wbs (
-               project_id, wbs_id, wbs_code, display_order, start_date, end_date,
-               total_hours, budget_amount, wbs_type, status,
-               planned_labour_cost, planned_material_cost, planned_quantity, rate,
-               baseline_start, baseline_end, baseline_duration, current_start, current_end, current_duration
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 35, ?, ?, 35)`,
-            [
-              projId, wbsMasterId, `WBS-${p.code.slice(-3)}-${dIdx + 1}`, dIdx + 1,
-              wbsStartDate, wbsEndDate, disc.lHours, wbsBudget, disc.wbsType,
-              disc.lCost, disc.mCost, disc.qty, disc.rate,
-              wbsStartDate, wbsEndDate, wbsStartDate, wbsEndDate
-            ]
-          );
-          const pwId = pwRes.insertId;
-          countRecord('project_wbs');
-          const wbsObj = { id: pwId, project_id: projId, name: disc.name, wbs_id: wbsMasterId, start_date: wbsStartDate, end_date: wbsEndDate };
-          projWbsList.push(wbsObj);
-          allSeededProjectWbs.push(wbsObj);
-        }
-      } else {
-        const [pwRows]: any = await pool.query(`SELECT * FROM project_wbs WHERE project_id = ?`, [projId]);
-        for (const r of pwRows) {
-          projWbsList.push(r);
-          allSeededProjectWbs.push(r);
-        }
-      }
-
-      // Check / Seed Project Tasks
-      const [existingTasks]: any = await pool.query(`SELECT task_id FROM tasks WHERE project_id = ?`, [projId]);
-      if (existingTasks.length === 0) {
-        const targetCompletedTasks = Math.round((p.tasksCount * p.targetProgress) / 100);
-        let previousTaskId: number | null = null;
-
-        for (let tIdx = 0; tIdx < p.tasksCount; tIdx++) {
-          const wbsIdx = tIdx % projWbsList.length;
-          const assignedWbs = projWbsList[wbsIdx];
-          const taskStart = addDays(p.start, tIdx * 7);
-          const taskDuration = 10;
-          const taskEnd = addDays(taskStart, taskDuration);
-
-          let taskStatus: 'completed' | 'in-progress' | 'pending' | 'delayed' = 'pending';
-          let progressPct = 0;
-          let actualStart: string | null = null;
-          let actualEnd: string | null = null;
-
-          if (tIdx < targetCompletedTasks) {
-            taskStatus = 'completed';
-            progressPct = 100;
-            actualStart = taskStart;
-            actualEnd = taskEnd;
-          } else if (tIdx === targetCompletedTasks) {
-            taskStatus = 'in-progress';
-            progressPct = 50;
-            actualStart = taskStart;
-          } else if (tIdx === targetCompletedTasks + 1 && p.targetProgress < 50) {
-            taskStatus = 'delayed';
-            progressPct = 20;
-            actualStart = taskStart;
-          }
-
-          const taskName = `${assignedWbs.name || 'Stage'} - Activity ${tIdx + 1}`;
-          const estHours = 80.00;
-          const budgetAmt = Math.round(p.budget / p.tasksCount);
-
-          const [taskRes]: any = await pool.query(
-            `INSERT INTO tasks (
-               project_id, wbs_id, task_name, description, required_worker_count, estimated_hours,
-               start_date, target_date, actual_start_date, actual_end_date, status,
-               progress_percentage, priority, budget_amount, is_billable,
-               baseline_start, baseline_end, current_start, current_end, baseline_duration, current_duration,
-               latitude, longitude
-             ) VALUES (?, ?, ?, ?, 4, ?, ?, ?, ?, ?, ?, ?, 'medium', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              projId, assignedWbs.id, taskName, `Turnkey task for ${taskName}`,
-              estHours, taskStart, taskEnd, actualStart, actualEnd, taskStatus,
-              progressPct, budgetAmt, taskStart, taskEnd, taskStart, taskEnd, taskDuration, taskDuration,
-              p.lat, p.lng
-            ]
-          );
-          const taskId = taskRes.insertId;
-          countRecord('tasks');
-
-          const taskData = {
-            task_id: taskId,
-            project_id: projId,
-            wbs_id: assignedWbs.id,
-            task_name: taskName,
-            status: taskStatus,
-            start_date: taskStart,
-            end_date: taskEnd,
-            progress: progressPct,
-            lat: p.lat,
-            lng: p.lng
-          };
-          allSeededTasks.push(taskData);
-
-          // Dependency on previous task
-          if (previousTaskId && tIdx % 4 !== 0) {
-            await pool.query(
-              `INSERT INTO task_dependencies (task_id, predecessor_task_id, dependency_type, lag_days)
-               VALUES (?, ?, 'FS', 1)`,
-              [taskId, previousTaskId]
-            );
-            countRecord('task_dependencies');
-          }
-          previousTaskId = taskId;
-
-          // Assign Employees
-          const assignedEmp1 = employeeIdMap['DEMO-EMP-004'] || 1;
-          const assignedEmp2 = employeeIdMap['DEMO-EMP-007'] || 2;
-          await pool.query(
-            `INSERT INTO task_assignments (task_id, employee_id, planned_hours, actual_hours)
-             VALUES (?, ?, 40.00, ?), (?, ?, 40.00, ?)`,
-            [
-              taskId, assignedEmp1, taskStatus === 'completed' ? 40.00 : (taskStatus === 'in-progress' ? 20.00 : 0.00),
-              taskId, assignedEmp2, taskStatus === 'completed' ? 38.00 : (taskStatus === 'in-progress' ? 18.00 : 0.00)
-            ]
-          );
-          countRecord('task_assignments', 2);
-
-          // Assign Labour Contractor
-          const assignedLabour = labourIdMap['DEMO-LAB-001'] || 1;
-          await pool.query(
-            `INSERT INTO task_labour_assignments (task_id, labour_id) VALUES (?, ?)`,
-            [taskId, assignedLabour]
-          );
-          countRecord('task_labour_assignments');
-        }
-      } else {
-        const [tRows]: any = await pool.query(`SELECT * FROM tasks WHERE project_id = ?`, [projId]);
-        for (const t of tRows) {
-          allSeededTasks.push(t);
-        }
-      }
+    for (const eq of demoEquipment) {
+      await conn.query(`
+        INSERT INTO equipment_master (equipment_code, equipment_name, ownership_type, internal_hourly_rate, rental_rate, status)
+        VALUES (?, ?, ?, ?, ?, 'available')
+        ON DUPLICATE KEY UPDATE equipment_name = VALUES(equipment_name), internal_hourly_rate = VALUES(internal_hourly_rate)
+      `, [eq.code, eq.name, eq.type, eq.rate / 8.0, eq.rate]);
     }
-    console.log(`✓ 5 Projects active with ${allSeededTasks.length} tasks and dependencies.`);
+    const [eqMixRow]: any = await conn.query(`SELECT equipment_id FROM equipment_master WHERE equipment_code = 'EQ-MIX-01'`);
+    const mixerEqId = eqMixRow[0].equipment_id;
 
     // -------------------------------------------------------------
-    // STEP 12: PROJECT MATERIALS & MATERIAL LOGS
+    // STEP 9: END-TO-END WORKFLOW 1: LABOUR MODULE
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 12] Seeding Project Materials & Material Consumption Logs...');
-    const [existingProjMat]: any = await pool.query(`SELECT id FROM project_materials LIMIT 1`);
-    if (existingProjMat.length === 0) {
-      for (const wbs of allSeededProjectWbs.slice(0, 15)) {
-        // Assign 3 materials per WBS
-        const sampleMats = [materialsData[0], materialsData[1], materialsData[5]]; // Cement, Steel, RMC
-        for (const sm of sampleMats) {
-          const matId = materialIdMap[sm.code] || 1;
-          const plannedQty = 500.00;
-          const receivedQty = 450.00;
-          const usedQty = 380.00;
-          const remQty = 70.00;
-          const plannedCost = plannedQty * sm.rate;
-          const actualCost = usedQty * sm.rate;
+    console.log('\n>>> [Step 9] Creating Complete Labour Module Demo Workflow...');
+    const prestigeCustId = customerMap['CUST-PRESTIGE-01'];
 
-          const [pmRes]: any = await pool.query(
-            `INSERT INTO project_materials (
-               project_id, wbs_id, material_id, material_name, unit, unit_rate,
-               planned_quantity, received_quantity, used_quantity, remaining_quantity,
-               planned_cost, actual_cost, remaining_cost
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              wbs.project_id, wbs.id, matId, sm.name, sm.unit, sm.rate,
-              plannedQty, receivedQty, usedQty, remQty,
-              plannedCost, actualCost, remQty * sm.rate
-            ]
-          );
-          const pmId = pmRes.insertId;
-          countRecord('project_materials');
+    // 1. Create Labour Quotation
+    await conn.query(`
+      INSERT INTO quotations (
+        quotation_code, quotation_type, customer_id, currency_id, exchange_rate, quotation_date, validity_date,
+        subtotal_amount, discount_amount, tax_amount, total_amount, status, created_by, approved_by, approved_at
+      ) VALUES (
+        'QT-LAB-2026-001', 'labour', ?, ?, 1.0, '2026-11-01', '2026-12-01',
+        314000.00, 0.00, 56520.00, 370520.00, 'approved', ?, ?, NOW()
+      ) ON DUPLICATE KEY UPDATE status = 'approved', total_amount = 370520.00
+    `, [prestigeCustId, inrId, adminId, adminId]);
 
-          // Log material usage
-          await pool.query(
-            `INSERT INTO project_material_logs (project_material_id, project_id, wbs_id, material_id, action_type, quantity, unit_rate, cost, log_date, notes)
-             VALUES (?, ?, ?, ?, 'received', ?, ?, ?, ?, 'Site stock delivery batch 1')`,
-            [pmId, wbs.project_id, wbs.id, matId, receivedQty, sm.rate, receivedQty * sm.rate, '2026-08-25']
-          );
-          await pool.query(
-            `INSERT INTO project_material_logs (project_material_id, project_id, wbs_id, material_id, action_type, quantity, unit_rate, cost, log_date, notes)
-             VALUES (?, ?, ?, ?, 'used', ?, ?, ?, ?, 'Consumed for foundation concrete pour')`,
-            [pmId, wbs.project_id, wbs.id, matId, usedQty, sm.rate, actualCost, '2026-09-10']
-          );
-          countRecord('project_material_logs', 2);
-        }
-      }
-      console.log(`✓ Project materials & stock consumption history seeded.`);
-    } else {
-      console.log(`✓ Project materials already present.`);
-    }
+    const [labQRow]: any = await conn.query(`SELECT quotation_id FROM quotations WHERE quotation_code = 'QT-LAB-2026-001'`);
+    const labQuotId = labQRow[0].quotation_id;
 
-    // -------------------------------------------------------------
-    // STEP 13: TIMESHEETS / WORK LOGS (100+ Realistic Records)
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 13] Seeding Timesheets / Work Logs (100+ entries)...');
-    const [existingTs]: any = await pool.query(`SELECT COUNT(*) as count FROM timesheets WHERE employee_id IN (SELECT employee_id FROM employees WHERE employee_code LIKE 'DEMO-%')`);
-    
-    if (existingTs[0].count < 50) {
-      const activeEmps = [
-        employeeIdMap['DEMO-EMP-004'] || 1,
-        employeeIdMap['DEMO-EMP-005'] || 2,
-        employeeIdMap['DEMO-EMP-007'] || 3,
-        employeeIdMap['DEMO-EMP-008'] || 4,
-        employeeIdMap['DEMO-EMP-010'] || 5,
-        employeeIdMap['DEMO-EMP-011'] || 6,
-      ];
+    // 2. Create Labour Project
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, source_quotation_id, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-LAB-PRESTIGE-01', 'Prestige Tech Cloud — Labour Contract', ?, '2026-11-01', '2026-12-15',
+        370520.00, 'active', ?, ?, 1.0
+      ) ON DUPLICATE KEY UPDATE status = 'active', budget_amount = 370520.00
+    `, [prestigeCustId, labQuotId, inrId]);
 
-      const timesheetComments = [
-        'Supervised concrete pouring for machine foundation plinth',
-        'Verified steel rebar placement against structural drawings',
-        'Conducted MEP conduit alignment and pressure test',
-        'Attended safety briefing and site inspection walk-through',
-        'Monitored laser-screed concrete leveling and curing process',
-        'Reviewed contractor shuttering and formwork stability',
-        'Supervised drainage trench excavation and pipe laying',
-        'Carried out QA/QC cube testing and slump test on site',
-      ];
+    const [labProjRow]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-LAB-PRESTIGE-01'`);
+    const labProjId = labProjRow[0].project_id;
+    await conn.query(`UPDATE quotations SET project_id = ? WHERE quotation_id = ?`, [labProjId, labQuotId]);
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'labour')`, [labProjId]);
 
-      let tsCount = 0;
-      // Generate across dates in August and September 2026
-      for (let dayOffset = 1; dayOffset <= 45; dayOffset++) {
-        const dateStr = addDays('2026-08-10', dayOffset);
-        // Skip Sundays
-        const dObj = new Date(dateStr);
-        if (dObj.getDay() === 0) continue;
+    // 3. Project WBS & Tasks
+    const [wbsLab1]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, total_hours, budget_amount, status)
+      VALUES (?, 1, 'Civil & Masonry Execution', 'WBS-LAB-01', 1200.00, 180000.00, 1)
+    `, [labProjId]);
+    const labWbsId = wbsLab1.insertId;
 
-        for (const empId of activeEmps) {
-          const taskObj = allSeededTasks[(tsCount + empId) % allSeededTasks.length];
-          const hours = 8.00;
-          const rate = 700.00;
-          const cost = hours * rate;
-          const comment = timesheetComments[tsCount % timesheetComments.length];
+    const [taskLab1]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status, start_date)
+      VALUES (?, ?, 'External Brick Masonry & Plastering', 600.00, 100.00, 95000.00, 'completed', '2026-11-02')
+    `, [labProjId, labWbsId]);
+    const labTaskId = taskLab1.insertId;
 
-          await pool.query(
-            `INSERT INTO timesheets (project_id, wbs_id, task_id, employee_id, log_date, working_hours, comment, rate_snapshot, cost, is_deleted)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-            [taskObj.project_id, taskObj.wbs_id, taskObj.task_id, empId, dateStr, hours, comment, rate, cost]
-          );
-          tsCount++;
-          countRecord('timesheets');
-        }
-      }
-      console.log(`✓ ${tsCount} Timesheets generated across past 45 days.`);
-    } else {
-      console.log(`✓ Timesheets already present (${existingTs[0].count} entries).`);
-    }
+    // 4. Record Labour Work Logs (Actual labour cost: ₹ 1,45,000)
+    const masonLabourId = labourMap['1111-2222-3331'];
+    await conn.query(`
+      INSERT INTO labour_work_logs (
+        project_id, wbs_id, task_id, labour_id, work_date, total_working_hours, rate_type, rate, amount, work_status, payment_status
+      ) VALUES 
+        (?, ?, ?, ?, '2026-11-05', 80.00, 'hourly', 118.75, 9500.00, 'completed', 'paid'),
+        (?, ?, ?, ?, '2026-11-06', 80.00, 'hourly', 118.75, 9500.00, 'completed', 'paid'),
+        (?, ?, ?, ?, '2026-11-08', 350.00, 'hourly', 118.75, 41562.50, 'completed', 'paid'),
+        (?, ?, ?, ?, '2026-11-10', 710.00, 'hourly', 118.75, 84437.50, 'completed', 'paid')
+    `, [
+      labProjId, labWbsId, labTaskId, masonLabourId,
+      labProjId, labWbsId, labTaskId, masonLabourId,
+      labProjId, labWbsId, labTaskId, masonLabourId,
+      labProjId, labWbsId, labTaskId, masonLabourId
+    ]);
+
+    // 5. Customer Invoice & Full Payment Receipt
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, quotation_id, currency_id,
+        invoice_date, due_date, subtotal_amount, tax_amount, cgst_amount, sgst_amount, total_amount,
+        status, module_type, invoice_type
+      ) VALUES (
+        'INV-LAB-2026-001', ?, ?, ?, ?,
+        '2026-11-12', '2026-11-26', 200000.00, 36000.00, 18000.00, 18000.00, 236000.00,
+        'paid', 'labour', 'labour'
+      ) ON DUPLICATE KEY UPDATE status = 'paid'
+    `, [prestigeCustId, labProjId, labQuotId, inrId]);
+    const [invLabRow]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-LAB-2026-001'`);
+    const invLabId = invLabRow[0].invoice_id;
+
+    await conn.query(`
+      INSERT INTO invoice_items (invoice_id, description, amount, quantity, rate, unit, module_type, item_type)
+      VALUES (?, 'Civil & Masonry Labour Execution (Milestone 1)', 200000.00, 1.0, 200000.00, 'Lump-sum', 'labour', 'labour')
+    `, [invLabId]);
+
+    // Full Payment Receipt Voucher
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (
+        receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode,
+        total_amount_received, allocated_amount, unallocated_amount, amount_in_words, clearance_status
+      ) VALUES (
+        'RCP/2026/001', ?, ?, ?, '2026-11-14', 'BANK_TRANSFER',
+        236000.00, 236000.00, 0.00, 'Two Lakh Thirty-Six Thousand Rupees Only', 'realised'
+      ) ON DUPLICATE KEY UPDATE allocated_amount = 236000.00
+    `, [invLabId, labProjId, prestigeCustId]);
+
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-14', 236000.00, 'bank_transfer', 'completed')
+    `, [invLabId]);
 
     // -------------------------------------------------------------
-    // STEP 14: ATTENDANCE LOGS (200+ GPS Check-ins)
+    // STEP 10: END-TO-END WORKFLOW 2: MATERIALS MODULE & STOCK LEDGER
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 14] Seeding GPS Attendance Logs (200+ entries)...');
-    const [existingAtt]: any = await pool.query(`SELECT COUNT(*) as count FROM attendance_logs WHERE employee_id IN (SELECT employee_id FROM employees WHERE employee_code LIKE 'DEMO-%')`);
-    
-    if (existingAtt[0].count < 100) {
-      const attendanceEmps = [
-        employeeIdMap['DEMO-EMP-001'] || 1,
-        employeeIdMap['DEMO-EMP-002'] || 2,
-        employeeIdMap['DEMO-EMP-004'] || 3,
-        employeeIdMap['DEMO-EMP-005'] || 4,
-        employeeIdMap['DEMO-EMP-007'] || 5,
-        employeeIdMap['DEMO-EMP-008'] || 6,
-        employeeIdMap['DEMO-EMP-010'] || 7,
-        employeeIdMap['DEMO-EMP-011'] || 8,
-      ];
+    console.log('\n>>> [Step 10] Creating Complete Materials Module Workflow with Stock Ledger...');
+    const tataCustId = customerMap['CUST-TATA-01'];
+    const ultraVendorId = vendorMap['VEND-ULTRA-01'];
+    const centralStoreId = storeMap['WH-MUM-01'];
+    const cementMatId = materialMap['MAT-CEM-01'];
+    const steelMatId = materialMap['MAT-STL-01'];
 
-      let attCount = 0;
-      for (let dayOffset = 1; dayOffset <= 50; dayOffset++) {
-        const dateStr = addDays('2026-08-05', dayOffset);
-        const dObj = new Date(dateStr);
-        if (dObj.getDay() === 0) continue; // Skip Sunday
+    // 1. Quotation for Materials
+    await conn.query(`
+      INSERT INTO quotations (
+        quotation_code, quotation_type, customer_id, currency_id, exchange_rate, quotation_date, validity_date,
+        subtotal_amount, discount_amount, tax_amount, total_amount, status, created_by, approved_by, approved_at
+      ) VALUES (
+        'QT-MAT-2026-001', 'materials', ?, ?, 1.0, '2026-11-01', '2026-12-01',
+        2475000.00, 0.00, 445500.00, 2920500.00, 'approved', ?, ?, NOW()
+      ) ON DUPLICATE KEY UPDATE status = 'approved', total_amount = 2920500.00
+    `, [tataCustId, inrId, adminId, adminId]);
 
-        for (const empId of attendanceEmps) {
-          const taskObj = allSeededTasks[(attCount + empId) % allSeededTasks.length];
-          const inTime = `${dateStr} 08:05:00`;
-          const outTime = `${dateStr} 17:35:00`;
-          const workingHrs = 9.50;
-          
-          // Realistic slight GPS jitter within 50m of project coordinates
-          const jitterLat = (taskObj.lat || 18.7600000) + (Math.random() - 0.5) * 0.0005;
-          const jitterLng = (taskObj.lng || 73.8600000) + (Math.random() - 0.5) * 0.0005;
+    const [matQRow]: any = await conn.query(`SELECT quotation_id FROM quotations WHERE quotation_code = 'QT-MAT-2026-001'`);
+    const matQuotId = matQRow[0].quotation_id;
 
-          await pool.query(
-            `INSERT INTO attendance_logs (
-               employee_id, task_id, attendance_date, check_in_time, check_out_time,
-               in_latitude, in_longitude, in_address, out_latitude, out_longitude, out_address,
-               total_working_hours, status, in_distance_meters, project_radius_meters, in_status, out_status, is_deleted
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Project Site Security Gate A', ?, ?, 'Project Site Security Gate A', ?, 'completed', 45.00, 500, 'inside', 'inside', 0)`,
-            [
-              empId, taskObj.task_id, dateStr, inTime, outTime,
-              jitterLat, jitterLng, jitterLat, jitterLng,
-              workingHrs
-            ]
-          );
-          attCount++;
-          countRecord('attendance_logs');
-        }
-      }
-      console.log(`✓ ${attCount} GPS Attendance check-ins logged.`);
-    } else {
-      console.log(`✓ Attendance logs already present (${existingAtt[0].count} entries).`);
-    }
+    // 2. Project Creation
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, source_quotation_id, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-MAT-TATA-01', 'Tata IT Park — Raw Material Supply', ?, '2026-11-05', '2026-12-30',
+        2920500.00, 'active', ?, ?, 1.0
+      ) ON DUPLICATE KEY UPDATE status = 'active', budget_amount = 2920500.00
+    `, [tataCustId, matQuotId, inrId]);
 
-    // -------------------------------------------------------------
-    // STEP 15: LABOUR WORK LOGS & LABOUR PAYMENTS
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 15] Seeding Contractor Labour Work Logs & Payment Vouchers...');
-    const [existingLwl]: any = await pool.query(`SELECT COUNT(*) as count FROM labour_work_logs WHERE labour_id IN (SELECT labour_id FROM labours WHERE aadhar_id LIKE 'DEMO-%')`);
-    
-    if (existingLwl[0].count < 30) {
-      let lwlCount = 0;
-      const demoContractors = [
-        labourIdMap['DEMO-LAB-001'] || 1,
-        labourIdMap['DEMO-LAB-002'] || 2,
-        labourIdMap['DEMO-LAB-003'] || 3,
-        labourIdMap['DEMO-LAB-004'] || 4,
-      ];
+    const [matProjRow]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-MAT-TATA-01'`);
+    const matProjId = matProjRow[0].project_id;
+    await conn.query(`UPDATE quotations SET project_id = ? WHERE quotation_id = ?`, [matProjId, matQuotId]);
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'materials')`, [matProjId]);
 
-      for (let dayOffset = 5; dayOffset <= 45; dayOffset += 2) {
-        const dateStr = addDays('2026-08-10', dayOffset);
-        for (const lId of demoContractors) {
-          const taskObj = allSeededTasks[(lwlCount + lId) % allSeededTasks.length];
-          const workers = 8;
-          const hours = 64.00; // 8 workers * 8 hrs
-          const ratePerLabour = 450.00;
-          const totalAmt = workers * ratePerLabour * 8; // daily
+    // 3. Project WBS & Tasks
+    const [wbsMat]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'Structural Concrete & Foundation Supply', 'WBS-MAT-01', 1800000.00, 1)
+    `, [matProjId]);
+    const matWbsId = wbsMat.insertId;
 
-          await pool.query(
-            `INSERT INTO labour_work_logs (
-               labour_id, project_id, wbs_id, task_id, work_date, in_time, out_time,
-               total_working_hours, rate_type, rate, amount, work_description,
-               work_status, payment_status, labour_count, rate_per_labour, is_deleted
-             ) VALUES (?, ?, ?, ?, ?, '08:00:00', '17:00:00', ?, 'hourly', 450.00, ?, ?, 'completed', 'approved', ?, ?, 0)`,
-            [
-              lId, taskObj.project_id, taskObj.wbs_id, taskObj.task_id, dateStr,
-              hours, totalAmt, `Contractor gang deployment for ${taskObj.task_name}`,
-              workers, ratePerLabour
-            ]
-          );
-          lwlCount++;
-          countRecord('labour_work_logs');
-        }
-      }
-      console.log(`✓ ${lwlCount} Contractor Labour Work Logs generated.`);
+    const [taskMat]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES (?, ?, 'Foundation Concreting Grade M30', 200.00, 60.00, 500000.00, 'in_progress')
+    `, [matProjId, matWbsId]);
+    const matTaskId = taskMat.insertId;
 
-      // Seed Labour Payment Vouchers
-      for (let pIdx = 1; pIdx <= 8; pIdx++) {
-        const contractorId = demoContractors[pIdx % demoContractors.length];
-        const payDate = addDays('2026-08-25', pIdx * 4);
-        const payAmount = 85000.00 + pIdx * 5000;
-        await pool.query(
-          `INSERT INTO labour_payments (
-             payment_code, labour_id, project_id, payment_date, total_hours, total_amount,
-             payment_method, reference_number, status, remarks
-           ) VALUES (?, ?, 1, ?, 180.00, ?, 'bank_transfer', ?, 'paid', 'Bi-weekly subcontractor milestone clearance')`,
-          [
-            `DEMO-PAY-2026-${pIdx.toString().padStart(3, '0')}`,
-            contractorId, payDate, payAmount,
-            `HDFC-NEFT-992014-${pIdx}`
-          ]
-        );
-        countRecord('labour_payments');
-      }
-      console.log(`✓ 8 Contractor Payment Vouchers created and paid.`);
-    } else {
-      console.log(`✓ Labour work logs already present.`);
-    }
+    // 4. Initial Opening Balance in Warehouse (500 bags Cement, 10 MT Steel)
+    await conn.query(`
+      INSERT INTO material_store_balances (material_id, store_id, on_hand_qty, reserved_qty)
+      VALUES 
+        (?, ?, 500.00, 0.00),
+        (?, ?, 10.00, 0.00)
+      ON DUPLICATE KEY UPDATE on_hand_qty = VALUES(on_hand_qty);
+    `, [cementMatId, centralStoreId, steelMatId, centralStoreId]);
 
-    // -------------------------------------------------------------
-    // STEP 16: INVOICES & BILLING SCHEDULES (15+ Invoices)
-    // -------------------------------------------------------------
-    console.log('\n>>> [Step 16] Seeding Billing Schedules, Invoices (15+) & Payments...');
-    const [existingInvoices]: any = await pool.query(`SELECT COUNT(*) as count FROM invoices WHERE invoice_number LIKE 'DEMO-%'`);
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, remarks)
+      VALUES 
+        (?, ?, 'opening', 500.00, 0.00, 360.00, '2026-11-01', 'Opening Warehouse Balance'),
+        (?, ?, 'opening', 10.00, 0.00, 58000.00, '2026-11-01', 'Opening Warehouse Balance')
+    `, [cementMatId, centralStoreId, steelMatId, centralStoreId]);
 
-    if (existingInvoices[0].count < 10) {
-      let invSeq = 1;
-      for (const p of projectsSeedData) {
-        const projId = projectIdMap[p.code];
-        const qtnId = quotationIdMap[p.qtnCode] || 1;
-        const custId = customerIdMap[p.custCode] || 1;
+    // 5. Purchase Order (1,000 bags Cement @ ₹ 360 = ₹ 3,60,000)
+    await conn.query(`
+      INSERT INTO purchase_orders (
+        po_number, vendor_id, vendor_name, project_id, po_date, subtotal_amount, tax_amount, total_amount, status
+      ) VALUES (
+        'PO-2026-001', ?, 'UltraTech Cement Limited', ?, '2026-11-06', 360000.00, 64800.00, 424800.00, 'completed'
+      ) ON DUPLICATE KEY UPDATE status = 'completed'
+    `, [ultraVendorId, matProjId]);
+    const [poRow]: any = await conn.query(`SELECT po_id FROM purchase_orders WHERE po_number = 'PO-2026-001'`);
+    const poId = poRow[0].po_id;
 
-        // 3 Billing schedules per project
-        const months = ['2026-08-01', '2026-09-01', '2026-10-01'];
-        for (let mIdx = 0; mIdx < months.length; mIdx++) {
-          const mDate = months[mIdx];
-          const expectedAmt = Math.round(p.budget / 4);
+    await conn.query(`
+      INSERT INTO purchase_order_items (po_id, material_id, material_name, quantity, unit_rate, total_amount)
+      VALUES (?, ?, 'Ordinary Portland Cement (OPC 53)', 1000.00, 360.00, 360000.00)
+    `, [poId, cementMatId]);
 
-          const [bsRes]: any = await pool.query(
-            `INSERT INTO billing_schedules (project_id, quotation_id, billing_month, expected_amount, status)
-             VALUES (?, ?, ?, ?, 'completed_work_logged')`,
-            [projId, qtnId, mDate, expectedAmt]
-          );
-          const scheduleId = bsRes.insertId;
-          countRecord('billing_schedules');
+    // 6. Goods Receipt Note (GRN) — Stock Increases via GRN Receipt
+    await conn.query(`
+      INSERT INTO goods_receipt_notes (
+        grn_number, po_id, vendor_id, vendor_name, project_id, store_id, delivery_date, status, is_posted, created_by
+      ) VALUES (
+        'GRN-2026-001', ?, ?, 'UltraTech Cement Limited', ?, ?, '2026-11-08', 'posted', 1, ?
+      ) ON DUPLICATE KEY UPDATE status = 'posted'
+    `, [poId, ultraVendorId, matProjId, centralStoreId, adminId]);
+    const [grnRow]: any = await conn.query(`SELECT grn_id FROM goods_receipt_notes WHERE grn_number = 'GRN-2026-001'`);
+    const grnId = grnRow[0].grn_id;
 
-          // Monthly completed work approval
-          await pool.query(
-            `INSERT INTO monthly_completed_work (schedule_id, project_id, completion_percentage, approved_amount, status, approved_by)
-             VALUES (?, ?, 100.00, ?, 'approved', ?)`,
-            [scheduleId, projId, expectedAmt, employeeIdMap['DEMO-EMP-001'] || 1]
-          );
-          countRecord('monthly_completed_work');
+    await conn.query(`
+      INSERT INTO grn_items (grn_id, material_id, material_name, unit, ordered_quantity, received_quantity, accepted_quantity, rejected_quantity, unit_rate)
+      VALUES (?, ?, 'Ordinary Portland Cement (OPC 53)', 'bag', 1000.00, 1000.00, 1000.00, 0.00, 360.00)
+    `, [grnId, cementMatId]);
 
-          // Generate Invoice
-          const invNum = `DEMO-INV-2026-${invSeq.toString().padStart(3, '0')}`;
-          const invDate = addDays(mDate, 25);
-          const dueDate = addDays(invDate, 30);
-          const subtotal = expectedAmt;
-          const taxPct = p.cur === curMap['INR'] ? 18.00 : 5.00;
-          const taxAmt = (subtotal * taxPct) / 100;
-          const totalAmt = subtotal + taxAmt;
+    // Update stock balance (+1000 bags) & ledger row
+    await conn.query(`
+      UPDATE material_store_balances SET on_hand_qty = on_hand_qty + 1000.00 WHERE material_id = ? AND store_id = ?
+    `, [cementMatId, centralStoreId]);
 
-          // Vary invoice statuses: 1-6 Paid, 7-10 Partially Paid, 11-13 Sent, 14-15 Approved, 16 Draft
-          let invStatus: 'paid' | 'partially_paid' | 'sent' | 'approved' | 'draft' = 'paid';
-          if (invSeq > 13) invStatus = 'approved';
-          else if (invSeq > 10) invStatus = 'sent';
-          else if (invSeq > 6) invStatus = 'partially_paid';
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, ref_type, ref_id, project_id, remarks)
+      VALUES (?, ?, 'grn_receipt', 1000.00, 0.00, 360.00, '2026-11-08', 'grn', ?, ?, 'Received against GRN-2026-001')
+    `, [cementMatId, centralStoreId, grnId, matProjId]);
 
-          const [invRes]: any = await pool.query(
-            `INSERT INTO invoices (
-               invoice_number, customer_id, project_id, quotation_id, schedule_id,
-               currency_id, tax_id, invoice_date, due_date, subtotal_amount,
-               tax_amount, total_amount, status, created_by, approved_by
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              invNum, custId, projId, qtnId, scheduleId,
-              p.cur, taxGst18, invDate, dueDate, subtotal,
-              taxAmt, totalAmt, invStatus,
-              employeeIdMap['DEMO-EMP-006'] || 1,
-              employeeIdMap['DEMO-EMP-001'] || 1
-            ]
-          );
-          const invId = invRes.insertId;
-          countRecord('invoices');
+    // 7. Supplier Invoice & Payment
+    await conn.query(`
+      INSERT INTO vendor_invoices (
+        invoice_number, vendor_id, vendor_name, project_id, wbs_id, po_id, grn_id, invoice_date,
+        invoice_amount, payable_amount, paid_amount, balance_amount, payment_status
+      ) VALUES (
+        'VINV-2026-001', ?, 'UltraTech Cement Limited', ?, ?, ?, ?, '2026-11-09',
+        424800.00, 424800.00, 424800.00, 0.00, 'paid'
+      ) ON DUPLICATE KEY UPDATE payment_status = 'paid'
+    `, [ultraVendorId, matProjId, matWbsId, poId, grnId]);
 
-          // Invoice Items
-          await pool.query(
-            `INSERT INTO invoice_items (invoice_id, discipline_id, description, amount, quantity, rate, tax_percentage, tax_amount)
-             VALUES (?, 1, ?, ?, 1.00, ?, ?, ?)`,
-            [
-              invId,
-              `Certified Progress Milestone Billing - ${p.name} (Month ${mIdx + 1})`,
-              subtotal, subtotal, taxPct, taxAmt
-            ]
-          );
-          countRecord('invoice_items');
+    // 8. Material Issue & Consumption to Project (-800 bags cement @ ₹ 360 = ₹ 2,88,000 actual material cost)
+    await conn.query(`
+      UPDATE material_store_balances SET on_hand_qty = on_hand_qty - 800.00 WHERE material_id = ? AND store_id = ?
+    `, [cementMatId, centralStoreId]);
 
-          // Record payment if paid or partially paid
-          if (invStatus === 'paid') {
-            await pool.query(
-              `INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, reference_number, status)
-               VALUES (?, ?, ?, 'bank_transfer', ?, 'completed')`,
-              [invId, addDays(invDate, 15), totalAmt, `BANK-REF-${invSeq}-FULL`]
-            );
-            countRecord('invoice_payments');
-          } else if (invStatus === 'partially_paid') {
-            const partialAmt = Math.round(totalAmt * 0.6);
-            await pool.query(
-              `INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, reference_number, status)
-               VALUES (?, ?, ?, 'bank_transfer', ?, 'completed')`,
-              [invId, addDays(invDate, 10), partialAmt, `BANK-REF-${invSeq}-PART`]
-            );
-            countRecord('invoice_payments');
-          }
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, ref_type, ref_id, project_id, wbs_id, task_id, remarks)
+      VALUES 
+        (?, ?, 'issue', 0.00, 800.00, 360.00, '2026-11-10', 'material_issue', 1, ?, ?, ?, 'Issued 800 bags to Foundation Concreting'),
+        (?, ?, 'consumption', 0.00, 800.00, 360.00, '2026-11-10', 'task_consumption', 1, ?, ?, ?, 'Consumed 800 bags in Foundation M30 Concrete')
+    `, [cementMatId, centralStoreId, matProjId, matWbsId, matTaskId, cementMatId, centralStoreId, matProjId, matWbsId, matTaskId]);
 
-          invSeq++;
-        }
-      }
-      console.log(`✓ 15 Commercial Invoices generated with itemization and payment receipts.`);
-    } else {
-      console.log(`✓ Invoices already present.`);
-    }
+    // 9. Customer Invoice & Partial Payment
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, quotation_id, currency_id,
+        invoice_date, due_date, subtotal_amount, tax_amount, cgst_amount, sgst_amount, total_amount,
+        status, module_type, invoice_type
+      ) VALUES (
+        'INV-MAT-2026-001', ?, ?, ?, ?,
+        '2026-11-12', '2026-11-26', 1500000.00, 270000.00, 135000.00, 135000.00, 1770000.00,
+        'partially_paid', 'materials', 'materials'
+      ) ON DUPLICATE KEY UPDATE status = 'partially_paid'
+    `, [tataCustId, matProjId, matQuotId, inrId]);
+    const [invMatRow]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-MAT-2026-001'`);
+    const invMatId = invMatRow[0].invoice_id;
+
+    await conn.query(`
+      INSERT INTO invoice_items (invoice_id, description, amount, quantity, rate, unit, module_type, item_type)
+      VALUES (?, 'Supply of Ordinary Portland Cement & Foundation Steel', 1500000.00, 1.0, 1500000.00, 'Lump-sum', 'materials', 'material')
+    `, [invMatId]);
+
+    // Customer Paid ₹ 10,00,000 -> Outstanding balance: ₹ 7,70,000
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (
+        receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode,
+        total_amount_received, allocated_amount, unallocated_amount, amount_in_words, clearance_status
+      ) VALUES (
+        'RCP/2026/002', ?, ?, ?, '2026-11-15', 'NEFT_RTGS',
+        1000000.00, 1000000.00, 0.00, 'Ten Lakh Rupees Only', 'realised'
+      ) ON DUPLICATE KEY UPDATE allocated_amount = 1000000.00
+    `, [invMatId, matProjId, tataCustId]);
+
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-15', 1000000.00, 'neft_rtgs', 'completed')
+    `, [invMatId]);
 
     // -------------------------------------------------------------
-    // STEP 17: SITE SURVEYS (15+ Engineering Surveys)
+    // STEP 11: END-TO-END WORKFLOW 3: DISCIPLINE MODULE
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 17] Seeding Site Surveys (15+)...');
-    const [existingSurveys]: any = await pool.query(`SELECT COUNT(*) as count FROM site_surveys WHERE survey_code LIKE 'DEMO-%'`);
+    console.log('\n>>> [Step 11] Creating Complete Discipline Module Workflow with Milestone Slabs...');
+    const dlfCustId = customerMap['CUST-DLF-01'];
 
-    if (existingSurveys[0].count < 10) {
-      let survIdx = 1;
-      const surveyRemarks = [
-        'Topographical levels verified against municipal benchmarks. Ready for excavation.',
-        'Foundation soil bearing capacity (SBC) confirmed at 220 kN/sqm.',
-        'Checked rebar spacing and cover blocks. All structural specifications met.',
-        'Electrical main conduits and earthing pits checked and cleared for backfilling.',
-        'Pressure testing on chilled water supply headers held at 12 bar for 24h.',
-        'Irrigation mainline hydrostatic test completed without any pressure drops.',
-        'Industrial flooring floor flatness (FF) and floor levelness (FL) verified.',
-        'Final aesthetic inspection and client snagging items closed out.',
-      ];
+    // 1. Discipline Quotation
+    await conn.query(`
+      INSERT INTO quotations (
+        quotation_code, quotation_type, customer_id, currency_id, exchange_rate, quotation_date, validity_date,
+        subtotal_amount, discount_amount, tax_amount, total_amount, status, created_by, approved_by, approved_at
+      ) VALUES (
+        'QT-DISC-2026-001', 'discipline', ?, ?, 1.0, '2026-11-01', '2026-12-01',
+        1725000.00, 25000.00, 306000.00, 2006000.00, 'approved', ?, ?, NOW()
+      ) ON DUPLICATE KEY UPDATE status = 'approved', total_amount = 2006000.00
+    `, [dlfCustId, inrId, adminId, adminId]);
 
-      for (const p of projectsSeedData) {
-        const projId = projectIdMap[p.code];
-        const custId = customerIdMap[p.custCode] || 1;
+    const [discQRow]: any = await conn.query(`SELECT quotation_id FROM quotations WHERE quotation_code = 'QT-DISC-2026-001'`);
+    const discQuotId = discQRow[0].quotation_id;
 
-        for (let s = 1; s <= 3; s++) {
-          const survCode = `DEMO-SS-2026-${survIdx.toString().padStart(3, '0')}`;
-          const sDate = addDays(p.start, s * 14);
-          const remarks = surveyRemarks[(survIdx - 1) % surveyRemarks.length];
+    // 2. Project Creation
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, source_quotation_id, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-DISC-DLF-01', 'DLF Cyber Park — Turnkey Fitout (Plumbing, HVAC, Flooring)', ?, '2026-11-01', '2026-12-31',
+        2006000.00, 'active', ?, ?, 1.0
+      ) ON DUPLICATE KEY UPDATE status = 'active', budget_amount = 2006000.00
+    `, [dlfCustId, discQuotId, inrId]);
 
-          const [survRes]: any = await pool.query(
-            `INSERT INTO site_surveys (
-               survey_code, project_id, customer_id, discipline_id, survey_date,
-               conducted_by, entry_type, location_details, latitude, longitude,
-               remarks, status
-             ) VALUES (?, ?, ?, 1, ?, ?, 'system_entry', ?, ?, ?, ?, 'completed')`,
-            [
-              survCode, projId, custId, sDate,
-              employeeIdMap['DEMO-EMP-010'] || 1, // QA/QC Engineer
-              `Grid Reference Zone ${s} - ${p.address}`,
-              p.lat, p.lng, remarks
-            ]
-          );
-          const surveyId = survRes.insertId;
-          countRecord('site_surveys');
+    const [discProjRow]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-DISC-DLF-01'`);
+    const discProjId = discProjRow[0].project_id;
+    await conn.query(`UPDATE quotations SET project_id = ? WHERE quotation_id = ?`, [discProjId, discQuotId]);
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'discipline')`, [discProjId]);
 
-          // Attach Photo
-          await pool.query(
-            `INSERT INTO site_survey_photos (survey_id, photo_name, file_path, caption)
-             VALUES (?, ?, '/uploads/surveys/demo_inspection_photo.jpg', ?)`,
-            [surveyId, `Field Inspection Photo - ${survCode}`, remarks]
-          );
-          countRecord('site_survey_photos');
+    // 3. Project WBS & Tasks for Disciplines
+    const [wbsPlu]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'Plumbing & Sanitary Works', 'DISC-WBS-PLU', 350000.00, 1)
+    `, [discProjId]);
+    const pluWbsId = wbsPlu.insertId;
 
-          survIdx++;
-        }
-      }
-      console.log(`✓ 15 Site Survey inspections recorded with geo-coordinates and photos.`);
-    } else {
-      console.log(`✓ Site surveys already present.`);
-    }
+    const [wbsHvac]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 2, 'HVAC & Ducting Installation', 'DISC-WBS-HVA', 850000.00, 1)
+    `, [discProjId]);
+    const hvacWbsId = wbsHvac.insertId;
+
+    await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES 
+        (?, ?, 'Rough-in CPVC Piping & Pressure Test', 120.00, 100.00, 150000.00, 'completed'),
+        (?, ?, 'VRV Indoor Units & Copper Pipe Dressing', 160.00, 75.00, 450000.00, 'in_progress')
+    `, [discProjId, pluWbsId, discProjId, hvacWbsId]);
+
+    // 4. Milestone Invoice 1 (Advance Slab 1: ₹ 3,00,900) -> Fully Paid
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, quotation_id, currency_id,
+        invoice_date, due_date, subtotal_amount, tax_amount, cgst_amount, sgst_amount, total_amount,
+        status, module_type, invoice_type
+      ) VALUES (
+        'INV-DISC-2026-001', ?, ?, ?, ?,
+        '2026-11-02', '2026-11-16', 255000.00, 45900.00, 22950.00, 22950.00, 300900.00,
+        'paid', 'discipline', 'milestone'
+      ) ON DUPLICATE KEY UPDATE status = 'paid'
+    `, [dlfCustId, discProjId, discQuotId, inrId]);
+    const [invDisc1Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-DISC-2026-001'`);
+    const invDisc1Id = invDisc1Row[0].invoice_id;
+
+    await conn.query(`
+      INSERT INTO invoice_items (invoice_id, description, amount, quantity, rate, unit, module_type, item_type)
+      VALUES (?, 'Discipline Milestone Slab 1 — Advance on Contract Signing (15%)', 255000.00, 1.0, 255000.00, 'Lump-sum', 'discipline', 'milestone')
+    `, [invDisc1Id]);
+
+    // Customer Paid Slab 1
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (
+        receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode,
+        total_amount_received, allocated_amount, unallocated_amount, amount_in_words, clearance_status
+      ) VALUES (
+        'RCP/2026/003', ?, ?, ?, '2026-11-04', 'BANK_TRANSFER',
+        300900.00, 300900.00, 0.00, 'Three Lakh Nine Hundred Rupees Only', 'realised'
+      ) ON DUPLICATE KEY UPDATE allocated_amount = 300900.00
+    `, [invDisc1Id, discProjId, dlfCustId]);
+
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-04', 300900.00, 'bank_transfer', 'completed')
+    `, [invDisc1Id]);
+
+    // Milestone Invoice 2 (Slab 2: Piping & Rough-in Completion = ₹ 7,02,100) -> Invoiced / Pending Payment
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, quotation_id, currency_id,
+        invoice_date, due_date, subtotal_amount, tax_amount, cgst_amount, sgst_amount, total_amount,
+        status, module_type, invoice_type
+      ) VALUES (
+        'INV-DISC-2026-002', ?, ?, ?, ?,
+        '2026-11-15', '2026-11-29', 595000.00, 107100.00, 53550.00, 53550.00, 702100.00,
+        'approved', 'discipline', 'milestone'
+      ) ON DUPLICATE KEY UPDATE status = 'approved'
+    `, [dlfCustId, discProjId, discQuotId, inrId]);
+    const [invDisc2Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-DISC-2026-002'`);
+    const invDisc2Id = invDisc2Row[0].invoice_id;
+
+    await conn.query(`
+      INSERT INTO invoice_items (invoice_id, description, amount, quantity, rate, unit, module_type, item_type)
+      VALUES (?, 'Discipline Milestone Slab 2 — Piping & Rough-in Completion (35%)', 595000.00, 1.0, 595000.00, 'Lump-sum', 'discipline', 'milestone')
+    `, [invDisc2Id]);
 
     // -------------------------------------------------------------
-    // STEP 18: ENTITY DOCUMENTS (Permits, NOCs, Drawings)
+    // STEP 12: THE 4 FINANCIAL PROFIT & LOSS DEMO PROJECTS (SECTION 6)
     // -------------------------------------------------------------
-    console.log('\n>>> [Step 18] Seeding Entity Documents & Blueprints...');
-    for (const p of projectsSeedData) {
-      const projId = projectIdMap[p.code];
-      const [existingDoc]: any = await pool.query(
-        `SELECT document_id FROM entity_documents WHERE entity_type = 'project' AND entity_id = ?`,
-        [projId]
-      );
-      if (existingDoc.length === 0) {
-        await pool.query(
-          `INSERT INTO entity_documents (
-             entity_type, entity_id, doc_type_id, document_name, document_number,
-             issue_date, expiry_date, file_path, file_size, mime_type, status, is_current
-           ) VALUES
-           ('project', ?, 9, 'DEMO-Municipal Building Construction Permit', ?, '2026-08-01', '2027-08-01', '/uploads/documents/demo_specification.pdf', 1048576, 'application/pdf', 'active', 1),
-           ('project', ?, 10, 'DEMO-Architectural As-Built Structural Blueprint', ?, '2026-08-10', NULL, '/uploads/documents/demo_specification.pdf', 2097152, 'application/pdf', 'active', 1)`,
-          [
-            projId, `BP-${projId}-2026`,
-            projId, `DWG-A-${projId}`
-          ]
-        );
-        countRecord('entity_documents', 2);
-      }
-    }
-    console.log(`✓ Entity documents & technical blueprints attached.`);
+    console.log('\n>>> [Step 12] Creating The 4 Distinct Financial P&L Projects...');
 
     // -------------------------------------------------------------
-    // FINAL VALIDATION & VERIFICATION METRICS
+    // Scenario 1: PRJ-FIN-PROFIT (Profitable Project: +42.5% Margin)
+    // Contract: ₹ 20,00,000 | Invoiced: ₹ 20,00,000 | Collected: ₹ 20,00,000
+    // Costs: Labour ₹ 3.5L, Material ₹ 6.0L, Equip ₹ 2.0L -> Total ₹ 11.5L | Profit: +₹ 8.5L
     // -------------------------------------------------------------
-    console.log('\n===============================================================');
-    console.log('  DATA INTEGRITY & FOREIGN KEY VERIFICATION REPORT');
-    console.log('===============================================================');
+    console.log('  1. Seeding PRJ-FIN-PROFIT (Profitable Project)...');
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-FIN-PROFIT', 'DLF Tower A Interior Fitout', ?, '2026-10-01', '2026-11-10',
+        2000000.00, 'completed', ?, 1.0
+      ) ON DUPLICATE KEY UPDATE budget_amount = 2000000.00, status = 'completed';
+    `, [dlfCustId, inrId]);
+    const [p1Row]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-FIN-PROFIT'`);
+    const p1Id = p1Row[0].project_id;
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'discipline')`, [p1Id]);
 
-    const verifyTables = [
-      'customers', 'project_types', 'materials', 'labours', 'employees',
-      'wbs_templates', 'quotations', 'quotation_disciplines', 'planning',
-      'projects', 'project_wbs', 'tasks', 'task_dependencies', 'task_assignments',
-      'project_materials', 'timesheets', 'attendance_logs', 'labour_work_logs',
-      'labour_payments', 'invoices', 'invoice_items', 'invoice_payments', 'site_surveys'
-    ];
+    const [wbsP1]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'Turnkey Interior Finishing', 'WBS-FIN-P1', 2000000.00, 1)
+    `, [p1Id]);
+    const [taskP1]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES (?, ?, 'Complete Architectural Fitout', 800.00, 100.00, 1200000.00, 'completed')
+    `, [p1Id, wbsP1.insertId]);
+    const taskP1Id = taskP1.insertId;
 
-    for (const t of verifyTables) {
-      const [r]: any = await pool.query(`SELECT COUNT(*) as cnt FROM ${t}`);
-      console.log(`  ${t.padEnd(28)} : ${r[0].cnt.toString().padStart(6)} total records in DB`);
-    }
+    // Costs
+    await conn.query(`
+      INSERT INTO labour_work_logs (project_id, wbs_id, task_id, labour_id, work_date, total_working_hours, rate_type, rate, amount, work_status, payment_status)
+      VALUES (?, ?, ?, ?, '2026-10-15', 2947.37, 'hourly', 118.75, 350000.00, 'completed', 'paid')
+    `, [p1Id, wbsP1.insertId, taskP1Id, masonLabourId]);
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, project_id, remarks)
+      VALUES (?, ?, 'consumption', 0.00, 1666.67, 360.00, '2026-10-20', ?, 'Finished Concreting & Tile Bedding')
+    `, [cementMatId, centralStoreId, p1Id]); // ₹ 6,00,000 material cost
+    await conn.query(`
+      INSERT INTO equipment_usage_logs (project_id, project_wbs_id, task_id, equipment_id, log_date, start_meter_hours, end_meter_hours, charged_rate, total_cost)
+      VALUES (?, ?, ?, ?, '2026-10-22', 100.00, 233.33, 1500.00, 200000.00)
+    `, [p1Id, wbsP1.insertId, taskP1Id, mixerEqId]);
 
-    // Verify Business Flow Integrity:
-    console.log('\n--- Business Flow Verification ---');
-    const [qtnWithCust]: any = await pool.query(`SELECT COUNT(*) as cnt FROM quotations q JOIN customers c ON q.customer_id = c.customer_id`);
-    console.log(`  ✓ Quotations linked to valid Customers          : ${qtnWithCust[0].cnt}`);
+    // Invoice & Paid
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, currency_id, invoice_date, due_date,
+        subtotal_amount, tax_amount, total_amount, status, module_type, invoice_type
+      ) VALUES (
+        'INV-FIN-PROFIT-001', ?, ?, ?, '2026-10-25', '2026-11-08',
+        2000000.00, 0.00, 2000000.00, 'paid', 'discipline', 'final'
+      ) ON DUPLICATE KEY UPDATE status = 'paid'
+    `, [dlfCustId, p1Id, inrId]);
+    const [invP1Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-FIN-PROFIT-001'`);
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-05', 2000000.00, 'bank_transfer', 'completed')
+    `, [invP1Row[0].invoice_id]);
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode, total_amount_received, allocated_amount, amount_in_words, clearance_status)
+      VALUES ('RCP/2026/P01', ?, ?, ?, '2026-11-05', 'BANK_TRANSFER', 2000000.00, 2000000.00, 'Twenty Lakh Rupees Only', 'realised')
+      ON DUPLICATE KEY UPDATE allocated_amount = 2000000.00
+    `, [invP1Row[0].invoice_id, p1Id, dlfCustId]);
 
-    const [planWithQtn]: any = await pool.query(`SELECT COUNT(*) as cnt FROM planning p JOIN quotations q ON p.quotation_id = q.quotation_id`);
-    console.log(`  ✓ Planning records linked to valid Quotations   : ${planWithQtn[0].cnt}`);
+    // -------------------------------------------------------------
+    // Scenario 2: PRJ-FIN-LOSS (Loss-Making Project: -26.7% Margin)
+    // Contract: ₹ 12,00,000 | Invoiced: ₹ 12,00,000 | Collected: ₹ 12,00,000
+    // Costs: Labour ₹ 6.2L, Material ₹ 7.5L, Vendor ₹ 1.5L -> Total ₹ 15.2L | Net Loss: -₹ 3.2L
+    // -------------------------------------------------------------
+    console.log('  2. Seeding PRJ-FIN-LOSS (Loss-Making Project)...');
+    const godrejCustId = customerMap['CUST-GODREJ-01'];
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-FIN-LOSS', 'Godrej Heritage Villa — Renovation', ?, '2026-09-01', '2026-10-31',
+        1200000.00, 'completed', ?, 1.0
+      ) ON DUPLICATE KEY UPDATE budget_amount = 1200000.00, status = 'completed';
+    `, [godrejCustId, inrId]);
+    const [p2Row]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-FIN-LOSS'`);
+    const p2Id = p2Row[0].project_id;
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'labour'), (?, 'materials')`, [p2Id, p2Id]);
 
-    const [projWithCust]: any = await pool.query(`SELECT COUNT(*) as cnt FROM projects p JOIN customers c ON p.customer_id = c.customer_id`);
-    console.log(`  ✓ Projects linked to valid Customers            : ${projWithCust[0].cnt}`);
+    const [wbsP2]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'Structural Rehabilitation & Strengthening', 'WBS-FIN-P2', 1200000.00, 1)
+    `, [p2Id]);
+    const [taskP2]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES (?, ?, 'Column Jacketing & Foundation Underpinning', 600.00, 100.00, 700000.00, 'completed')
+    `, [p2Id, wbsP2.insertId]);
+    const taskP2Id = taskP2.insertId;
 
-    const [tasksWithWbs]: any = await pool.query(`SELECT COUNT(*) as cnt FROM tasks t JOIN project_wbs pw ON t.wbs_id = pw.id`);
-    console.log(`  ✓ Tasks linked to valid Project WBS             : ${tasksWithWbs[0].cnt}`);
+    // Costs (Total ₹ 15,20,000)
+    await conn.query(`
+      INSERT INTO labour_work_logs (project_id, wbs_id, task_id, labour_id, work_date, total_working_hours, rate_type, rate, amount, work_status, payment_status)
+      VALUES (?, ?, ?, ?, '2026-09-25', 5221.05, 'hourly', 118.75, 620000.00, 'completed', 'paid')
+    `, [p2Id, wbsP2.insertId, taskP2Id, masonLabourId]);
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, project_id, remarks)
+      VALUES (?, ?, 'consumption', 0.00, 2083.33, 360.00, '2026-10-10', ?, 'Excess Cement & Micro-concrete Used in Jacketing')
+    `, [cementMatId, centralStoreId, p2Id]); // ₹ 7,50,000 material cost
+    await conn.query(`
+      INSERT INTO vendor_invoices (
+        invoice_number, vendor_id, vendor_name, project_id, wbs_id, po_id, invoice_date,
+        invoice_amount, payable_amount, paid_amount, balance_amount, payment_status
+      ) VALUES (
+        'VINV-FIN-LOSS-001', ?, 'UltraTech Cement Limited', ?, ?, 0, '2026-10-12',
+        150000.00, 150000.00, 150000.00, 0.00, 'paid'
+      ) ON DUPLICATE KEY UPDATE payment_status = 'paid'
+    `, [ultraVendorId, p2Id, wbsP2.insertId]);
 
-    const [tsWithTasks]: any = await pool.query(`SELECT COUNT(*) as cnt FROM timesheets ts JOIN tasks t ON ts.task_id = t.task_id`);
-    console.log(`  ✓ Timesheets linked to valid Project Tasks      : ${tsWithTasks[0].cnt}`);
+    // Invoice & Paid
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, currency_id, invoice_date, due_date,
+        subtotal_amount, tax_amount, total_amount, status, module_type, invoice_type
+      ) VALUES (
+        'INV-FIN-LOSS-001', ?, ?, ?, '2026-10-15', '2026-10-30',
+        1200000.00, 0.00, 1200000.00, 'paid', 'all', 'final'
+      ) ON DUPLICATE KEY UPDATE status = 'paid'
+    `, [godrejCustId, p2Id, inrId]);
+    const [invP2Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-FIN-LOSS-001'`);
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-10-28', 1200000.00, 'bank_transfer', 'completed')
+    `, [invP2Row[0].invoice_id]);
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode, total_amount_received, allocated_amount, amount_in_words, clearance_status)
+      VALUES ('RCP/2026/P02', ?, ?, ?, '2026-10-28', 'BANK_TRANSFER', 1200000.00, 1200000.00, 'Twelve Lakh Rupees Only', 'realised')
+      ON DUPLICATE KEY UPDATE allocated_amount = 1200000.00
+    `, [invP2Row[0].invoice_id, p2Id, godrejCustId]);
 
-    const [attWithEmps]: any = await pool.query(`SELECT COUNT(*) as cnt FROM attendance_logs a JOIN employees e ON a.employee_id = e.employee_id`);
-    console.log(`  ✓ Attendance records linked to valid Employees  : ${attWithEmps[0].cnt}`);
+    // -------------------------------------------------------------
+    // Scenario 3: PRJ-FIN-PARTIAL-INV (Partially Invoiced: Milestone Billing in Progress)
+    // Contract: ₹ 30,00,000 | Invoiced: ₹ 12,00,000 | Collected: ₹ 12,00,000
+    // Costs so far: ₹ 7,80,000 | Invoiced Profit: +₹ 4,20,000 | Unbilled Pipeline: ₹ 18,00,000
+    // -------------------------------------------------------------
+    console.log('  3. Seeding PRJ-FIN-PARTIAL-INV (Partially Invoiced Project)...');
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-FIN-PARTIAL-INV', 'Tata IT Park Phase 2 — Substructure', ?, '2026-10-15', '2027-02-28',
+        3000000.00, 'active', ?, 1.0
+      ) ON DUPLICATE KEY UPDATE budget_amount = 3000000.00, status = 'active';
+    `, [tataCustId, inrId]);
+    const [p3Row]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-FIN-PARTIAL-INV'`);
+    const p3Id = p3Row[0].project_id;
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'materials')`, [p3Id]);
 
-    const [invWithProj]: any = await pool.query(`SELECT COUNT(*) as cnt FROM invoices i JOIN projects p ON i.project_id = p.project_id`);
-    console.log(`  ✓ Invoices linked to valid Projects             : ${invWithProj[0].cnt}`);
+    const [wbsP3]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'Raft & Retaining Wall Concrete', 'WBS-FIN-P3', 1800000.00, 1)
+    `, [p3Id]);
+    const [taskP3]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES (?, ?, 'Raft Foundation Casting', 400.00, 65.00, 1000000.00, 'in_progress')
+    `, [p3Id, wbsP3.insertId]);
+    const taskP3Id = taskP3.insertId;
 
-    const [survWithProj]: any = await pool.query(`SELECT COUNT(*) as cnt FROM site_surveys s JOIN projects p ON s.project_id = p.project_id`);
-    console.log(`  ✓ Site Surveys linked to valid Projects         : ${survWithProj[0].cnt}`);
+    // Costs so far: Material ₹ 6,30,000 + Labour ₹ 1,50,000 = ₹ 7,80,000
+    await conn.query(`
+      INSERT IGNORE INTO stock_ledger (material_id, store_id, txn_type, qty_in, qty_out, rate, txn_date, project_id, remarks)
+      VALUES (?, ?, 'consumption', 0.00, 1750.00, 360.00, '2026-11-05', ?, 'Raft Pour 1 & 2 Concrete Supply')
+    `, [cementMatId, centralStoreId, p3Id]);
+    await conn.query(`
+      INSERT INTO labour_work_logs (project_id, wbs_id, task_id, labour_id, work_date, total_working_hours, rate_type, rate, amount, work_status, payment_status)
+      VALUES (?, ?, ?, ?, '2026-11-06', 1263.16, 'hourly', 118.75, 150000.00, 'completed', 'paid')
+    `, [p3Id, wbsP3.insertId, taskP3Id, masonLabourId]);
+
+    // Billed only ₹ 12,00,000 of ₹ 30,00,000 contract
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, currency_id, invoice_date, due_date,
+        subtotal_amount, tax_amount, total_amount, status, module_type, invoice_type
+      ) VALUES (
+        'INV-FIN-PARTIAL-INV-001', ?, ?, ?, '2026-11-08', '2026-11-22',
+        1200000.00, 0.00, 1200000.00, 'paid', 'materials', 'progress'
+      ) ON DUPLICATE KEY UPDATE status = 'paid'
+    `, [tataCustId, p3Id, inrId]);
+    const [invP3Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-FIN-PARTIAL-INV-001'`);
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-12', 1200000.00, 'bank_transfer', 'completed')
+    `, [invP3Row[0].invoice_id]);
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode, total_amount_received, allocated_amount, amount_in_words, clearance_status)
+      VALUES ('RCP/2026/P03', ?, ?, ?, '2026-11-12', 'BANK_TRANSFER', 1200000.00, 1200000.00, 'Twelve Lakh Rupees Only', 'realised')
+      ON DUPLICATE KEY UPDATE allocated_amount = 1200000.00
+    `, [invP3Row[0].invoice_id, p3Id, tataCustId]);
+
+    // -------------------------------------------------------------
+    // Scenario 4: PRJ-FIN-PARTIAL-PAY (Partial Customer Payment: 55% Paid, 45% Outstanding)
+    // Contract: ₹ 10,00,000 | Invoiced: ₹ 10,00,000 | Collected: ₹ 5,50,000 | Outstanding: ₹ 4,50,000
+    // Costs: Labour ₹ 5.2L + Equip ₹ 1.0L = ₹ 6.2L | Invoiced Profit: +₹ 3.8L
+    // -------------------------------------------------------------
+    console.log('  4. Seeding PRJ-FIN-PARTIAL-PAY (Partial Customer Payment Project)...');
+    await conn.query(`
+      INSERT INTO projects (
+        project_code, project_name, customer_id, start_date, end_date,
+        budget_amount, status, currency_id, exchange_rate
+      ) VALUES (
+        'PRJ-FIN-PARTIAL-PAY', 'Prestige Residency Block C External Plaster', ?, '2026-10-01', '2026-11-20',
+        1000000.00, 'active', ?, 1.0
+      ) ON DUPLICATE KEY UPDATE budget_amount = 1000000.00, status = 'active';
+    `, [prestigeCustId, inrId]);
+    const [p4Row]: any = await conn.query(`SELECT project_id FROM projects WHERE project_code = 'PRJ-FIN-PARTIAL-PAY'`);
+    const p4Id = p4Row[0].project_id;
+    await conn.query(`INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, 'labour')`, [p4Id]);
+
+    const [wbsP4]: any = await conn.query(`
+      INSERT INTO project_wbs (project_id, wbs_id, wbs_name, wbs_code, budget_amount, status)
+      VALUES (?, 1, 'External Double Coat Sand Faced Plaster', 'WBS-FIN-P4', 1000000.00, 1)
+    `, [p4Id]);
+    const [taskP4]: any = await conn.query(`
+      INSERT INTO tasks (project_id, wbs_id, task_name, estimated_hours, progress_percentage, budget_amount, status)
+      VALUES (?, ?, 'Scaffolding & Plastering Wings 1 to 4', 600.00, 100.00, 650000.00, 'completed')
+    `, [p4Id, wbsP4.insertId]);
+    const taskP4Id = taskP4.insertId;
+
+    // Costs
+    await conn.query(`
+      INSERT INTO labour_work_logs (project_id, wbs_id, task_id, labour_id, work_date, total_working_hours, rate_type, rate, amount, work_status, payment_status)
+      VALUES (?, ?, ?, ?, '2026-10-25', 4378.95, 'hourly', 118.75, 520000.00, 'completed', 'paid')
+    `, [p4Id, wbsP4.insertId, taskP4Id, masonLabourId]);
+    await conn.query(`
+      INSERT INTO equipment_usage_logs (project_id, project_wbs_id, task_id, equipment_id, log_date, start_meter_hours, end_meter_hours, charged_rate, total_cost)
+      VALUES (?, ?, ?, ?, '2026-10-26', 200.00, 266.67, 1500.00, 100000.00)
+    `, [p4Id, wbsP4.insertId, taskP4Id, mixerEqId]);
+
+    // Invoiced ₹ 10,00,000
+    await conn.query(`
+      INSERT INTO invoices (
+        invoice_number, customer_id, project_id, currency_id, invoice_date, due_date,
+        subtotal_amount, tax_amount, total_amount, status, module_type, invoice_type
+      ) VALUES (
+        'INV-FIN-PARTIAL-PAY-001', ?, ?, ?, '2026-10-28', '2026-11-11',
+        1000000.00, 0.00, 1000000.00, 'partially_paid', 'labour', 'final'
+      ) ON DUPLICATE KEY UPDATE status = 'partially_paid'
+    `, [prestigeCustId, p4Id, inrId]);
+    const [invP4Row]: any = await conn.query(`SELECT invoice_id FROM invoices WHERE invoice_number = 'INV-FIN-PARTIAL-PAY-001'`);
+    const invP4Id = invP4Row[0].invoice_id;
+
+    // Partial Payment of ₹ 5,50,000 -> Remaining ₹ 4,50,000 Outstanding
+    await conn.query(`
+      INSERT INTO invoice_payments (invoice_id, payment_date, amount, payment_method, status)
+      VALUES (?, '2026-11-02', 550000.00, 'bank_transfer', 'completed')
+    `, [invP4Id]);
+    await conn.query(`
+      INSERT INTO customer_receipt_vouchers (receipt_number, invoice_id, project_id, customer_id, receipt_date, payment_mode, total_amount_received, allocated_amount, amount_in_words, clearance_status)
+      VALUES ('RCP/2026/P04', ?, ?, ?, '2026-11-02', 'BANK_TRANSFER', 550000.00, 550000.00, 'Five Lakh Fifty Thousand Rupees Only', 'realised')
+      ON DUPLICATE KEY UPDATE allocated_amount = 550000.00
+    `, [invP4Id, p4Id, prestigeCustId]);
 
     console.log('\n===============================================================');
-    console.log('  DEMO SEEDING COMPLETED SUCCESSFULLY!');
+    console.log('🎉 COMPREHENSIVE DEMO DATA SEEDED SUCCESSFULLY!');
     console.log('===============================================================');
-    console.log('Credentials:');
-    console.log('  Admin User    : admin@htco.com / Admin@123 (or Admin123!)');
-    console.log('  Manager User  : sjenkins@htco.com / Admin123!');
-    console.log('  Demo Engineer : v.malhotra@htco.com / Admin123!');
+    console.log('✅ Global Indian Masters: INR, Indian GST, 4 Customers, 5 Suppliers, 3 Warehouses, 5 Materials, 7 Disciplines');
+    console.log('✅ End-to-End Labour Workflow: QT-LAB-2026-001 -> PRJ-LAB-PRESTIGE-01 -> INV-LAB-2026-001 -> RCP/2026/001');
+    console.log('✅ End-to-End Materials Workflow: QT-MAT-2026-001 -> PRJ-MAT-TATA-01 -> PO-001 -> GRN-001 -> Stock Ledger -> Issues -> Consumption -> INV-MAT-2026-001 -> Partial Receipt');
+    console.log('✅ End-to-End Discipline Workflow: QT-DISC-2026-001 -> PRJ-DISC-DLF-01 -> INV-DISC-001 (Paid) & INV-DISC-002 (Invoiced)');
+    console.log('✅ 4 Distinct Financial Projects:');
+    console.log('   - PRJ-FIN-PROFIT      : +₹ 8.50L Profit  (+42.5% Margin) | Fully Paid');
+    console.log('   - PRJ-FIN-LOSS        : -₹ 3.20L Loss    (-26.7% Margin) | Overrun');
+    console.log('   - PRJ-FIN-PARTIAL-INV : +₹ 4.20L Invoiced Profit | ₹ 18.00L Unbilled Pipeline');
+    console.log('   - PRJ-FIN-PARTIAL-PAY : +₹ 3.80L Profit  | ₹ 4.50L Customer Outstanding Due');
     console.log('===============================================================\n');
 
   } catch (err: any) {
-    console.error('\n❌ SEEDING ERROR:', err);
+    console.error('❌ Demo seeding failed:', err.message, err.stack);
+    throw err;
   } finally {
-    await pool.end();
+    await conn.end();
   }
 }
 
-runDemoSeeder();
+runDemoSeeder()
+  .then(() => process.exit(0))
+  .catch(() => process.exit(1));

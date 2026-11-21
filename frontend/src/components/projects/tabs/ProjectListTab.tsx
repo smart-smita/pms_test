@@ -10,6 +10,7 @@ import {
   Search, RotateCcw, Plus, Download, Eye, Edit, MoreHorizontal,
   Building2, MapPin, FolderKanban, ChevronLeft, ChevronRight
 } from 'lucide-react';
+import { useModuleFilter } from '../../../context/ModuleFilterContext';
 
 interface ProjectListTabProps {
   onSelectProject: (projectId: number) => void;
@@ -31,14 +32,17 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
   const [filterStatus, setFilterStatus] = useState('');
   const [filterType, setFilterType] = useState('');
 
+  const { moduleFilter } = useModuleFilter();
+
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
 
   const fetchInitialData = async () => {
     setIsLoading(true);
+    const projectsUrl = moduleFilter && moduleFilter !== 'all' ? `/projects?module_type=${moduleFilter}` : '/projects';
     const [pRes, ptRes, cRes] = await Promise.all([
-      apiRequest<Project[]>('/projects'),
+      apiRequest<Project[]>(projectsUrl),
       apiRequest<ProjectType[]>('/masters/project-types'),
       apiRequest<Customer[]>('/customers'),
     ]);
@@ -50,7 +54,7 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
 
   useEffect(() => {
     fetchInitialData();
-  }, []);
+  }, [moduleFilter]);
 
   const handleClearFilters = () => {
     setFilterSearch('');
@@ -386,6 +390,28 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
                       <Building2 size={12} color="#6366f1" />
                       <span>{proj.customer_name || proj.client_name || 'N/A'}</span>
                     </div>
+                    {/* Module Tags */}
+                    {((proj.modules && proj.modules.length > 0) || proj.module_types) && (
+                      <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.3rem', flexWrap: 'wrap' }}>
+                        {(proj.modules || (proj.module_types ? proj.module_types.split(',') : [])).map((m: string) => (
+                          <span
+                            key={m}
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 700,
+                              padding: '0.1rem 0.4rem',
+                              borderRadius: '4px',
+                              background: m === 'discipline' ? 'rgba(99,102,241,0.12)' : m === 'materials' ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.12)',
+                              color: m === 'discipline' ? '#6366f1' : m === 'materials' ? '#10b981' : '#d97706',
+                              border: `1px solid ${m === 'discipline' ? 'rgba(99,102,241,0.3)' : m === 'materials' ? 'rgba(16,185,129,0.3)' : 'rgba(245,158,11,0.3)'}`,
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {m}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </td>
 
                   {/* Location */}

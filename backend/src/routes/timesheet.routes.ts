@@ -8,7 +8,6 @@ const router = Router();
 const controller = new TimesheetController();
 
 router.use(authenticateJwt);
-router.use(requireWorkCategory('labour'));
 
 router.get('/', requirePermission('timesheets', 'view'), controller.getAll);
 router.get('/task/:taskId/history', requirePermission('timesheets', 'view'), controller.getTaskHistory);

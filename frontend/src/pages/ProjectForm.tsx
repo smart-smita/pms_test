@@ -18,6 +18,9 @@ import { showSuccess, showError, showWarning } from '../utils/toast';
 import { useConfirm } from '../context/ConfirmationContext';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { useModuleFilter } from '../context/ModuleFilterContext';
+import { useWorkCategory } from '../context/WorkCategoryContext';
+import { getModuleTerminology } from '../utils/moduleTerminology';
 
 interface ProjectFormProps {
   projectId?: number;
@@ -73,7 +76,7 @@ interface ProjectWbsAllocation {
   wbs_id?: number | null;
   wbs_code?: string;
   wbs_name: string;
-  wbs_type: 'labour' | 'material' | 'both';
+  wbs_type: 'labour' | 'material' | 'both' | 'discipline';
   unit: string;
   planned_quantity: number;
   rate: number;
@@ -102,13 +105,33 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   // Active Tab: 'details' | 'wbs' | 'documents'
   const [activeTab, setActiveTab] = useState<'details' | 'wbs' | 'documents'>('details');
 
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+
   // Core Form Fields
+  const [selectedModules, setSelectedModules] = useState<('labour' | 'materials' | 'discipline')[]>(() => {
+    if (clientModuleConfiguration === 'discipline_only') return ['discipline'];
+    if (clientModuleConfiguration === 'materials_only') return ['materials'];
+    if (clientModuleConfiguration === 'labour_only') return ['labour'];
+    if (moduleFilter === 'discipline') return ['discipline'];
+    if (moduleFilter === 'materials') return ['materials'];
+    if (moduleFilter === 'labour') return ['labour'];
+    return ['labour', 'materials'];
+  });
+
+  const hasLabour = selectedModules.includes('labour');
+  const hasMaterials = selectedModules.includes('materials');
+  const hasDiscipline = selectedModules.includes('discipline');
+  const isDisciplineOnly = hasDiscipline && !hasLabour && !hasMaterials;
+  const terminology = getModuleTerminology(isDisciplineOnly ? 'discipline' : (hasDiscipline ? 'discipline' : moduleFilter), selectedModules);
   const [projectCode, setProjectCode] = useState(`PRJ-${new Date().getFullYear()}-${Math.floor(10 + Math.random() * 90)}`);
   const [projectName, setProjectName] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [sourceQuotationId, setSourceQuotationId] = useState('');
   const [quotationReference, setQuotationReference] = useState('');
   const [projectTypeId, setProjectTypeId] = useState('');
+  const [projectManagerId, setProjectManagerId] = useState('');
+  const [managersList, setManagersList] = useState<any[]>([]);
   const [currencyId, setCurrencyId] = useState('1');
   const [budgetAmount, setBudgetAmount] = useState<string>('0');
   const [startDate, setStartDate] = useState(getFormattedDate());
@@ -196,14 +219,23 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     let totalLabourHours = 0;
     let totalLabourCost = 0;
     let totalMaterialCost = 0;
+    let totalDisciplineBudget = 0;
+    let totalDisciplineHours = 0;
 
     wbsAllocations.forEach((w) => {
-      totalLabourHours += Number(w.total_hours || 0);
-      totalLabourCost += Number(w.planned_labour_cost || 0);
-      totalMaterialCost += Number(w.planned_material_cost || 0);
+      if (w.wbs_type === 'discipline' || isDisciplineOnly) {
+        totalDisciplineBudget += Number(w.budget_amount || (Number(w.planned_quantity || 0) * Number(w.rate || 0)) || 0);
+        totalDisciplineHours += Number(w.total_hours || 0);
+      } else {
+        totalLabourHours += Number(w.total_hours || 0);
+        totalLabourCost += Number(w.planned_labour_cost || 0);
+        totalMaterialCost += Number(w.planned_material_cost || 0);
+      }
     });
 
-    const subtotalDirectBudget = totalLabourCost + totalMaterialCost;
+    const subtotalDirectBudget = (isDisciplineOnly || (!hasLabour && !hasMaterials))
+      ? totalDisciplineBudget
+      : (totalLabourCost + totalMaterialCost + totalDisciplineBudget);
     let totalTaxAmount = 0;
     const taxesCalculated = selectedTaxes.map((tax) => {
       const taxPct = Number(tax.tax_percentage || 0);
@@ -221,12 +253,14 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       totalLabourHours,
       totalLabourCost,
       totalMaterialCost,
+      totalDisciplineBudget,
+      totalDisciplineHours,
       subtotalDirectBudget,
       totalTaxAmount,
       taxesCalculated,
       grandTotalBudget,
     };
-  }, [wbsAllocations, selectedTaxes]);
+  }, [wbsAllocations, selectedTaxes, isDisciplineOnly, hasLabour, hasMaterials]);
 
   // Available WBS Templates for selected Project Type
   const availableWbsTemplates = useMemo(() => {
@@ -252,7 +286,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       apiRequest<any[]>('/labours'),
       apiRequest<any[]>('/materials/master'),
       apiRequest<any[]>('/equipment'),
-    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes]) => {
+      apiRequest<any[]>('/employees'),
+    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes, empRes]) => {
       if (cRes.success && cRes.data) setCustomers(cRes.data);
       if (qRes.success && qRes.data) setQuotations(qRes.data);
       if (ptRes.success && ptRes.data) setProjectTypes(ptRes.data);
@@ -262,6 +297,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       if (labRes.success && labRes.data) setLaboursList(labRes.data);
       if (matRes.success && matRes.data) setMaterialsList(matRes.data);
       if (eqRes.success && eqRes.data) setEquipmentList(eqRes.data);
+      if (empRes.success && empRes.data) setManagersList(empRes.data);
     });
 
     if (projectId) {
@@ -281,6 +317,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           if (p.source_quotation_id) setSourceQuotationId(String(p.source_quotation_id));
           if (p.quotation_reference) setQuotationReference(p.quotation_reference);
           setProjectTypeId(p.project_type_id ? String(p.project_type_id) : '');
+          if (p.project_manager_id) setProjectManagerId(String(p.project_manager_id));
           setCurrencyId(p.currency_id ? String(p.currency_id) : '1');
           setBudgetAmount(p.budget_amount ? String(p.budget_amount) : '0');
           setStatus(p.status || 'active');
@@ -290,6 +327,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           setNote(p.note || '');
           if (p.taxes && Array.isArray(p.taxes)) {
             setSelectedTaxIds(p.taxes.map((t: any) => t.tax_id));
+          }
+          if (p.modules && Array.isArray(p.modules) && p.modules.length > 0) {
+            setSelectedModules(p.modules);
+          } else if (p.module_types) {
+            setSelectedModules(p.module_types.split(',') as any);
           }
 
           if (p.source_quotation_id) {
@@ -423,14 +465,25 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
         // Automatically import quotation WBS allocations
         if (q.disciplines && q.disciplines.length > 0) {
+          const isQuoDiscipline = q.quotation_type === 'discipline';
+          if (isQuoDiscipline) {
+            setSelectedModules(['discipline']);
+          } else if (q.quotation_type === 'labour') {
+            setSelectedModules(['labour']);
+          } else if (q.quotation_type === 'materials') {
+            setSelectedModules(['materials']);
+          } else if (q.quotation_type === 'combined') {
+            setSelectedModules(['labour', 'materials', 'discipline']);
+          }
+
           const importedWbs: ProjectWbsAllocation[] = q.disciplines.map((d: any, idx: number) => {
             const hasLab = Array.isArray(d.labours) && d.labours.length > 0;
             const hasMat = Array.isArray(d.materials) && d.materials.length > 0;
             const isMat = d.wbs_type === 'material';
             const isBoth = d.wbs_type === 'both' || (hasLab && hasMat);
-            const wbsType = isBoth ? 'both' : isMat ? 'material' : 'labour';
+            const wbsType = isQuoDiscipline ? 'discipline' : (isBoth ? 'both' : isMat ? 'material' : 'labour');
 
-            const wLabours: WbsLabourRow[] = (d.labours || []).map((l: any, lIdx: number) => ({
+            const wLabours: WbsLabourRow[] = isQuoDiscipline ? [] : (d.labours || []).map((l: any, lIdx: number) => ({
               id: l.id || `quo-lab-${idx}-${lIdx}-${Date.now()}`,
               labour_name: l.labour_name || l.role || 'General Labour',
               labour_type: l.labour_type || 'Direct',
@@ -440,7 +493,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               notes: l.notes || '',
             }));
 
-            const wMaterials: WbsMaterialRow[] = (d.materials || []).map((m: any, mIdx: number) => ({
+            const wMaterials: WbsMaterialRow[] = isQuoDiscipline ? [] : (d.materials || []).map((m: any, mIdx: number) => ({
               id: m.id || `quo-mat-${idx}-${mIdx}-${Date.now()}`,
               material_id: m.material_id || undefined,
               material_name: m.material_name || 'Material Item',
@@ -454,10 +507,10 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             const matSumCost = wMaterials.reduce((sum, m) => sum + m.amount, 0);
             const labSumHrs = wLabours.reduce((sum, l) => sum + l.hours, 0);
 
-            const plannedLabCost = wLabours.length > 0 ? labSumCost : (isMat ? 0 : Number(d.labour_cost || d.amount || 0));
-            const plannedMatCost = wMaterials.length > 0 ? matSumCost : (isMat ? Number(d.material_cost || d.amount || 0) : 0);
-            const totalHrs = wLabours.length > 0 ? labSumHrs : (isMat ? 0 : Number(d.labour_hours || d.quantity || 0));
-            const taskBudget = (plannedLabCost + plannedMatCost > 0) ? (plannedLabCost + plannedMatCost) : Number(d.amount || 0);
+            const plannedLabCost = isQuoDiscipline ? 0 : (wLabours.length > 0 ? labSumCost : (isMat ? 0 : Number(d.labour_cost || d.amount || 0)));
+            const plannedMatCost = isQuoDiscipline ? 0 : (wMaterials.length > 0 ? matSumCost : (isMat ? Number(d.material_cost || d.amount || 0) : 0));
+            const totalHrs = isQuoDiscipline ? 0 : (wLabours.length > 0 ? labSumHrs : (isMat ? 0 : Number(d.labour_hours || d.quantity || 0)));
+            const taskBudget = isQuoDiscipline ? Number(d.amount || 0) : ((plannedLabCost + plannedMatCost > 0) ? (plannedLabCost + plannedMatCost) : Number(d.amount || 0));
 
             const qty = Number(d.quantity || 1);
             const rate = Number(d.rate || 0);
@@ -468,7 +521,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               wbs_code: d.wbs_code || `WBS-${idx + 1}`,
               wbs_name: d.discipline_name || `Task ${idx + 1}`,
               wbs_type: wbsType,
-              unit: d.unit || (isMat ? 'nos' : 'hours'),
+              unit: d.unit || (isQuoDiscipline ? 'L.S' : isMat ? 'Nos' : 'hours'),
               planned_quantity: qty,
               rate: rate,
               budget_amount: taskBudget,
@@ -484,7 +537,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           });
 
           setWbsAllocations(importedWbs);
-          showSuccess(`Imported ${importedWbs.length} WBS items from Quotation ${q.quotation_code}`);
+          showSuccess(`Imported ${importedWbs.length} ${isQuoDiscipline ? 'Discipline' : 'WBS'} items from Quotation ${q.quotation_code}`);
         }
       }
     } catch (err: any) {
@@ -566,7 +619,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             const defaultMatRate = stdMat ? Number(stdMat.billing_rate || stdMat.rate || 100) : 100;
             const defaultMatCost = defaultMatQty * defaultMatRate;
 
-            const defaultLabours: WbsLabourRow[] = isMatOnly ? [] : [
+            const defaultLabours: WbsLabourRow[] = (isMatOnly || isDisciplineOnly || !hasLabour) ? [] : [
               {
                 id: `l_${Date.now()}_${idx}`,
                 labour_id: stdLabour ? stdLabour.labour_id : null,
@@ -580,7 +633,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               }
             ];
 
-            const defaultMaterials: WbsMaterialRow[] = isLabOnly ? [] : [
+            const defaultMaterials: WbsMaterialRow[] = (isLabOnly || isDisciplineOnly || !hasMaterials) ? [] : [
               {
                 id: `m_${Date.now()}_${idx}`,
                 material_id: stdMat ? (stdMat.material_id || stdMat.id) : null,
@@ -604,10 +657,10 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               wbs_id: d.wbs_id || null,
               wbs_code: d.wbs_code || `WBS-${idx + 1}`,
               wbs_name: taskName,
-              wbs_type: isMatOnly ? 'material' : (isLabOnly ? 'labour' : 'both'),
-              unit: isMatOnly ? 'Nos' : 'hours',
-              planned_quantity: isMatOnly ? defaultMatQty : totalHrs,
-              rate: isMatOnly ? defaultMatRate : defaultLabourRate,
+              wbs_type: isDisciplineOnly ? 'discipline' : (isMatOnly ? 'material' : (isLabOnly ? 'labour' : 'both')),
+              unit: isDisciplineOnly ? 'L.S' : (isMatOnly ? 'Nos' : 'hours'),
+              planned_quantity: isDisciplineOnly ? 1 : (isMatOnly ? defaultMatQty : totalHrs),
+              rate: isDisciplineOnly ? 0 : (isMatOnly ? defaultMatRate : defaultLabourRate),
               budget_amount: totalLabCost + totalMatCost,
               total_hours: totalHrs,
               planned_labour_cost: totalLabCost,
@@ -631,12 +684,13 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
   // Add Custom Project WBS
   const handleAddCustomWbs = () => {
+    const isDisc = isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline);
     const newItem: ProjectWbsAllocation = {
       id: `custom-proj-wbs-${Date.now()}`,
       wbs_name: '',
-      wbs_type: 'both',
-      unit: 'hours',
-      planned_quantity: 8,
+      wbs_type: isDisc ? 'discipline' : (hasLabour && hasMaterials ? 'both' : (hasMaterials ? 'material' : 'labour')),
+      unit: isDisc ? 'Sq.Ft' : (hasMaterials && !hasLabour ? 'Nos' : 'hours'),
+      planned_quantity: isDisc ? 1 : (hasMaterials && !hasLabour ? 1 : 8),
       rate: 0,
       budget_amount: 0,
       total_hours: 0,
@@ -645,7 +699,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       start_date: startDate || '',
       end_date: endDate || '',
       is_custom: true,
-      labours: [
+      labours: isDisc || !hasLabour ? [] : [
         {
           id: `l_${Date.now()}_1`,
           labour_name: '',
@@ -657,7 +711,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           amount: 0,
         }
       ],
-      materials: [
+      materials: isDisc || !hasMaterials ? [] : [
         {
           id: `m_${Date.now()}_1`,
           material_name: '',
@@ -670,6 +724,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           is_equipment: false,
         }
       ],
+      contractors: [],
     };
     setWbsAllocations((prev) => [...prev, newItem]);
   };
@@ -683,6 +738,20 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       prev.map((w) => {
         if (w.id !== id) return w;
         const updated = { ...w, ...updates };
+
+        if (updated.wbs_type === 'discipline' || isDisciplineOnly) {
+          const qty = Number(updated.planned_quantity !== undefined ? updated.planned_quantity : w.planned_quantity || 0);
+          const r = Number(updated.rate !== undefined ? updated.rate : w.rate || 0);
+          if (updates.budget_amount !== undefined) {
+            updated.budget_amount = Number(updates.budget_amount);
+          } else {
+            updated.budget_amount = qty * r;
+          }
+          updated.planned_labour_cost = 0;
+          updated.planned_material_cost = 0;
+          updated.total_hours = 0;
+          return updated;
+        }
 
         const lab = Number(updated.planned_labour_cost !== undefined ? updated.planned_labour_cost : 0);
         const mat = Number(updated.planned_material_cost !== undefined ? updated.planned_material_cost : 0);
@@ -1084,6 +1153,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       return;
     }
 
+    if (!selectedModules || selectedModules.length === 0) {
+      showError('Please select at least one applicable module for this project (Labour, Materials, or Discipline)');
+      return;
+    }
+
     setIsSubmitting(true);
     const finalBudget = financialSummary.grandTotalBudget > 0 ? financialSummary.grandTotalBudget : (parseFloat(budgetAmount) || 0);
 
@@ -1094,9 +1168,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       source_quotation_id: sourceQuotationId ? Number(sourceQuotationId) : null,
       quotation_reference: quotationReference || null,
       project_type_id: projectTypeId ? Number(projectTypeId) : null,
+      project_manager_id: projectManagerId ? Number(projectManagerId) : null,
       currency_id: Number(currencyId || 1),
       budget_amount: finalBudget,
       status,
+      modules: selectedModules,
       start_date: startDate || null,
       end_date: endDate || null,
       project_address: projectAddress || null,
@@ -1113,29 +1189,33 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       wbs_allocations: wbsAllocations.map((w) => {
         const numId = Number(w.id);
         const validId = (!isNaN(numId) && numId > 0 && numId < 1000000000000) ? numId : undefined;
-        const labCost = Number(w.planned_labour_cost || 0);
-        const matCost = Number(w.planned_material_cost || 0);
+        const labCost = hasLabour ? Number(w.planned_labour_cost || 0) : 0;
+        const matCost = hasMaterials ? Number(w.planned_material_cost || 0) : 0;
         const taskBudget = Number(w.budget_amount) > 0 ? Number(w.budget_amount) : (labCost + matCost);
+
+        const calculatedType = isDisciplineOnly 
+          ? 'discipline' 
+          : (hasLabour && hasMaterials ? (w.wbs_type || 'both') : hasLabour ? 'labour' : hasMaterials ? 'material' : 'discipline');
 
         return {
           id: validId,
           wbs_id: w.wbs_id ? Number(w.wbs_id) : null,
           wbs_code: w.wbs_code || null,
           wbs_name: w.wbs_name.trim(),
-          wbs_type: w.wbs_type || (labCost > 0 && matCost > 0 ? 'both' : (matCost > 0 ? 'material' : 'labour')),
-          unit: w.unit || 'hours',
+          wbs_type: calculatedType,
+          unit: w.unit || (isDisciplineOnly ? 'L.S' : hasMaterials ? 'Nos' : 'hours'),
           planned_quantity: Number(w.planned_quantity || 1),
           rate: Number(w.rate || 0),
           budget_amount: taskBudget,
-          total_hours: Number(w.total_hours || 0),
+          total_hours: hasLabour ? Number(w.total_hours || 0) : 0,
           planned_labour_cost: labCost,
           planned_material_cost: matCost,
           start_date: w.start_date || null,
           end_date: w.end_date || null,
           is_custom: w.is_custom ? 1 : 0,
-          labours: w.labours || [],
-          materials: w.materials || [],
-          contractors: w.contractors || [],
+          labours: hasLabour ? (w.labours || []) : [],
+          materials: hasMaterials ? (w.materials || []) : [],
+          contractors: hasLabour ? (w.contractors || []) : [],
           note: w.note || null,
         };
       }),
@@ -1224,7 +1304,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.25rem' }}>
         {[
           { key: 'details', label: '1. Project Details', icon: FolderKanban },
-          { key: 'wbs', label: `2. WBS & Tasks (${wbsAllocations.length})`, icon: Layers },
+          { key: 'wbs', label: `2. ${terminology.wbsAndTasksLabel} (${wbsAllocations.length})`, icon: Layers },
           { key: 'documents', label: `3. Project Documents (${documents.length})`, icon: Paperclip },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1262,6 +1342,72 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1.25rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <FolderKanban size={18} color="#6366f1" /> General Information
             </h3>
+
+            {/* Applicable Work Modules Selector */}
+            <div style={{ marginBottom: '1.25rem', padding: '1rem', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <label style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Applicable Work Modules <span style={{ color: 'var(--danger)' }}>*</span>
+                </label>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  Select which modules apply to this project. Lists, forms, and quotations strictly respect this configuration.
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                {clientModuleConfiguration === 'discipline_only' ? (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem', fontWeight: 600, color: '#4f46e5' }}>
+                    <input type="checkbox" checked={true} readOnly disabled />
+                    <span>📐 Discipline (Turnkey Contracting Only)</span>
+                  </label>
+                ) : clientModuleConfiguration === 'labour_only' ? (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem', fontWeight: 600, color: '#d97706' }}>
+                    <input type="checkbox" checked={true} readOnly disabled />
+                    <span>👷 Labour (Workforce Management Only)</span>
+                  </label>
+                ) : clientModuleConfiguration === 'materials_only' ? (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem', fontWeight: 600, color: '#059669' }}>
+                    <input type="checkbox" checked={true} readOnly disabled />
+                    <span>📦 Materials (Supply Chain & Inventory Only)</span>
+                  </label>
+                ) : (
+                  <>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.88rem', fontWeight: 600, color: selectedModules.includes('labour') ? '#d97706' : 'var(--text-secondary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedModules.includes('labour')}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedModules([...selectedModules, 'labour']);
+                          else setSelectedModules(selectedModules.filter((m) => m !== 'labour'));
+                        }}
+                      />
+                      <span>👷 Labour</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.88rem', fontWeight: 600, color: selectedModules.includes('materials') ? '#059669' : 'var(--text-secondary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedModules.includes('materials')}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedModules([...selectedModules, 'materials']);
+                          else setSelectedModules(selectedModules.filter((m) => m !== 'materials'));
+                        }}
+                      />
+                      <span>📦 Materials</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.88rem', fontWeight: 600, color: selectedModules.includes('discipline') ? '#4f46e5' : 'var(--text-secondary)' }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedModules.includes('discipline')}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedModules([...selectedModules, 'discipline']);
+                          else setSelectedModules(selectedModules.filter((m) => m !== 'discipline'));
+                        }}
+                      />
+                      <span>📐 Discipline</span>
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
               {/* Project Code */}
@@ -1308,6 +1454,20 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                   })),
                 ]}
                 required
+              />
+
+              {/* Assigned Project Manager */}
+              <FormSelect
+                label="Assign Project Manager"
+                value={projectManagerId}
+                onChange={(e) => setProjectManagerId(e.target.value)}
+                options={[
+                  { value: '', label: 'Select Project Manager (Optional)...' },
+                  ...managersList.map((m) => ({
+                    value: String(m.employee_id),
+                    label: `${m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim()} (${m.employee_code}) - ${m.role_name || 'Staff'}`,
+                  })),
+                ]}
               />
 
               {/* Currency */}
@@ -1438,16 +1598,18 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Layers size={18} color="#a855f7" /> Work Breakdown Structure (WBS)
+                  <Layers size={18} color={(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? '#4f46e5' : '#a855f7'} /> {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? 'Project Disciplines & Turnkey Scope' : 'Work Breakdown Structure (WBS)'}
                 </h3>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
-                  Single combined WBS tree imported from quotation or template. Add extra project-specific tasks anytime.
+                  {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline))
+                    ? 'Define turnkey discipline scopes, units, planned quantities, unit rates, planned hours, and budget milestones without labour/materials mixing.'
+                    : 'Single combined WBS tree imported from quotation or template. Add extra project-specific tasks anytime.'}
                 </p>
               </div>
 
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <Button type="button" variant="secondary" onClick={handleAddCustomWbs}>
-                  <Sparkles size={14} /> + Add Extra Project WBS
+                  <Sparkles size={14} /> + {terminology.addWbsLabel}
                 </Button>
               </div>
             </div>
@@ -1462,32 +1624,55 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                   </span>
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Total {wbsAllocations.length} WBS items
+                  Total {wbsAllocations.length} {terminology.wbsLabelPlural}
                 </div>
               </div>
 
-              {/* 4 Stat Cards */}
+              {/* Stat Cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
-                <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Hours</div>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#3b82f6', marginTop: '0.2rem' }}>
-                    {financialSummary.totalLabourHours.toFixed(1)} hrs
+                {hasLabour && (
+                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Hours</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#3b82f6', marginTop: '0.2rem' }}>
+                      {financialSummary.totalLabourHours.toFixed(1)} hrs
+                    </div>
                   </div>
-                </div>
+                )}
 
-                <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Cost</div>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6366f1', marginTop: '0.2rem' }}>
-                    {selectedCurrency.symbol} {financialSummary.totalLabourCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {hasLabour && (
+                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Cost</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6366f1', marginTop: '0.2rem' }}>
+                      {selectedCurrency.symbol} {financialSummary.totalLabourCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
                   </div>
-                </div>
+                )}
 
-                <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Material Cost</div>
-                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>
-                    {selectedCurrency.symbol} {financialSummary.totalMaterialCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {hasMaterials && (
+                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Material Cost</div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>
+                      {selectedCurrency.symbol} {financialSummary.totalMaterialCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {(isDisciplineOnly || hasDiscipline) && (
+                  <>
+                    <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Discipline Planned Hours</div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#3b82f6', marginTop: '0.2rem' }}>
+                        {financialSummary.totalDisciplineHours.toFixed(1)} hrs
+                      </div>
+                    </div>
+                    <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Total Disciplines</div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#4f46e5', marginTop: '0.2rem' }}>
+                        {wbsAllocations.length} Items
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Direct Budget Subtotal</div>
@@ -1617,12 +1802,16 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                         {/* Breakdown Badges */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                           {wbs.is_custom && <Badge variant="warning">✨ Extra Project WBS</Badge>}
-                          <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                            👷 Labour ({labourCount})
-                          </span>
-                          <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#06b6d4', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                            📦 Material ({matCount})
-                          </span>
+                          {hasLabour && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              👷 Labour ({labourCount})
+                            </span>
+                          )}
+                          {hasMaterials && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#06b6d4', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              📦 Material ({matCount})
+                            </span>
+                          )}
                           {eqCount > 0 && (
                             <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.2)', color: '#b45309', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                               🚜 Equipment ({eqCount})
@@ -1638,16 +1827,22 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
                       {/* Controls: Type, Dates, Remove */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <select
-                          className="form-select"
-                          value={wbs.wbs_type || 'both'}
-                          onChange={(e) => handleUpdateWbs(wbs.id, { wbs_type: e.target.value as any })}
-                          style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', borderRadius: '4px' }}
-                        >
-                          <option value="both">Labour & Material (Both)</option>
-                          <option value="labour">Labour Only</option>
-                          <option value="material">Material Only</option>
-                        </select>
+                        {hasLabour && hasMaterials ? (
+                          <select
+                            className="form-select"
+                            value={wbs.wbs_type || 'both'}
+                            onChange={(e) => handleUpdateWbs(wbs.id, { wbs_type: e.target.value as any })}
+                            style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', borderRadius: '4px' }}
+                          >
+                            <option value="both">Labour & Material (Both)</option>
+                            <option value="labour">Labour Only</option>
+                            <option value="material">Material Only</option>
+                          </select>
+                        ) : isDisciplineOnly ? (
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '0.3rem 0.6rem', borderRadius: '4px', background: '#e0e7ff', color: '#3730a3' }}>
+                            📐 Discipline Scope
+                          </span>
+                        ) : null}
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                           <input
@@ -1689,7 +1884,9 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                        gridTemplateColumns: (isDisciplineOnly || wbs.wbs_type === 'discipline')
+                          ? 'repeat(auto-fit, minmax(130px, 1fr))' 
+                          : 'repeat(auto-fit, minmax(140px, 1fr))',
                         gap: '0.75rem',
                         background: 'rgba(0,0,0,0.15)',
                         padding: '0.75rem 1rem',
@@ -1697,58 +1894,138 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                         alignItems: 'center',
                       }}
                     >
-                      {wbs.wbs_type !== 'material' && (
-                        <div>
-                          <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Hours</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            value={wbs.total_hours ?? ''}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { total_hours: Math.max(0, parseFloat(e.target.value) || 0) })}
-                            style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                          />
-                        </div>
-                      )}
+                      {(isDisciplineOnly || wbs.wbs_type === 'discipline') ? (
+                        <>
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Quantity</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={wbs.planned_quantity ?? 1}
+                              onChange={(e) => {
+                                const q = Math.max(0, parseFloat(e.target.value) || 0);
+                                const r = Number(wbs.rate || 0);
+                                handleUpdateWbs(wbs.id, { 
+                                  planned_quantity: q,
+                                  budget_amount: r > 0 ? Math.round(q * r * 100) / 100 : wbs.budget_amount,
+                                });
+                              }}
+                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                            />
+                          </div>
 
-                      {wbs.wbs_type !== 'material' && (
-                        <div>
-                          <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Labour Cost ({selectedCurrency.symbol})</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={wbs.planned_labour_cost ?? ''}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { planned_labour_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
-                            style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                          />
-                        </div>
-                      )}
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Unit</label>
+                            <input
+                              type="text"
+                              value={wbs.unit || 'L.S'}
+                              onChange={(e) => handleUpdateWbs(wbs.id, { unit: e.target.value })}
+                              placeholder="L.S / Sq.Ft / Nos"
+                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                            />
+                          </div>
 
-                      {wbs.wbs_type !== 'labour' && (
-                        <div>
-                          <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Material Cost ({selectedCurrency.symbol})</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={wbs.planned_material_cost ?? ''}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { planned_material_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
-                            style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                          />
-                        </div>
-                      )}
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={wbs.rate ?? ''}
+                              onChange={(e) => {
+                                const r = Math.max(0, parseFloat(e.target.value) || 0);
+                                const q = Number(wbs.planned_quantity || 1);
+                                handleUpdateWbs(wbs.id, { 
+                                  rate: r,
+                                  budget_amount: Math.round(q * r * 100) / 100,
+                                });
+                              }}
+                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                            />
+                          </div>
 
-                      <div>
-                        <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Total Task Budget</label>
-                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981', paddingTop: '0.2rem' }}>
-                          {selectedCurrency.symbol} {Number(wbs.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                      </div>
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Discipline Planned Hours</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              placeholder="e.g. 40"
+                              value={wbs.total_hours ?? ''}
+                              onChange={(e) => handleUpdateWbs(wbs.id, { total_hours: Math.max(0, parseFloat(e.target.value) || 0) })}
+                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                            />
+                          </div>
+
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Total Task Budget ({selectedCurrency.symbol})</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={wbs.budget_amount ?? ''}
+                              onChange={(e) => handleUpdateWbs(wbs.id, { budget_amount: Math.max(0, parseFloat(e.target.value) || 0) })}
+                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: '#10b981', fontWeight: 700, fontSize: '0.85rem' }}
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {hasLabour && (
+                            <div>
+                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Hours</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                value={wbs.total_hours ?? ''}
+                                onChange={(e) => handleUpdateWbs(wbs.id, { total_hours: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                              />
+                            </div>
+                          )}
+
+                          {hasLabour && wbs.wbs_type !== 'material' && (
+                            <div>
+                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Labour Cost ({selectedCurrency.symbol})</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={wbs.planned_labour_cost ?? ''}
+                                onChange={(e) => handleUpdateWbs(wbs.id, { planned_labour_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                              />
+                            </div>
+                          )}
+
+                          {hasMaterials && wbs.wbs_type !== 'labour' && (
+                            <div>
+                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Material Cost ({selectedCurrency.symbol})</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={wbs.planned_material_cost ?? ''}
+                                onChange={(e) => handleUpdateWbs(wbs.id, { planned_material_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                              />
+                            </div>
+                          )}
+
+                          <div>
+                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Total Task Budget ({selectedCurrency.symbol})</label>
+                            <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981', paddingTop: '0.2rem' }}>
+                              {selectedCurrency.symbol} {Number(wbs.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     {/* LABOUR DETAILS SECTION (Card Style matching Quotation) */}
-                    {wbs.wbs_type !== 'material' && (
+                    {hasLabour && wbs.wbs_type !== 'material' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--warning, #f59e0b)' }}>
@@ -1928,7 +2205,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                     )}
 
                     {/* MATERIAL & EQUIPMENT DETAILS SECTION (Card Style matching Quotation) */}
-                    {wbs.wbs_type !== 'labour' && (
+                    {hasMaterials && wbs.wbs_type !== 'labour' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
                       <div style={{ paddingTop: '0.75rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--info, #06b6d4)' }}>
@@ -2174,7 +2451,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                       </div>
                     )}
 
-                    {/* CONTRACTOR DETAILS SECTION */}
+                    {/* CONTRACTOR DETAILS SECTION (Only when Labour module is active for this project) */}
+                    {hasLabour && wbs.wbs_type !== 'material' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
                     <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
@@ -2300,6 +2578,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                         </div>
                       ) : null}
                     </div>
+                    )}
                   </div>
                 );
               })}

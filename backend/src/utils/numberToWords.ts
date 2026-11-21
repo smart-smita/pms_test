@@ -1,6 +1,6 @@
 /**
- * Converts numbers to Indian English currency words (Crores, Lakhs, Thousands, Hundreds).
- * Example: 1250000 -> "Rupees Twelve Lakh Fifty Thousand Only"
+ * Locale and Currency Aware Number-to-Words Converter
+ * Supports Indian numbering system (Lakhs, Crores) and International numbering system (Millions, Billions).
  */
 
 const ones = [
@@ -34,47 +34,119 @@ function convertThreeDigits(n: number): string {
   return str.trim();
 }
 
-export function numberToIndianWords(amount: number): string {
-  if (isNaN(amount) || amount === 0) return 'Rupees Zero Only';
+/**
+ * Currency terminology dictionary
+ */
+interface CurrencyUnit {
+  major: string;
+  majorPlural: string;
+  minor: string;
+  minorPlural: string;
+  defaultSystem: 'indian' | 'international';
+}
+
+const currencyDictionary: Record<string, CurrencyUnit> = {
+  INR: { major: 'Rupee', majorPlural: 'Rupees', minor: 'Paise', minorPlural: 'Paise', defaultSystem: 'indian' },
+  USD: { major: 'Dollar', majorPlural: 'Dollars', minor: 'Cent', minorPlural: 'Cents', defaultSystem: 'international' },
+  EUR: { major: 'Euro', majorPlural: 'Euros', minor: 'Cent', minorPlural: 'Cents', defaultSystem: 'international' },
+  GBP: { major: 'Pound', majorPlural: 'Pounds', minor: 'Penny', minorPlural: 'Pence', defaultSystem: 'international' },
+  AED: { major: 'Dirham', majorPlural: 'Dirhams', minor: 'Fil', minorPlural: 'Fils', defaultSystem: 'international' },
+  SAR: { major: 'Riyal', majorPlural: 'Riyals', minor: 'Halala', minorPlural: 'Halalas', defaultSystem: 'international' },
+  CAD: { major: 'Dollar', majorPlural: 'Dollars', minor: 'Cent', minorPlural: 'Cents', defaultSystem: 'international' },
+  AUD: { major: 'Dollar', majorPlural: 'Dollars', minor: 'Cent', minorPlural: 'Cents', defaultSystem: 'international' },
+  SGD: { major: 'Dollar', majorPlural: 'Dollars', minor: 'Cent', minorPlural: 'Cents', defaultSystem: 'international' },
+  QAR: { major: 'Riyal', majorPlural: 'Riyals', minor: 'Dirham', minorPlural: 'Dirhams', defaultSystem: 'international' },
+};
+
+function convertInternationalNumber(n: number): string {
+  if (n === 0) return 'Zero';
+
+  const billion = Math.floor(n / 1000000000);
+  n %= 1000000000;
+  const million = Math.floor(n / 1000000);
+  n %= 1000000;
+  const thousand = Math.floor(n / 1000);
+  const remainder = n % 1000;
+
+  let words = '';
+  if (billion > 0) words += convertThreeDigits(billion) + ' Billion ';
+  if (million > 0) words += convertThreeDigits(million) + ' Million ';
+  if (thousand > 0) words += convertThreeDigits(thousand) + ' Thousand ';
+  if (remainder > 0) words += convertThreeDigits(remainder) + ' ';
+
+  return words.trim();
+}
+
+function convertIndianNumber(n: number): string {
+  if (n === 0) return 'Zero';
+
+  const crore = Math.floor(n / 10000000);
+  n %= 10000000;
+  const lakh = Math.floor(n / 100000);
+  n %= 100000;
+  const thousand = Math.floor(n / 1000);
+  const remainder = n % 1000;
+
+  let words = '';
+  if (crore > 0) words += convertTwoDigits(crore) + ' Crore ';
+  if (lakh > 0) words += convertTwoDigits(lakh) + ' Lakh ';
+  if (thousand > 0) words += convertTwoDigits(thousand) + ' Thousand ';
+  if (remainder > 0) words += convertThreeDigits(remainder) + ' ';
+
+  return words.trim();
+}
+
+/**
+ * Universal Currency & Locale-aware Number to Words
+ */
+export function numberToWords(
+  amount: number,
+  currencyCode: string = 'INR',
+  system?: 'indian' | 'international'
+): string {
+  if (isNaN(amount) || amount === 0) {
+    const curr = currencyDictionary[currencyCode.toUpperCase()] || {
+      majorPlural: currencyCode,
+      minorPlural: 'Cents',
+      defaultSystem: 'international',
+    };
+    return `${curr.majorPlural} Zero Only`;
+  }
 
   const num = Math.abs(amount);
-  const rupees = Math.floor(num);
-  const paise = Math.round((num - rupees) * 100);
+  const majorAmount = Math.floor(num);
+  const minorAmount = Math.round((num - majorAmount) * 100);
 
-  let current = rupees;
-  let words = '';
+  const curr = currencyDictionary[currencyCode.toUpperCase()] || {
+    major: currencyCode,
+    majorPlural: currencyCode,
+    minor: 'Cent',
+    minorPlural: 'Cents',
+    defaultSystem: 'international',
+  };
 
-  const crore = Math.floor(current / 10000000);
-  current %= 10000000;
+  const numberingSystem = system || curr.defaultSystem;
+  const majorWords =
+    numberingSystem === 'indian'
+      ? convertIndianNumber(majorAmount)
+      : convertInternationalNumber(majorAmount);
 
-  const lakh = Math.floor(current / 100000);
-  current %= 100000;
+  const majorLabel = majorAmount === 1 ? curr.major : curr.majorPlural;
+  let result = `${majorLabel} ${majorWords}`.trim();
 
-  const thousand = Math.floor(current / 1000);
-  current %= 1000;
-
-  const remainder = current;
-
-  if (crore > 0) {
-    words += convertTwoDigits(crore) + ' Crore ';
-  }
-  if (lakh > 0) {
-    words += convertTwoDigits(lakh) + ' Lakh ';
-  }
-  if (thousand > 0) {
-    words += convertTwoDigits(thousand) + ' Thousand ';
-  }
-  if (remainder > 0) {
-    words += convertThreeDigits(remainder) + ' ';
-  }
-
-  words = words.trim();
-  let result = `Rupees ${words}`;
-
-  if (paise > 0) {
-    result += ` and ${convertTwoDigits(paise)} Paise`;
+  if (minorAmount > 0) {
+    const minorWords = convertTwoDigits(minorAmount);
+    const minorLabel = minorAmount === 1 ? curr.minor : curr.minorPlural;
+    result += ` and ${minorWords} ${minorLabel}`;
   }
 
   result += ' Only';
   return result;
+}
+
+/**
+ * Legacy backwards-compatible export
+ */
+export function numberToIndianWords(amount: number): string {
+  return numberToWords(amount, 'INR', 'indian');
 }

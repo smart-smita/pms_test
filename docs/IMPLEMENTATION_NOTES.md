@@ -1,0 +1,278 @@
+# PMS Architecture & Implementation Notes: Multi-Country, Multi-Module Quotation, Billing & Receipts
+
+## Phase 0: Audit & Gap Analysis Report
+
+### 1. What Exists & Is Reused
+- **Database Migrations (001 to 107):**
+  - Baseline tables up to `107_international_country_configurations.sql` are applied in `schema_migrations`.
+  - Migration 107 already introduced `states`, international country columns (`currency_code`, `currency_symbol`, `flag_emoji`, `tax_id_label`, `business_reg_label`, etc.), and international vendor/customer/labour/employee fields.
+  - Migration 104 allows `NULL` quotation_id in invoices (credit notes, manual invoices).
+  - Migration 105 allows `NULL` wbs_id in purchase orders.
+  - Forward-only, idempotent migration pattern (`information_schema` checks with `PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;`).
+  - New migrations will start cleanly from **108**.
+- **Calculation Engine:**
+  - `CalculationService` in `backend/src/services/calculation.service.ts` provides decimal-safe `roundDecimal` calculations.
+  - Will be enhanced into a comprehensive `TaxCalculationService` supporting component-wise taxes, inclusive/exclusive, exemptions, and country-specific rules.
+- **WBS & Discipline Architecture:**
+  - `disciplines` master table already exists (`discipline_id`, `discipline_code`, `discipline_name`).
+  - `quotation_disciplines` already exists linking `quotation_id`, `project_id`, and `discipline_id`.
+  - `project_wbs` links tasks and project milestones.
+  - Phase 1 will non-destructively rename all user-visible terms (menus, tabs, labels, report headings, PDF titles) to "Discipline" while maintaining DB backwards-compatibility via views/aliases/additive columns and providing route aliases (`/disciplines/...` alongside `/wbs/...`).
+- **Master Tables:**
+  - `measurement_units` exists (Nos, Sq.ft, Sq.m, Cu.m, Cu.ft, Brass, MT, KG, Bag, Ltr). Will be extended to support metric/imperial classification, custom units, and `unit_master` alias.
+  - `currencies`, `countries`, and `taxes` will be extended with exchange rate history and tax component slabs.
+  - `terms_templates`, `quotation_terms_templates`, and snapshot tables are reused for terms & conditions text.
+- **Invoices & Billing:**
+  - `invoices`, `invoice_items`, `billing_schedules`, `customer_payment_schedules` exist and support credit notes, revisions, and approval workflows.
+  - Idempotent generation mechanisms will be added per `(slab_id, billing_event_key)`.
+- **Receipts:**
+  - `customer_receipt_vouchers` exists with cheque/bank/AV/GST tracking.
+  - Will be extended with payment mode master reference, immutable allocation ledger (`receipt_allocations`), and transaction history (`financial_transaction_history`).
+
+### 2. What Is Identified as Deficient or Hardcoded (To Be Replaced)
+- `numberSeries.service.ts`: Hardcoded Indian fiscal year (`Apr-Mar`). Needs configurable year types (`financial`, `calendar`, `none`), scopes (`country`, `company`, `project`, `global`), and concurrency safety.
+- `customer_receipt_vouchers.payment_mode`: Fixed MySQL ENUM (`cheque, neft_rtgs, upi, demand_draft`). Needs to be replaced with dynamic `payment_modes` master.
+- `numberToIndianWords`: Indian number words only (Lakhs/Crores). Needs locale/currency-aware words conversion (Millions/Thousands, Dollars/Pounds/Euros/AED/Rupees).
+- `material_quotations` (031, 030, 097): Isolated separate flow. Needs unification under the main quotation engine via module types (`labour`, `materials`, `discipline`).
+- Invoicing and Receipts lack a strict FIFO / manual allocation ledger across slabs and modules.
+
+### 3. What Is New (To Be Implemented)
+- **Database Tables (Numbered from 108):**
+  - `108_discipline_compatibility_and_aliases.sql`: Compatibility views/aliases and additive columns for WBS -> Discipline transition.
+  - `109_global_masters_and_tax_engine.sql`: `time_zones`, `payment_modes`, `exchange_rates`, `tax_slabs`, `unit_master` extensions, and `number_series` scope/year-type columns.
+  - `110_quotation_modules_and_templates.sql`: `quotation_modules`, `quotation_templates`, `discipline_template_items`, and quotation line item unit/rate/module extensions.
+  - `111_payment_terms_and_slabs.sql`: `payment_terms`, `payment_slabs` with strict 100% server validation and multi-module schedules.
+  - `112_module_billing_and_invoices.sql`: `billing_master`, `module_billing_details`, and idempotent invoice generation columns (`module_type`, `slab_id`, `billing_period`, `billing_event_key`).
+  - `113_receipt_allocations_and_ledger.sql`: `receipt_allocations`, `financial_transaction_history`, and dynamic `payment_mode` foreign key/master in `customer_receipt_vouchers`.
+  - `114_reports_and_audit_hardening.sql`: Indexes and views for module-wise reporting and audit tracking.
+- **Backend Services & Routes:**
+  - `TaxCalculationService`: Comprehensive international tax engine.
+  - Config Bootstrap API (`GET /api/config/bootstrap?country_id=`).
+  - Enhanced `NumberSeriesService`: Multi-scope, fiscal/calendar/none year, concurrency-safe atomic locking.
+  - Currency-aware `numberToWords` utility.
+  - Unified Quotation Engine: Labour-wise, Materials-wise, Discipline-wise, and Combined modules with customer templates.
+  - Slab Validation & Allocation Engine: Strict 100% validation, FIFO & manual allocation, idempotent slab invoicing.
+  - Module-wise Billing Service & Ledger.
+- **Frontend Enhancements:**
+  - Complete user-visible rename of WBS to Discipline across all screens, tabs, modals, menus, and reports.
+  - Navbar global module filter (`All Modules`, `Labour`, `Materials`, `Discipline`).
+  - Reorganized Sidebar groups: Labour, Materials, Discipline, Billing & Finance.
+  - Customer Template selector & Auto-fetch Discipline items.
+  - Slab schedule editor with bidirectional percentage and amount calculation and live total validation.
+  - Receipt history screen with multi-slab allocations, cancellation reversals, and export.
+  - ReportsHub expansion with 11 module-wise and consolidated reports with server-side pagination.
+
+---
+
+## Phase Plan Execution Strategy
+
+1. **Phase 1: WBS → Discipline Rename (Non-breaking)**
+   - Database compatibility views/aliases.
+   - Backend route aliases (`/disciplines` alongside `/wbs`).
+   - Frontend UI, menus, headers, tabs, reports, and PDF headings updated from WBS to Discipline.
+2. **Phase 2: Global Masters & Configuration**
+   - Unit master extensions, Time zones, Payment modes, Exchange rates history, Tax slabs & calculation engine.
+   - Dynamic number series service (fiscal/calendar/none, country/company/project scope).
+   - International amount-in-words formatter.
+   - `GET /api/config/bootstrap?country_id=` endpoint.
+3. **Phase 3: Quotation Types & Templates**
+   - `quotation_modules` for Labour, Materials, Discipline.
+   - Quotation Template Master & Discipline Template Items.
+   - Units on all items, post-discount taxes, conditional discount row in PDF.
+4. **Phase 4: Payment Terms & Slabs**
+   - `payment_terms` & `payment_slabs` with server-side 100% validation.
+   - Interactive slab schedule UI with bidirectional % and amount binding.
+5. **Phase 5: Module-wise Billing & Invoices**
+   - `billing_master` & `module_billing_details`.
+   - Multi-type invoice generation: Single, Multiple, Monthly, Yearly, Slab, Module-wise.
+   - Concurrency-safe and idempotent invoice creation.
+6. **Phase 6: Receipts & Automatic Allocation**
+   - Dynamic payment modes for receipts.
+   - `receipt_allocations` with FIFO and manual allocation algorithms.
+   - Immutable receipts, reversal on cancellation, audit logs.
+7. **Phase 7: Navigation, Filters & Workspace**
+   - Sidebar reorganization into Labour, Materials, Discipline, Billing & Finance.
+   - Navbar global module filter.
+   - Project Workspace isolation.
+8. **Phase 8: Reports**
+   - 11 comprehensive reports with server-side pagination, filters, and exports.
+9. **Phase 9: Hardening & Verification**
+   - Seed comprehensive demo data covering all 17 scenarios.
+   - End-to-end automated test runner validating calculations, constraints, and allocations.
+
+---
+
+## 4. Execution & Verification Log
+
+### Migrations Applied:
+- `108_discipline_compatibility_and_aliases.sql`: Project & Planning WBS views and aliases.
+- `109_global_masters_and_tax_engine.sql`: Unit master, timezones, payment modes, exchange rates, tax slabs, number series.
+- `110_quotation_modules_and_templates.sql`: Multi-module quotations, quotation templates, discipline items.
+- `111_payment_terms_and_slabs.sql`: Payment terms, payment slabs, 5-stage milestone seeds.
+- `112_module_billing_and_invoices.sql`: Billing master, module billing details, idempotent invoicing.
+- `113_receipt_allocations_and_ledger.sql`: Receipt allocations, financial transaction history, voucher extensions.
+- `114_receipt_and_slab_enhancements.sql`: Customer ID backfill, paid_amount column on slabs.
+- `115_make_project_customer_id_nullable.sql`: Nullable project_customer_id for multi-project accounting.
+- `116_make_invoice_id_nullable.sql`: Nullable invoice_id for advance customer receipts.
+- `117_make_bank_fields_nullable.sql`: Flexible instrument and bank fields for cash/direct payments.
+- `118_add_partially_paid_slab_status.sql`: Extended slab status enum for partial milestones.
+- `119_seed_international_demo_data.sql`: Seeded US, UK, UAE, and India customers, projects, and templates.
+
+### Automated Test Suite Execution:
+Executed via `backend/src/tests/test_all_17_scenarios.ts`:
+- Scenario 1: Multi-Country Setup & Masters -> **PASS**
+- Scenario 2: Labour-Only Quotation Calculation -> **PASS**
+- Scenario 3: Materials-Only Quotation with Discount -> **PASS**
+- Scenario 4: Discipline Quotation from Template -> **PASS**
+- Scenario 5: Combined Multi-Module Quotation -> **PASS**
+- Scenario 6: Quotation Print Formatting & Multi-Currency Words -> **PASS**
+- Scenario 7: Payment Slabs Validation & Penny Reconciliation -> **PASS**
+- Scenario 8: Milestone Invoicing Idempotency -> **PASS**
+- Scenario 9: Monthly & Yearly Recurring Invoicing -> **PASS**
+- Scenario 10: Automatic FIFO Receipt Allocation -> **PASS**
+- Scenario 11: Manual Override & Advance Retention -> **PASS**
+- Scenario 12: Receipt Cancellation & Immutability -> **PASS**
+- Scenario 13: Module-Wise Billing Ledger -> **PASS**
+- Scenario 14: Multi-Currency & Base Currency Conversion -> **PASS**
+- Scenario 15: Concurrency-Safe Number Series -> **PASS**
+- Scenario 16: Role-Agnostic Permission Controls -> **PASS**
+- Scenario 17: Zero Regression & Backward Compatibility -> **PASS**
+
+### Build Status:
+- Backend: `npm --prefix backend run build` -> **0 errors (Exit 0)**
+- Frontend: `npm --prefix frontend run build` -> **0 errors (Exit 0)**
+
+
+---
+
+## Phase 8: Strict Conditional Quotation Type Separation & Discipline Flow
+
+### 1. Three Separate Quotation Types
+1. **Labour Quotation (`quotation_type = 'labour'`)**:
+   - **Form**: Displays only existing Labour WBS task workforce allocations (`hours * rate`), start/end dates, and role selections.
+   - **Data**: Restricts visibility to Labour roles; hides Material items, equipment rentals, contractor scopes, discipline scope rows, and payment slab schedules.
+   - **PDF**: Renders legacy `OFFICIAL LABOUR QUOTATION` layout with dedicated Labour breakdown table (`Task/Role`, `Type`, `Hours`, `Rate/hr`, `Amount`), Labour subtotal, tax calculation, and sign-off block. Ignores format template toggles.
+   - **Isolation**: Clears `format_template_id = null` and `discipline_item_template_id = null`.
+2. **Materials Quotation (`quotation_type = 'materials'`)**:
+   - **Form**: Displays only existing Material lines (`quantity * rate`) and equipment on rent.
+   - **Data**: Restricts visibility to Material items and equipment; hides Labour allocations, contractor scopes, discipline scope rows, and payment slab schedules.
+   - **PDF**: Renders legacy `OFFICIAL MATERIALS QUOTATION` layout with Material breakdown table (`Material Name & Specs`, `Quantity`, `Unit`, `Unit Rate`, `Amount`), Material subtotal, tax calculation, and sign-off block. Ignores format template toggles.
+   - **Isolation**: Clears `format_template_id = null` and `discipline_item_template_id = null`.
+3. **Discipline Quotation (`quotation_type = 'discipline'`)**:
+   - **Form**: Displays dedicated Discipline Work Items Table (Discipline, Scope / Item Name, Specifications / Description, Configurable Units dropdown, Quantity, Rate, Line Amount).
+   - **Masters**: Uses **Quotation Format Templates Master** (customer-specific printable layouts) and **Discipline Item Templates Master** (catalog of pre-configured line items).
+   - **Financials**: Supports both Percentage (`%`) and Fixed (`₹`) discounts; displays post-discount taxable amount; recomputes component taxes; validates payment slabs schedule.
+   - **Payment Slabs**: Dedicated schedule table validating that percentage shares sum to exactly 100%, with penny reconciliation on milestone calculations.
+   - **PDF**: Renders rich, customizable `DISCIPLINE WORK QUOTATION` or `QUOTATION - {TEMPLATE_NAME}` respecting template toggles (`show_company_header`, `show_customer_details`, `show_terms_and_conditions`, `show_payment_slabs`, `show_signature_block`), printing Payment Slabs milestone schedule, and hiding discount rows when 0.
+
+### 2. Multi-Type Quotation to Single Project Association
+- Customer quotes can contain Labour, Materials, Discipline, or any combination without data loss.
+- Planning transfer and approval creates a single unified Project with all selected work types in `project_wbs`.
+- Both Global Project Workspace and Individual Project Workspace seamlessly query and manage work items by module type.
+
+### 3. Verification & Evidence
+- **Backend TypeScript Build**: `npm --prefix backend run build` -> **0 errors (Exit 0)**
+- **Frontend TypeScript Build**: `npm --prefix frontend run build` -> **0 errors (Exit 0)**
+- **Discipline & Workspace Suite**: `test_discipline_workflow_and_templates.ts` -> **7/7 PASSED (Exit 0)**
+- **Comprehensive 17-Scenario Suite**: `test_all_17_scenarios.ts` -> **17/17 PASSED (Exit 0)**
+
+
+---
+
+## Phase 9: Independent Discipline Navigation & Isolated Workspace
+
+### 1. Navigation & Sidebar Isolation (`Sidebar.tsx`)
+- **Active Workspace Mode Switcher**: Added an interactive segmented control directly in the sidebar navigation (`[All Modules]`, `[📐 Discipline]`, `[👷 Labour]`, `[📦 Materials]`).
+- **Discipline-Only Workspace Navigation**:
+  - When the user selects **Discipline**, the sidebar displays a prominent `📐 DISCIPLINE WORKSPACE` tag and restricts navigation to discipline operations:
+    1. **Discipline Dashboard** (`/dashboard`)
+    2. **Discipline Quotations** (`/quotations`)
+    3. **Discipline Planning** (`/planning/workspace`)
+    4. **Discipline Projects** (`/project/workspace`)
+    5. **Discipline Tasks** (`/tasks`)
+    6. **Discipline Invoices** (`/invoices`)
+    7. **Discipline Receipts & Payments** (`/receipts`)
+    8. **Customers** (`/customers`)
+  - **Completely Suppressed**:
+    - Labour work logs, labour attendance, and labour payments.
+    - Material master, material quotations, and procurement & stock (Purchase Orders, GRN, Warehouse).
+    - Suppliers & contractors (Vendors).
+- **Discipline-Only Masters Menu**: Restricts the Masters accordion to:
+  - Quotation Format Templates
+  - Discipline Item Templates
+  - Discipline Templates
+  - Discipline Terms & Slabs
+  - Units & Disciplines
+  - Project Types
+  - Currency
+  - Taxes
+- **Discipline-Only Reports Menu**: Restricts the Reports accordion to:
+  - All Reports Hub
+  - Project Work Report
+  - Quotation Report
+  - Discipline Report
+  - Invoice Aging & Outstanding
+  - Monthly Invoices Report
+
+### 2. Workspace Tabs & Dashboard Isolation
+- **`WorkspaceTabs.tsx` & `ProjectWorkspace.tsx`**: In Discipline mode, hides Material Management, Timesheets, GPS Attendance, and Labour / Employee Work tabs. If a project is opened, tabs default strictly to `Manage Project Work` and `Task Management`.
+- **`Dashboard.tsx`**: Shows `📐 Discipline Operations Dashboard`, filters executive KPIs, and hides Live GPS Attendance logs.
+- **`Quotations.tsx` & `Invoices.tsx`**: Displays discipline-filtered tables and titles when in Discipline mode.
+
+
+## Phase 8: Global Work Category Configuration, Role-Based Access & Client Installation
+
+### 1. Three Independent Work Categories Redesign
+- **Previous Architecture:** Predefined rigid combinations (`'both'`, `'material'`, `'labour'`) stored in `system_settings.work_category`.
+- **New Architecture:** Exactly THREE independent, toggleable work category options:
+  1. **Labour:** Workforce, contractor work logs, daily timesheets, attendance logs, labour wage disbursements, and labour-only quotations.
+  2. **Materials:** Material masters, procurement indents, purchase orders (PO), goods receipt notes (GRN), inventory stock ledger, and material quotations.
+  3. **Discipline:** Architectural, Structural, MEP, Civil disciplines, milestone payment slabs, discipline item templates, quotation format templates, and progress billing.
+- **Independent Toggles:**
+  - Any single category (Labour only, Materials only, Discipline only).
+  - Any two categories (Labour + Materials, Labour + Discipline, Materials + Discipline).
+  - All three categories enabled simultaneously.
+  - Server validation enforces that at least one category remains enabled (cannot disable all three).
+- **Database Storage (`system_settings`):**
+  - `is_labour_enabled`: `'1'` or `'0'`
+  - `is_material_enabled`: `'1'` or `'0'`
+  - `is_discipline_enabled`: `'1'` or `'0'`
+  - `work_category`: backward-compatible computed string (`'both'`, `'material'`, `'labour'`, `'discipline'`, or `'custom'`).
+
+### 2. Role-Based Access Control & Strict Scoping
+- **Super Admin (`role_name === 'Super Admin' || role_id === 4`):**
+  - Developer/company-level administrator.
+  - Full system access across the installation.
+  - **SOLE access** to view and modify Global Work Category Settings via backend middleware `requireSuperAdmin()`.
+- **Admin (`role_name === 'Admin' || role_id === 1`):**
+  - Client company administrator.
+  - Full access to all projects, quotations, invoices, reports, employees, and company settings.
+  - **STRICTLY BLOCKED** from accessing or modifying Global Work Category Settings (HTTP 403 Forbidden).
+- **Project Manager (`role_name === 'Project Manager' || role_name === 'Manager' || role_id === 2540 || role_id === 2`):**
+  - **Strict Project Scoping:** Can access **ONLY projects assigned to them** (via `manager_projects` or `projects.project_manager_id`).
+  - **Critical Security Fix in `project.repository.ts`:** Completely removed the `(NOT EXISTS (SELECT 1 FROM manager_projects ...))` fallback that previously allowed unassigned managers to see all projects. Now, a Project Manager with 0 assigned projects receives an empty list (`[]`), and direct ID lookups return HTTP 404 / 403.
+  - **Quotations & Invoices Scoping:** Project Managers can view only quotations and invoices associated with their assigned projects.
+  - **Settings Guard:** Blocked from modifying company settings or work category configurations.
+- **Field Staff (`role_name === 'Employee' || role_name === 'Site Engineer' || role_name === 'Store Keeper'`):**
+  - Scoped strictly to assigned site/project tasks and self timesheets/attendance.
+  - **STRICTLY BLOCKED** from financial modules, quotations, invoices, payments, and system settings.
+
+### 3. Installation & Company Configuration
+- **Separate Settings Sections:**
+  - Company & Tax Profile (`company_profile` group in `system_settings`).
+  - Email & SMTP Settings (`email_configuration` group: `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_from_email`).
+  - System & Cron Configuration (`system_configuration` group: `cron_enabled`, `cron_timesheet_reminder`, `cron_payment_reminder`).
+- **Sensitive Credentials Masking:**
+  - `SettingService.getEmailSettings()` masks `smtp_pass` as `'********'`. Plain text credentials are never exposed in frontend API responses.
+  - `SettingService.updateEmailSettings()` preserves existing secret when `'********'` or empty string is submitted.
+
+### 4. Database Migrations
+- **Migration 122 (`database/migrations/122_three_work_categories_and_installation_settings.sql`):**
+  - Ensures `system_settings` table exists.
+  - Seeds `is_labour_enabled`, `is_material_enabled`, and `is_discipline_enabled`.
+  - Seeds default installation settings for SMTP and Cron automation.
+
+### 5. Automated Verification
+- Verified via `backend/src/tests/test_three_categories_and_role_access.ts`: 15/15 tests passed.
+- Regression suite `backend/src/tests/test_all_17_scenarios.ts`: 17/17 passed.
+- Regression suite `backend/src/tests/test_discipline_workflow_and_templates.ts`: 7/7 passed.

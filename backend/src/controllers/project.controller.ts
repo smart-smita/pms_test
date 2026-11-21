@@ -14,10 +14,21 @@ export class ProjectController {
       let employeeId = undefined;
       const userId = user?.employee_id || user?.userId || user?.id;
       
-      if (user?.role_name === 'Manager') managerId = userId;
-      if (user?.role_name === 'Employee') employeeId = userId;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
 
-      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId);
+      if (!isAdm) {
+        if (isMgr) managerId = userId;
+        else if (isEmp) employeeId = userId;
+        else employeeId = userId;
+      }
+
+      const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
+      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId, moduleType);
       return sendSuccess(res, 'Projects retrieved successfully', projects);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to fetch projects', [], 500);
@@ -32,13 +43,25 @@ export class ProjectController {
       let employeeId = undefined;
       const userId = user?.employee_id || user?.userId || user?.id;
       
-      if (user?.role_name === 'Manager') managerId = userId;
-      if (user?.role_name === 'Employee') employeeId = userId;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
 
-      const project = await this.projectService.getProjectById(id, managerId, employeeId);
+      if (!isAdm) {
+        if (isMgr) managerId = userId;
+        else if (isEmp) employeeId = userId;
+        else employeeId = userId;
+      }
+
+      const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
+      const project = await this.projectService.getProjectById(id, managerId, employeeId, moduleType);
       return sendSuccess(res, 'Project retrieved successfully', project);
     } catch (error: any) {
-      return sendError(res, error.message || 'Project not found', [], 404);
+      const statusCode = error.statusCode || (error.message?.includes('forbidden') ? 403 : 404);
+      return sendError(res, error.message || 'Project not found', [], statusCode);
     }
   };
 
@@ -109,13 +132,25 @@ export class ProjectController {
       let employeeId = undefined;
       const userId = user?.employee_id || user?.userId || user?.id;
       
-      if (user?.role_name === 'Manager') managerId = userId;
-      if (user?.role_name === 'Employee') employeeId = userId;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
 
-      const details = await this.projectService.getProject360Details(id, managerId, employeeId);
+      if (!isAdm) {
+        if (isMgr) managerId = userId;
+        else if (isEmp) employeeId = userId;
+        else employeeId = userId;
+      }
+
+      const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
+      const details = await this.projectService.getProject360Details(id, managerId, employeeId, moduleType);
       return sendSuccess(res, 'Project 360 details retrieved successfully', details);
     } catch (error: any) {
-      return sendError(res, error.message || 'Project 360 details not found', [], 404);
+      const statusCode = error.statusCode || (error.message?.includes('forbidden') ? 403 : 404);
+      return sendError(res, error.message || 'Project 360 details not found', [], statusCode);
     }
   };
 }

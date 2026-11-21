@@ -3,16 +3,19 @@ import { dbPool } from '../config/db';
 import { ProjectRow } from '../types';
 
 export class ProjectRepository {
-  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number): Promise<ProjectRow[]> {
+  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string): Promise<ProjectRow[]> {
     let sql = `
       SELECT 
         p.project_id, p.project_code, p.project_name, p.project_address, p.client_name, p.client_code,
+        p.project_manager_id,
+        COALESCE(pm.name, '') AS project_manager_name,
         p.customer_id, cust.customer_name,
         p.project_type_id, pt.type_name AS project_type_name,
         p.start_date, p.end_date, p.currency_id, cur.currency_code, cur.symbol AS currency_symbol,
         p.emreads_id, p.contact_email, p.community_id, cm.community_name,
         p.nationality_id, n.nationality_name, p.country_id, co.country_name,
         p.latitude, p.longitude, p.radius_meters, p.project_date, p.status, p.note, p.budget_amount, p.created_at, p.updated_at, p.is_deleted,
+        (SELECT GROUP_CONCAT(DISTINCT module_type) FROM project_modules WHERE project_id = p.project_id) AS module_types,
         COALESCE(wbs_stats.total_wbs, 0) AS task_count,
         COALESCE(wbs_stats.completed_wbs, 0) AS completed_task_count,
         COALESCE(wbs_stats.total_planned_hours, 0) AS total_planned_hours,
@@ -22,7 +25,8 @@ export class ProjectRepository {
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         COALESCE((SELECT SUM(total_amount) FROM labour_payments WHERE project_id = p.project_id AND status = 'paid'), 0) AS paid_amount
       FROM projects p
-      LEFT JOIN customers     cust ON p.customer_id     = cust.customer_id
+      LEFT JOIN employees     pm   ON p.project_manager_id  = pm.employee_id
+      LEFT JOIN customers     cust ON p.customer_id         = cust.customer_id
       LEFT JOIN project_types pt   ON p.project_type_id = pt.type_id
       LEFT JOIN countries     co   ON p.country_id      = co.country_id
       LEFT JOIN communities   cm   ON p.community_id    = cm.community_id
@@ -52,20 +56,9 @@ export class ProjectRepository {
     if (managerId) {
       sql += ` AND (
         p.project_id IN (SELECT project_id FROM manager_projects WHERE manager_id = ?) OR 
-        p.project_id IN (SELECT t.project_id FROM tasks t JOIN task_assignments ta ON t.task_id = ta.task_id WHERE ta.employee_id IN (SELECT employee_id FROM manager_employees WHERE manager_id = ?)) OR
-        p.project_id IN (SELECT t.project_id FROM tasks t JOIN task_assignments ta ON t.task_id = ta.task_id WHERE ta.employee_id IN (SELECT employee_id FROM employees WHERE reporting_to_id = ?)) OR
-        p.project_id IN (SELECT t.project_id FROM tasks t JOIN task_assignments ta ON t.task_id = ta.task_id WHERE ta.employee_id = ?) OR
-        p.project_id IN (SELECT assigned_project_id FROM employees WHERE reporting_to_id = ?) OR
-        p.project_id IN (SELECT assigned_project_id FROM employees WHERE employee_id = ?) OR
-        p.project_id IN (SELECT project_id FROM timesheets WHERE employee_id IN (SELECT employee_id FROM employees WHERE reporting_to_id = ?)) OR
-        p.project_id IN (SELECT project_id FROM timesheets WHERE employee_id = ?) OR
-        (
-          NOT EXISTS (SELECT 1 FROM manager_projects mp WHERE mp.manager_id = ?)
-          AND NOT EXISTS (SELECT 1 FROM employees e2 WHERE e2.reporting_to_id = ? AND e2.assigned_project_id IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM employees e3 WHERE e3.employee_id = ? AND e3.assigned_project_id IS NOT NULL)
-        )
+        p.project_manager_id = ?
       )`;
-      params.push(managerId, managerId, managerId, managerId, managerId, managerId, managerId, managerId, managerId, managerId, managerId);
+      params.push(managerId, managerId);
     }
     
     if (employeeId) {
@@ -73,14 +66,9 @@ export class ProjectRepository {
         p.project_id IN (SELECT t2.project_id FROM tasks t2 JOIN task_assignments ta ON t2.task_id = ta.task_id WHERE ta.employee_id = ?) OR
         p.project_id IN (SELECT assigned_project_id FROM employees WHERE employee_id = ? AND assigned_project_id IS NOT NULL) OR
         p.project_id IN (SELECT project_id FROM timesheets WHERE employee_id = ?) OR
-        p.project_id IN (SELECT DISTINCT t3.project_id FROM tasks t3 JOIN attendance_logs al ON t3.task_id = al.task_id WHERE al.employee_id = ?) OR
-        (
-          NOT EXISTS (SELECT 1 FROM employees e WHERE e.employee_id = ? AND e.assigned_project_id IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM task_assignments ta2 WHERE ta2.employee_id = ?)
-          AND NOT EXISTS (SELECT 1 FROM attendance_logs al2 WHERE al2.employee_id = ?)
-        )
+        p.project_id IN (SELECT DISTINCT t3.project_id FROM tasks t3 JOIN attendance_logs al ON t3.task_id = al.task_id WHERE al.employee_id = ?)
       )`;
-      params.push(employeeId, employeeId, employeeId, employeeId, employeeId, employeeId, employeeId);
+      params.push(employeeId, employeeId, employeeId, employeeId);
     }
 
     if (status) {
@@ -93,11 +81,32 @@ export class ProjectRepository {
       params.push(term, term, term, term);
     }
 
+    if (moduleType && moduleType !== 'all') {
+      sql += ` AND (
+        EXISTS (SELECT 1 FROM project_modules pm WHERE pm.project_id = p.project_id AND pm.module_type = ?)
+        OR (? = 'discipline' AND (
+          EXISTS (SELECT 1 FROM quotations q WHERE q.quotation_id = p.source_quotation_id AND (q.quotation_type = 'discipline' OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = q.quotation_id AND qm.module_type = 'discipline')))
+          OR EXISTS (SELECT 1 FROM project_wbs pw WHERE pw.project_id = p.project_id AND pw.wbs_type = 'discipline')
+        ))
+        OR (? = 'labour' AND (
+          EXISTS (SELECT 1 FROM quotations q WHERE q.quotation_id = p.source_quotation_id AND (q.quotation_type IN ('labour', 'combined') OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = q.quotation_id AND qm.module_type = 'labour')))
+          OR EXISTS (SELECT 1 FROM project_wbs pw WHERE pw.project_id = p.project_id AND pw.wbs_type IN ('labour', 'both'))
+        ))
+        OR (? = 'materials' AND (
+          EXISTS (SELECT 1 FROM quotations q WHERE q.quotation_id = p.source_quotation_id AND (q.quotation_type IN ('materials', 'combined') OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = q.quotation_id AND qm.module_type = 'materials')))
+          OR EXISTS (SELECT 1 FROM project_wbs pw WHERE pw.project_id = p.project_id AND pw.wbs_type IN ('material', 'both'))
+        ))
+      )`;
+      params.push(moduleType, moduleType, moduleType, moduleType);
+    }
+
     sql += ` ORDER BY p.project_id DESC`;
 
     const [rows] = await dbPool.execute<RowDataPacket[]>(sql, params);
 
     return rows.map((r: any) => {
+      const moduleTypesStr = r.module_types || '';
+      const modules = moduleTypesStr ? moduleTypesStr.split(',') : [];
       const taskCount = Number(r.task_count || 0);
       const completedCount = Number(r.completed_task_count || 0);
       const progress = taskCount > 0 ? Math.round((completedCount / taskCount) * 100) : 0;
@@ -117,6 +126,8 @@ export class ProjectRepository {
 
       return {
         ...r,
+        modules,
+        module_types: moduleTypesStr,
         progress_percentage: progress,
         task_count: taskCount,
         completed_task_count: completedCount,
@@ -135,8 +146,8 @@ export class ProjectRepository {
     });
   }
 
-  async findById(id: number, managerId?: number, employeeId?: number): Promise<ProjectRow | null> {
-    const projects = await this.findAll(undefined, undefined, managerId, employeeId);
+  async findById(id: number, managerId?: number, employeeId?: number, moduleType?: string): Promise<ProjectRow | null> {
+    const projects = await this.findAll(undefined, undefined, managerId, employeeId, moduleType);
     return projects.find(p => p.project_id === id) || null;
   }
 
@@ -173,6 +184,7 @@ export class ProjectRepository {
     budget_amount?: number;
     planning_required?: number | boolean;
     planning_id?: number | null;
+    modules?: string[];
   }): Promise<number> {
     const [result] = await dbPool.execute<ResultSetHeader>(
       `INSERT INTO projects (
@@ -207,7 +219,20 @@ export class ProjectRepository {
         data.planning_id || null,
       ]
     );
-    return result.insertId;
+
+    const newProjectId = result.insertId;
+    if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
+      for (const m of data.modules) {
+        if (['labour', 'materials', 'discipline'].includes(m)) {
+          await dbPool.execute(
+            'INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, ?)',
+            [newProjectId, m]
+          );
+        }
+      }
+    }
+
+    return newProjectId;
   }
 
   async update(id: number, data: Partial<ProjectRow>): Promise<boolean> {
@@ -238,14 +263,30 @@ export class ProjectRepository {
     if ((data as any).planning_required !== undefined) { fields.push('planning_required = ?'); params.push((data as any).planning_required ? 1 : 0); }
     if ((data as any).planning_id !== undefined) { fields.push('planning_id = ?'); params.push((data as any).planning_id || null); }
 
-    if (fields.length === 0) return false;
+    let updated = false;
+    if (fields.length > 0) {
+      params.push(id);
+      const [result] = await dbPool.execute<ResultSetHeader>(
+        `UPDATE projects SET ${fields.join(', ')} WHERE project_id = ?`,
+        params
+      );
+      updated = result.affectedRows > 0;
+    }
 
-    params.push(id);
-    const [result] = await dbPool.execute<ResultSetHeader>(
-      `UPDATE projects SET ${fields.join(', ')} WHERE project_id = ?`,
-      params
-    );
-    return result.affectedRows > 0;
+    if (data.modules !== undefined && Array.isArray(data.modules)) {
+      await dbPool.execute('DELETE FROM project_modules WHERE project_id = ?', [id]);
+      for (const m of data.modules) {
+        if (['labour', 'materials', 'discipline'].includes(m)) {
+          await dbPool.execute(
+            'INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, ?)',
+            [id, m]
+          );
+        }
+      }
+      updated = true;
+    }
+
+    return updated;
   }
 
 
@@ -257,8 +298,8 @@ export class ProjectRepository {
     return result.affectedRows > 0;
   }
 
-  async getProject360Details(projectId: number): Promise<any> {
-    const project = await this.findById(projectId);
+  async getProject360Details(projectId: number, managerId?: number, employeeId?: number, moduleType?: string): Promise<any> {
+    const project = await this.findById(projectId, managerId, employeeId, moduleType);
     if (!project) return null;
 
     // 1. Fetch Customer Details
@@ -277,10 +318,14 @@ export class ProjectRepository {
     }
 
     // 2. Fetch Latest Approved Quotation & Line Item Disciplines
-    const [qRows]: any = await dbPool.query(
-      `SELECT * FROM quotations WHERE project_id = ? AND is_deleted = 0 ORDER BY quotation_id DESC LIMIT 1`,
-      [projectId]
-    );
+    let qSql = `SELECT * FROM quotations WHERE project_id = ? AND is_deleted = 0`;
+    const qParams: any[] = [projectId];
+    if (moduleType && moduleType !== 'all') {
+      qSql += ` AND (quotation_type = ? OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = quotations.quotation_id AND qm.module_type = ?) OR (quotation_type = 'combined' AND ? IN ('labour', 'materials')))`;
+      qParams.push(moduleType, moduleType, moduleType);
+    }
+    qSql += ` ORDER BY quotation_id DESC LIMIT 1`;
+    const [qRows]: any = await dbPool.query(qSql, qParams);
     let quotation: any = null;
     let quotationDisciplines: any[] = [];
     if (qRows.length > 0) {

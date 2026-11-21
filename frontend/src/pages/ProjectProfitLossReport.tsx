@@ -10,6 +10,11 @@ import {
   Scale,
   ArrowRight,
   Download,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Clock,
+  Briefcase,
 } from 'lucide-react';
 import { apiService, API_BASE_URL } from '../services/api';
 import { ReportHeader, ReportSummaryCards, ReportActionFooter } from '../components/reports';
@@ -50,6 +55,30 @@ export const ProjectProfitLossReport: React.FC = () => {
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null);
+  const [disciplineData, setDisciplineData] = useState<Record<number, any>>({});
+  const [loadingDiscipline, setLoadingDiscipline] = useState<number | null>(null);
+
+  const toggleProjectDiscipline = async (projectId: number) => {
+    if (expandedProjectId === projectId) {
+      setExpandedProjectId(null);
+      return;
+    }
+    setExpandedProjectId(projectId);
+    if (!disciplineData[projectId]) {
+      setLoadingDiscipline(projectId);
+      try {
+        const res = await apiService.get<any>(`/reports/discipline-profit-loss/${projectId}`);
+        if (res.data) {
+          setDisciplineData((prev) => ({ ...prev, [projectId]: res.data }));
+        }
+      } catch (err) {
+        console.error('Error fetching discipline P&L:', err);
+      } finally {
+        setLoadingDiscipline(null);
+      }
+    }
+  };
 
   useEffect(() => {
     fetchData();
@@ -387,61 +416,178 @@ export const ProjectProfitLossReport: React.FC = () => {
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Total Cost (₹)</th>
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Net Profit (₹)</th>
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Margin %</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {data.map((r) => {
                   const isProfit = Number(r.profit_loss || 0) >= 0;
+                  const isExpanded = expandedProjectId === r.project_id;
+                  const discInfo = disciplineData[r.project_id];
+                  const isDiscLoading = loadingDiscipline === r.project_id;
+
                   return (
-                    <tr
-                      key={r.project_id}
-                      style={{
-                        borderBottom: '1px solid var(--border-color)',
-                        transition: 'background 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(150, 150, 150, 0.04)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                    >
-                      <td style={{ padding: '0.75rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {r.project_name}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', color: 'var(--text-secondary)' }}>
-                        {r.customer_name || 'Standard Client'}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
-                        ₹{Number(r.contract_value || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>
-                        ₹{Number(r.invoice_value || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>
-                        ₹{Number(r.collected_value || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                        ₹{Number(r.actual_labour_cost || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                        ₹{Number(r.actual_material_cost || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
-                        ₹{Number(r.total_actual_cost || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td
+                    <React.Fragment key={r.project_id}>
+                      <tr
                         style={{
-                          padding: '0.75rem 0.5rem',
-                          textAlign: 'right',
-                          fontWeight: 700,
-                          color: isProfit ? '#10b981' : '#ef4444',
+                          borderBottom: isExpanded ? 'none' : '1px solid var(--border-color)',
+                          background: isExpanded ? 'rgba(99, 102, 241, 0.04)' : 'transparent',
+                          transition: 'background 0.15s ease',
                         }}
+                        onMouseEnter={(e) => { if (!isExpanded) e.currentTarget.style.background = 'rgba(150, 150, 150, 0.04)'; }}
+                        onMouseLeave={(e) => { if (!isExpanded) e.currentTarget.style.background = 'transparent'; }}
                       >
-                        {isProfit ? '+' : ''}₹{Number(r.profit_loss || 0).toLocaleString('en-IN')}
-                      </td>
-                      <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
-                        <Badge variant={isProfit ? 'success' : 'danger'}>
-                          {r.profit_margin_percentage || 0}%
-                        </Badge>
-                      </td>
-                    </tr>
+                        <td style={{ padding: '0.75rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {r.project_name}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', color: 'var(--text-secondary)' }}>
+                          {r.customer_name || 'Standard Client'}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
+                          ₹{Number(r.contract_value || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>
+                          ₹{Number(r.invoice_value || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>
+                          ₹{Number(r.collected_value || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                          ₹{Number(r.actual_labour_cost || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                          ₹{Number(r.actual_material_cost || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
+                          ₹{Number(r.total_actual_cost || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td
+                          style={{
+                            padding: '0.75rem 0.5rem',
+                            textAlign: 'right',
+                            fontWeight: 700,
+                            color: isProfit ? '#10b981' : '#ef4444',
+                          }}
+                        >
+                          {isProfit ? '+' : ''}₹{Number(r.profit_loss || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
+                          <Badge variant={isProfit ? 'success' : 'danger'}>
+                            {r.profit_margin_percentage || 0}%
+                          </Badge>
+                        </td>
+                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{
+                              padding: '0.25rem 0.55rem',
+                              fontSize: '0.75rem',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              borderRadius: '6px',
+                              border: '1px solid var(--border-color)',
+                              background: isExpanded ? 'rgba(99, 102, 241, 0.15)' : 'var(--bg-primary)',
+                              color: isExpanded ? '#6366f1' : 'var(--text-secondary)',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                            }}
+                            onClick={() => toggleProjectDiscipline(r.project_id)}
+                          >
+                            <Layers size={12} />
+                            {isExpanded ? 'Hide' : 'Drilldown'}
+                            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* Expandable Discipline Drill-Down Row */}
+                      {isExpanded && (
+                        <tr style={{ background: 'rgba(99, 102, 241, 0.02)', borderBottom: '2px solid rgba(99, 102, 241, 0.2)' }}>
+                          <td colSpan={11} style={{ padding: '1rem 1.25rem' }}>
+                            <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                  <Layers size={16} style={{ color: '#6366f1' }} />
+                                  <span style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                                    Discipline & WBS Cost Breakdown: {r.project_name}
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                                  Selling Value: <strong>₹{Number(r.contract_value || 0).toLocaleString('en-IN')}</strong> | Total Incurred: <strong>₹{Number(r.total_actual_cost || 0).toLocaleString('en-IN')}</strong>
+                                </span>
+                              </div>
+
+                              {isDiscLoading ? (
+                                <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                                  Loading discipline breakdown...
+                                </div>
+                              ) : !discInfo?.disciplines || discInfo.disciplines.length === 0 ? (
+                                <div style={{ padding: '1.5rem', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                                  No disciplines found under this project.
+                                </div>
+                              ) : (
+                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                                  <thead>
+                                    <tr style={{ background: 'var(--bg-primary)', borderBottom: '1px solid var(--border-color)' }}>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'left' }}>Discipline & Code</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'left' }}>Unit & Qty</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Selling Budget (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Logged Hrs</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Employee Cost (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Material Cost (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Actual Cost (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Discipline Profit (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'center' }}>Margin</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {discInfo.disciplines.map((dw: any) => {
+                                      const dwProfit = Number(dw.gross_profit || 0);
+                                      const dwIsProfit = dwProfit >= 0;
+                                      return (
+                                        <tr key={dw.project_wbs_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                          <td style={{ padding: '0.5rem 0.6rem', fontWeight: 600 }}>
+                                            {dw.discipline_name} <span style={{ color: 'var(--text-secondary)', fontSize: '0.72rem' }}>({dw.discipline_code})</span>
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', color: 'var(--text-secondary)' }}>
+                                            {dw.quantity ? `${dw.quantity} ${dw.unit_of_measure || ''}` : '—'}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>
+                                            ₹{Number(dw.selling_budget || 0).toLocaleString('en-IN')}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right' }}>
+                                            {Number(dw.actual_hours || 0).toFixed(1)}h
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                                            ₹{Number(dw.actual_employee_cost || 0).toLocaleString('en-IN')}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                                            ₹{Number(dw.actual_material_cost || 0).toLocaleString('en-IN')}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>
+                                            ₹{Number(dw.total_actual_cost || 0).toLocaleString('en-IN')}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 700, color: dwIsProfit ? '#10b981' : '#ef4444' }}>
+                                            {dwIsProfit ? '+' : ''}₹{dwProfit.toLocaleString('en-IN')}
+                                          </td>
+                                          <td style={{ padding: '0.5rem 0.6rem', textAlign: 'center' }}>
+                                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.1rem 0.4rem', borderRadius: '4px', background: dwIsProfit ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: dwIsProfit ? '#10b981' : '#ef4444' }}>
+                                              {dw.gross_margin_percentage || 0}%
+                                            </span>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

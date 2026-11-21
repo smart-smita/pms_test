@@ -528,7 +528,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
               >
                 {level === 0 ? (
                   <>
-                    <FolderTree size={12} /> Root WBS
+                    <FolderTree size={12} /> Root Discipline
                   </>
                 ) : (
                   <>
@@ -585,7 +585,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
               <button
                 type="button"
                 onClick={() => handleAddWbsNode(node.project_type_id, node.id)}
-                title="Add Sub-point (Child WBS) under this item"
+                title="Add Sub-point (Child Discipline) under this item"
                 style={{
                   background: '#4f46e5',
                   border: 'none',
@@ -657,7 +657,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
             <div style={{ minWidth: '200px', flex: 2 }}>
               <input
                 type="text"
-                placeholder="WBS Name (e.g. Civil Works, Drainage, Pipe Installation) *"
+                placeholder="Discipline Name (e.g. Civil Works, Drainage, Pipe Installation) *"
                 value={node.wbs_name || ''}
                 onChange={(e) => handleUpdateNode(node.id, 'wbs_name', e.target.value)}
                 style={{
@@ -713,10 +713,10 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
       return showError('Please add at least ONE Project Type to the template');
     }
 
-    // Check all WBS nodes have names
+    // Check all Discipline nodes have names
     for (const node of formDetails) {
       if (!node.wbs_name?.trim()) {
-        return showError('All WBS items must have a name');
+        return showError('All Discipline items must have a name');
       }
     }
 
@@ -739,7 +739,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
         body: JSON.stringify(payload),
       });
       if (res.success) {
-        showSuccess(`WBS Template ${editingTemplate ? 'updated' : 'created'} successfully`);
+        showSuccess(`Discipline Template ${editingTemplate ? 'updated' : 'created'} successfully`);
         setIsFormOpen(false);
         fetchAll();
       } else {
@@ -756,7 +756,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
     try {
       const res = await apiRequest(`/wbs-templates/${t.id}/duplicate`, { method: 'POST' });
       if (res.success) {
-        showSuccess('Template duplicated successfully with all Project Types & WBS hierarchy');
+        showSuccess('Template duplicated successfully with all Project Types & Discipline hierarchy');
         fetchAll();
       } else {
         showError(res.message || 'Failed to duplicate template');
@@ -813,15 +813,15 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
           <div>
             <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
               <Layers size={24} color="var(--accent-primary)" />
-              WBS Templates Management
+              Discipline Templates Management
             </h1>
             <p className="page-subtitle" style={{ color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-              Manage master WBS Templates containing multiple Project Types with dedicated WBS tree hierarchies.
+              Manage master Discipline Templates containing multiple Project Types with dedicated Discipline tree hierarchies.
             </p>
           </div>
           {canManage && (
             <Button onClick={openCreate} variant="primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Plus size={18} /> Create WBS Template
+              <Plus size={18} /> Create Discipline Template
             </Button>
           )}
         </div>
@@ -829,7 +829,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: '1rem' }}>
           {canManage && (
             <Button onClick={openCreate} variant="primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Plus size={18} /> Create WBS Template
+              <Plus size={18} /> Create Discipline Template
             </Button>
           )}
         </div>
@@ -913,10 +913,10 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
 
       {/* Templates Table List */}
       {isLoading ? (
-        <div style={{ padding: '3rem', textAlign: 'center', color: '#94a3b8' }}>Loading WBS templates...</div>
+        <div style={{ padding: '3rem', textAlign: 'center', color: '#94a3b8' }}>Loading discipline templates...</div>
       ) : filteredTemplates.length === 0 ? (
         <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#94a3b8' }}>
-          No WBS templates found matching criteria. {canManage && 'Create a new template to get started.'}
+          No discipline templates found matching criteria. {canManage && 'Create a new template to get started.'}
         </div>
       ) : (
         <div className="wbs-table-card" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '12px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
@@ -1330,7 +1330,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
                                           <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                                             <FolderTree size={16} style={{ color: '#6366f1' }} />
                                             <span>
-                                              WBS Hierarchy for {uniquePts.find(p => Number(p.project_type_id) === Number(activePtId))?.project_type_name || 'Selected Type'}
+                                              Discipline Hierarchy for {uniquePts.find(p => Number(p.project_type_id) === Number(activePtId))?.project_type_name || 'Selected Type'}
                                             </span>
                                           </div>
                                           <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
@@ -1340,7 +1340,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
 
                                         {activePtTree.length === 0 ? (
                                           <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
-                                            No WBS nodes defined under this project type yet.
+                                            No discipline nodes defined under this project type yet.
                                             {canManage && (
                                               <div style={{ marginTop: '0.5rem' }}>
                                                 <button
@@ -1385,7 +1385,7 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
       <Modal
         isOpen={isFormOpen}
         onClose={() => setIsFormOpen(false)}
-        title={editingTemplate ? `Edit WBS Template: ${editingTemplate.template_name}` : 'Add WBS Template'}
+        title={editingTemplate ? `Edit Discipline Template: ${editingTemplate.template_name}` : 'Add Discipline Template'}
         size="2xl"
       >
         <style>{`

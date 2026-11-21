@@ -17,7 +17,7 @@ const wbsAllocationSchema = z.object({
   wbs_id: preprocessNumber(),
   wbs_code: z.string().optional().nullable(),
   wbs_name: z.string().optional().nullable(),
-  wbs_type: z.enum(['labour', 'material', 'both']).optional().nullable(),
+  wbs_type: z.enum(['labour', 'material', 'both', 'discipline']).optional().nullable(),
   unit: z.string().optional().nullable(),
   planned_quantity: preprocessNumber(0),
   rate: preprocessNumber(0),
@@ -38,6 +38,8 @@ const wbsAllocationSchema = z.object({
 export const createProjectSchema = z.object({
   project_code: z.string().min(2, 'Project code must be at least 2 characters'),
   project_name: z.string().min(1, 'Project name is required'),
+  project_manager_id: preprocessNumber(),
+  manager_id: preprocessNumber(),
   project_type_id: preprocessNumber(),
   customer_id: preprocessNumber(),
   source_quotation_id: preprocessNumber(),
@@ -64,11 +66,15 @@ export const createProjectSchema = z.object({
   note: z.string().optional().nullable(),
   wbs_allocations: z.array(wbsAllocationSchema).optional().nullable(),
   taxes: z.array(z.any()).optional().nullable(),
+  modules: z.array(z.string()).optional().nullable(),
+  module_type: z.string().optional().nullable(),
 });
 
 export const updateProjectSchema = z.object({
   project_code: z.string().optional().nullable(),
   project_name: z.string().min(1).optional(),
+  project_manager_id: preprocessNumber(),
+  manager_id: preprocessNumber(),
   project_type_id: preprocessNumber(),
   customer_id: preprocessNumber(),
   source_quotation_id: preprocessNumber(),
@@ -95,6 +101,8 @@ export const updateProjectSchema = z.object({
   note: z.string().optional().nullable(),
   wbs_allocations: z.array(wbsAllocationSchema).optional().nullable(),
   taxes: z.array(z.any()).optional().nullable(),
+  modules: z.array(z.string()).optional().nullable(),
+  module_type: z.string().optional().nullable(),
 });
 
 export const updateProjectStatusSchema = z.object({

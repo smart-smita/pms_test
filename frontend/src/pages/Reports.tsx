@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
 
 type TabType = 'employee' | 'labour';
 type ReportType = 
-  | 'emp-details' | 'emp-discipline' | 'emp-attendance-1' | 'emp-attendance-3' | 'emp-daywise-2'
+  | 'emp-details' | 'emp-discipline' | 'emp-attendance-1' | 'emp-attendance-3' | 'emp-daywise-2' | 'emp-attendance-cost'
   | 'lab-details' | 'lab-discipline' | 'lab-attendance-1' | 'lab-attendance-2' | 'lab-attendance-3' | 'lab-cost';
 
 export interface ReportsProps {
@@ -163,6 +163,7 @@ export const Reports: React.FC<ReportsProps> = ({ initialTab, initialReport }) =
       case 'emp-details': endpoint = '/reports/employee-details'; break;
       case 'emp-discipline': endpoint = '/reports/discipline-details'; break;
       case 'emp-attendance-3': endpoint = '/reports/employee-attendance-3'; break;
+      case 'emp-attendance-cost': endpoint = '/reports/employee-attendance-cost'; break;
 
       case 'lab-details': endpoint = '/reports/labour-details'; break;
       case 'lab-discipline': endpoint = '/reports/discipline-details'; break;
@@ -392,8 +393,8 @@ export const Reports: React.FC<ReportsProps> = ({ initialTab, initialReport }) =
 
   const disciplineDetailsCols: Column<any>[] = [
     { header: 'Project Name', accessor: 'project_name', sortKey: 'project_name' },
-    { header: 'WBS Code', accessor: 'wbs_code', sortKey: 'wbs_code' },
-    { header: 'WBS Discipline', accessor: 'wbs_name', sortKey: 'wbs_name' },
+    { header: 'Discipline Code', accessor: 'wbs_code', sortKey: 'wbs_code' },
+    { header: 'Discipline Name', accessor: 'wbs_name', sortKey: 'wbs_name' },
     { header: 'Parent Category', accessor: (r) => r.parent_name || 'Root Category', sortKey: 'parent_name' },
     { header: 'Plan Hours', accessor: 'total_hours', sortKey: 'total_hours' },
   ];
@@ -450,12 +451,33 @@ export const Reports: React.FC<ReportsProps> = ({ initialTab, initialReport }) =
     { header: 'Payment Status', accessor: (r) => <Badge variant={r.payment_status === 'paid' ? 'success' : 'warning'}>{r.payment_status || 'pending'}</Badge>, sortKey: 'payment_status' },
   ];
 
+  const empAttCostCols: Column<any>[] = [
+    { header: 'Emp Code', accessor: (r) => r.employee_code || '—', sortKey: 'employee_code' },
+    { header: 'Employee Name', accessor: (r) => r.employee_name, sortKey: 'employee_name' },
+    { header: 'Department', accessor: (r) => r.department || 'General', sortKey: 'department' },
+    { header: 'Hourly Rate', accessor: (r) => `₹${Number(r.hourly_rate || 25).toFixed(2)}/hr`, sortKey: 'hourly_rate' },
+    { header: 'Att. Days', accessor: (r) => r.total_attendance_days, sortKey: 'total_attendance_days' },
+    { header: 'Att. Logged Hrs', accessor: (r) => `${Number(r.attendance_logged_hours || 0).toFixed(1)}h`, sortKey: 'attendance_logged_hours' },
+    { header: 'Timesheet Hrs', accessor: (r) => `${Number(r.timesheet_working_hours || 0).toFixed(1)}h`, sortKey: 'timesheet_working_hours' },
+    { 
+      header: 'Timesheet Cost', 
+      accessor: (r) => <span style={{ fontWeight: 700, color: '#6366f1' }}>₹{Number(r.total_timesheet_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>, 
+      sortKey: 'total_timesheet_cost' 
+    },
+    { 
+      header: 'Attendance Cost', 
+      accessor: (r) => <span style={{ fontWeight: 800, color: '#10b981' }}>₹{Number(r.total_attendance_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>, 
+      sortKey: 'total_attendance_cost' 
+    },
+  ];
+
   const getColumns = () => {
     switch (activeReport) {
       case 'emp-details': return empDetailsCols;
       case 'emp-discipline': return disciplineDetailsCols;
       case 'emp-attendance-1': return empAtt1Cols;
       case 'emp-attendance-3': return empAtt3Cols;
+      case 'emp-attendance-cost': return empAttCostCols;
 
       case 'lab-details': return labDetailsCols;
       case 'lab-discipline': return disciplineDetailsCols;
@@ -2274,7 +2296,7 @@ export const Reports: React.FC<ReportsProps> = ({ initialTab, initialReport }) =
         {activeTab === 'employee' ? (
           <>
             <ReportCard title="Employee Details" desc="Complete list of employees with roles, status, and reporting hierarchy." icon={<Users size={20} />} active={activeReport === 'emp-details'} onClick={() => setActiveReport('emp-details')} />
-            <ReportCard title="Discipline Details" desc="List of all WBS disciplines and allocated projects." icon={<FolderKanban size={20} />} active={activeReport === 'emp-discipline'} onClick={() => setActiveReport('emp-discipline')} />
+            <ReportCard title="Discipline Details" desc="List of all disciplines and allocated projects." icon={<FolderKanban size={20} />} active={activeReport === 'emp-discipline'} onClick={() => setActiveReport('emp-discipline')} />
             <ReportCard 
               title="Employee Attendance Day Wise Hrs Report" 
               desc="Day-wise matrix showing In/Out time, working hours, and addresses per date column for each employee." 
@@ -2297,6 +2319,14 @@ export const Reports: React.FC<ReportsProps> = ({ initialTab, initialReport }) =
               icon={<FileText size={20} />}
               active={(activeReport as string) === 'emp-attendance-3'}
               onClick={() => { setActiveReport('emp-attendance-3'); setData([]); }}
+              highlight
+            />
+            <ReportCard
+              title="Employee Workforce Cost Report"
+              desc="Comprehensive attendance and timesheet working hours multiplied by employee hourly rates."
+              icon={<Calculator size={20} />}
+              active={(activeReport as string) === 'emp-attendance-cost'}
+              onClick={() => { setActiveReport('emp-attendance-cost'); setData([]); }}
               highlight
             />
           </>

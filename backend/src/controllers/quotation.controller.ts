@@ -1,14 +1,39 @@
 import { Request, Response, NextFunction } from 'express';
 import { QuotationService } from '../services/quotation.service';
+import { ProjectRepository } from '../repositories/project.repository';
 
 export class QuotationController {
   static async getAll(req: Request, res: Response, next: NextFunction) {
     try {
-      const filters = {
+      const user = (req as any).user;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+
+      let allowedProjectIds: number[] | undefined = undefined;
+      if (!isAdm && isMgr) {
+        const projectRepo = new ProjectRepository();
+        const projects = await projectRepo.findAll(undefined, undefined, user.employee_id);
+        allowedProjectIds = projects.map(p => p.project_id);
+      }
+
+      const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
+
+      const filters: any = {
         customer_id: req.query.customer_id ? Number(req.query.customer_id) : undefined,
         project_id: req.query.project_id ? Number(req.query.project_id) : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
       };
+
+      if (moduleType && moduleType !== 'all') {
+        filters.module_type = moduleType;
+      }
+
+      if (allowedProjectIds !== undefined) {
+        filters.allowed_project_ids = allowedProjectIds;
+      }
 
       const quotations = await QuotationService.getAll(filters);
       res.json({ success: true, data: quotations });
@@ -21,6 +46,25 @@ export class QuotationController {
     try {
       const id = Number(req.params.id);
       const quotation = await QuotationService.getById(id);
+      if (!quotation) {
+        return res.status(404).json({ success: false, message: 'Quotation not found' });
+      }
+
+      const user = (req as any).user;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+
+      if (!isAdm && isMgr && quotation.project_id) {
+        const projectRepo = new ProjectRepository();
+        const project = await projectRepo.findById(quotation.project_id, user.employee_id);
+        if (!project) {
+          return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this quotation.' });
+        }
+      }
+
       res.json({ success: true, data: quotation });
     } catch (err) {
       next(err);
@@ -126,31 +170,21 @@ export class QuotationController {
       const id = Number(req.params.id);
       const userId = (req as any).user?.employee_id;
       const ipAddress = req.ip;
+      const { recipient_email, cc_emails, subject, message } = req.body;
 
-      const quotation = await QuotationService.getById(id);
-      if (!quotation) {
-        return res.status(404).json({ success: false, message: 'Quotation not found' });
-      }
-
-      // Log audit dispatch
-      try {
-        const { AuditService } = await import('../services/audit.service');
-        await AuditService.log({
-          user_id: userId,
-          action: 'SEND_QUOTATION_EMAIL',
-          module: 'quotations',
-          record_id: id,
-          description: `Sent quotation ${quotation.quotation_code} via email to ${quotation.customer_email || quotation.customer_name}`,
-          ip_address: ipAddress,
-        });
-      } catch (e) {
-        console.error('Audit log failed for sendEmail:', e);
-      }
+      const { EmailService } = await import('../services/email.service');
+      const result = await EmailService.sendQuotationEmail(
+        id,
+        { recipient_email, cc_emails, subject, message },
+        userId,
+        ipAddress
+      );
 
       res.json({
-        success: true,
-        message: `Quotation ${quotation.quotation_code} sent via email successfully to ${quotation.customer_email || quotation.customer_name || 'customer'}!`,
-        data: quotation,
+        success: result.success,
+        skipped: (result as any).skipped,
+        message: result.message,
+        data: result,
       });
     } catch (err) {
       next(err);

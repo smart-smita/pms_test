@@ -179,6 +179,70 @@ export class CustomerBillingController {
     }
   }
 
+  async downloadProjectStatementPdf(req: Request, res: Response) {
+    try {
+      const projectId = parseInt(req.params.projectId, 10);
+      const [projRows]: any = await dbPool.query(
+        `SELECT p.*, c.customer_name, c.customer_code, c.email, c.phone, c.billing_address
+         FROM projects p
+         LEFT JOIN customers c ON p.customer_id = c.customer_id
+         WHERE p.project_id = ?`,
+        [projectId]
+      );
+      if (projRows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Project not found' });
+      }
+      const proj = projRows[0];
+
+      const [invoices]: any = await dbPool.query(
+        `SELECT invoice_id, invoice_number, invoice_date, subtotal_amount, tax_amount, total_amount, paid_amount, status
+         FROM invoices WHERE project_id = ? AND status != 'cancelled' ORDER BY invoice_date ASC, invoice_id ASC`,
+        [projectId]
+      );
+
+      const [receipts]: any = await dbPool.query(
+        `SELECT receipt_id, receipt_number, receipt_date, payment_mode, instrument_reference, bank_name, total_amount_received, total_allocated, clearance_status
+         FROM customer_receipt_vouchers WHERE project_id = ? AND status != 'cancelled' ORDER BY receipt_date ASC, receipt_id ASC`,
+        [projectId]
+      );
+
+      const totalBilled = invoices.reduce((sum: number, i: any) => sum + Number(i.total_amount || 0), 0);
+      const totalCollected = receipts
+        .filter((r: any) => r.clearance_status === 'cleared')
+        .reduce((sum: number, r: any) => sum + Number(r.total_amount_received || 0), 0);
+      const balance = Math.max(0, totalBilled - totalCollected);
+
+      const statement = {
+        customer: {
+          customer_name: proj.customer_name || 'Client',
+          unit_number: proj.project_code || `PRJ-${projectId}`,
+          project_name: proj.project_name,
+        },
+        summary: {
+          agreement_value: Number(proj.budget_amount || totalBilled),
+          total_billed: totalBilled,
+          total_av_billed: invoices.reduce((sum: number, i: any) => sum + Number(i.subtotal_amount || 0), 0),
+          grand_total_collected: totalCollected,
+          balance_receivable: balance,
+          percentage_paid: totalBilled > 0 ? Math.min(100, Math.round((totalCollected / totalBilled) * 100)) : 0,
+        },
+        invoices,
+        receipts,
+        tdsCredits: [],
+      };
+
+      const [rows]: any = await dbPool.query(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = 'company_profile'`
+      );
+      const company: Record<string, string> = {};
+      for (const r of rows) { company[r.setting_key] = r.setting_value; }
+
+      generateCustomerStatementPDF(statement, company, res);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  }
+
   // ── TDS 194-IA Credit Recording ────────────────────────────────────────
   async addTdsCredit(req: Request, res: Response) {
     try {

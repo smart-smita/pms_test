@@ -42,10 +42,11 @@ export class WbsRepository {
              COALESCE(pw.wbs_code, w.wbs_code, 'WBS') AS wbs_code, 
              COALESCE(pw.wbs_name, w.wbs_name, 'WBS Item') AS wbs_name,
              COALESCE(pw.wbs_type, w.wbs_type, 'labour') AS wbs_type,
-             COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
-             COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
-             COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
-             COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
+             COALESCE(NULLIF(pw.total_hours, 0), (SELECT SUM(t.estimated_hours) FROM tasks t WHERE t.project_id = pw.project_id AND (t.wbs_id = pw.id OR t.wbs_id = pw.wbs_id) AND (t.is_deleted = 0 OR t.is_deleted IS NULL)), 0) AS total_hours,
+             COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
+             COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
+             COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
+             COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
              COALESCE((SELECT SUM(actual_cost) FROM project_materials WHERE project_id = pw.project_id AND wbs_id = pw.id), 0) AS actual_material_cost,
              (
                SELECT MIN(work_date) FROM (
@@ -150,6 +151,7 @@ export class WbsRepository {
 
     return rows.map((r: any) => {
       const isMat = r.wbs_type === 'material';
+      const isDisc = r.wbs_type === 'discipline';
       const plannedHrs = isMat ? 0 : Number(r.total_hours || 0);
       const loggedHrs = Number(r.logged_actual_hours || 0);
       const storedHrs = Number(r.actual_hours || 0);
@@ -169,23 +171,27 @@ export class WbsRepository {
 
       // Compute progress percentage:
       // Uses child tasks if available; otherwise falls back to hours completion
+      let taskCompPct = 0;
+      if (totalTasks > 0) {
+        taskCompPct = Math.round((completedTasks / totalTasks) * 1000) / 10;
+      }
+      let hoursCompPct = 0;
+      if (plannedHrs > 0) {
+        hoursCompPct = Math.min(Math.round((actualHrs / plannedHrs) * 1000) / 10, 100);
+      }
+
+      // If tasks exist, progress is based on completed tasks count; otherwise hours-wise
       let compPct = 0;
       if (totalTasks > 0) {
-        if (completedTasks === totalTasks) {
-          compPct = 100;
-        } else if (avgTaskProgress > 0) {
-          compPct = avgTaskProgress;
-        } else {
-          compPct = Math.round((completedTasks / totalTasks) * 1000) / 10;
-        }
+        compPct = taskCompPct;
       } else if (plannedHrs > 0) {
-        compPct = Math.min(Math.round((actualHrs / plannedHrs) * 1000) / 10, 100);
+        compPct = hoursCompPct;
       }
 
       let statusStr = 'Active';
-      if (compPct >= 100 || (totalTasks > 0 && completedTasks === totalTasks) || (actualHrs >= plannedHrs && plannedHrs > 0 && !isMat)) {
+      if (compPct >= 100 || (totalTasks > 0 && completedTasks === totalTasks) || (actualHrs >= plannedHrs && plannedHrs > 0 && !isMat && !isDisc)) {
         statusStr = 'Completed';
-      } else if (actualHrs === 0 && completedTasks === 0 && !isMat) {
+      } else if (actualHrs === 0 && completedTasks === 0 && !isMat && !isDisc) {
         statusStr = 'Planned';
       } else {
         statusStr = 'Active';
@@ -392,9 +398,11 @@ export class WbsRepository {
               COALESCE(pw.wbs_code, w.wbs_code, 'WBS') AS wbs_code, 
               COALESCE(pw.wbs_name, w.wbs_name, 'WBS Item') AS wbs_name,
               COALESCE(pw.wbs_type, w.wbs_type, 'labour') AS wbs_type,
-              COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id)), 0) +
-              COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
-              COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
+              COALESCE(NULLIF(pw.total_hours, 0), (SELECT SUM(t.estimated_hours) FROM tasks t WHERE t.project_id = pw.project_id AND (t.wbs_id = pw.id OR t.wbs_id = pw.wbs_id) AND (t.is_deleted = 0 OR t.is_deleted IS NULL)), 0) AS total_hours,
+              COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
+              COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
+              COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
+              COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
               COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_tasks,
               COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status = 'completed'), 0) AS completed_tasks,
               COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status != 'completed'), 0) AS pending_tasks,
@@ -504,7 +512,7 @@ export class WbsRepository {
     wbs_id: number;
     wbs_code?: string;
     wbs_name?: string;
-    wbs_type?: 'labour' | 'material' | 'both';
+    wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
     unit?: string;
     planned_quantity?: number;
     rate?: number;
@@ -524,12 +532,13 @@ export class WbsRepository {
     const wbsType = data.wbs_type || 'both';
     const isMaterial = wbsType === 'material';
     const isBoth = wbsType === 'both';
-    const plannedQty = Number(data.planned_quantity || (isMaterial ? 0 : data.total_hours || 0));
+    const isDiscipline = wbsType === 'discipline';
+    const plannedQty = Number(data.planned_quantity || (isMaterial || isDiscipline ? 0 : data.total_hours || 0));
     const rate = Number(data.rate || 0);
-    const plannedLabCost = isMaterial ? 0 : Number(data.planned_labour_cost !== undefined ? data.planned_labour_cost : (isBoth ? 0 : plannedQty * rate));
+    const plannedLabCost = (isMaterial || isDiscipline) ? 0 : Number(data.planned_labour_cost !== undefined ? data.planned_labour_cost : (isBoth ? 0 : plannedQty * rate));
     const plannedMatCost = (isMaterial || isBoth) ? Number(data.planned_material_cost !== undefined ? data.planned_material_cost : (isBoth ? 0 : plannedQty * rate)) : 0;
-    const budget = Number(data.budget_amount !== undefined ? data.budget_amount : (plannedLabCost + plannedMatCost || plannedQty * rate || 0));
-    const totalHours = isMaterial ? 0 : Number(data.total_hours !== undefined ? data.total_hours : plannedQty);
+    const budget = Number(data.budget_amount !== undefined ? data.budget_amount : (isDiscipline ? plannedQty * rate : (plannedLabCost + plannedMatCost || plannedQty * rate || 0)));
+    const totalHours = isMaterial ? 0 : Number(data.total_hours !== undefined ? data.total_hours : (isDiscipline ? 0 : plannedQty));
 
     const [result] = await db.execute(
       `INSERT INTO project_wbs (
@@ -629,6 +638,8 @@ export class WbsRepository {
     if (data.actual_start_date !== undefined) { fields.push('actual_start_date = ?'); params.push(data.actual_start_date || null); }
     if (data.actual_end_date !== undefined) { fields.push('actual_end_date = ?'); params.push(data.actual_end_date || null); }
     if (data.actual_hours !== undefined) { fields.push('actual_hours = ?'); params.push(data.actual_hours || 0); }
+    if ((data as any).progress_percent !== undefined) { fields.push('progress_percent = ?'); params.push((data as any).progress_percent || 0); }
+    if ((data as any).status !== undefined) { fields.push('status = ?'); params.push((data as any).status); }
     if (data.note !== undefined) { fields.push('note = ?'); params.push(data.note || null); }
 
     if (fields.length === 0) return false;

@@ -92,6 +92,8 @@ export interface Project {
   progress_percentage?: number;
   task_count?: number;
   completed_task_count?: number;
+  modules?: ('labour' | 'materials' | 'discipline')[];
+  module_types?: string;
 }
 
 export interface Task {
@@ -101,7 +103,7 @@ export interface Task {
   wbs_id?: number;
   wbs_name?: string;
   wbs_code?: string;
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   project_name?: string;
   task_name: string;
   description?: string;
@@ -116,10 +118,15 @@ export interface Task {
   target_date?: string;
   end_date?: string;
   target_time?: string;
+  priority?: 'low' | 'medium' | 'high' | 'urgent' | string;
   status: 'pending' | 'in-progress' | 'in_progress' | 'completed' | 'delayed' | 'on-hold' | 'cancelled';
   productivity_status?: 'on-time' | 'delayed' | 'extra-hours-logged' | 'exceeding-estimate' | 'completed';
   allocation_status?: string;
   working_hours?: number;
+  budget_amount?: number;
+  actual_cost?: number;
+  planned_labour_cost?: number;
+  planned_material_cost?: number;
   assigned_employee_name?: string;
   assigned_employee_id?: number;
   assigned_labour_id?: number;
@@ -167,7 +174,7 @@ export interface WorkBreakdownStructure {
   id: number;
   wbs_code: string;
   wbs_name: string;
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   description?: string;
   status: number;
 }
@@ -184,7 +191,7 @@ export interface ProjectWBS {
   wbs_code?: string;
   wbs_name?: string;
   discipline_name?: string | null;
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   unit?: string;
   planned_quantity?: number;
   rate?: number;
@@ -274,6 +281,11 @@ export interface ProjectWorkRow {
   actual_hours: number;
   required_worker_count: number;
   assigned_employee_name: string | null;
+  survey_id?: number | null;
+  survey_number?: string | null;
+  survey_date?: string | null;
+  survey_status?: string | null;
+  survey_inspector?: string | null;
 }
 
 export interface Customer {
@@ -284,6 +296,9 @@ export interface Customer {
   contact_number?: string | null;
   phone_country_code?: string | null;
   email?: string | null;
+  billing_email?: string | null;
+  additional_recipients?: string | null;
+  cc_recipients?: string | null;
   country_id?: number | null;
   country_name?: string | null;
   country_code?: string | null;
@@ -398,7 +413,7 @@ export interface QuotationDiscipline {
   amount: number;
   terms_conditions?: string;
   status?: 'active' | 'inactive';
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   wbs_template_id?: number | null;
   wbs_id?: number | null;
   labour_hours?: number;
@@ -450,6 +465,7 @@ export interface Quotation {
   currency_code?: string;
   currency_symbol?: string;
   exchange_rate?: number;
+  quotation_type?: 'labour' | 'materials' | 'discipline' | 'combined' | string;
   quotation_date: string;
   validity_date?: string;
   start_date?: string;

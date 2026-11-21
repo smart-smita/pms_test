@@ -1,11 +1,12 @@
 import { QuotationRepository, CreateQuotationDTO, QuotationDisciplineDTO } from '../repositories/quotation.repository';
 import { CalculationService } from './calculation.service';
+import { PaymentTermService } from './paymentTerm.service';
 import { generateQuotationPDF } from '../utils/pdfGenerator';
 import { Response } from 'express';
 import { dbPool } from '../config/db';
 
 export class QuotationService {
-  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string } = {}) {
+  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string; allowed_project_ids?: number[] } = {}) {
     return QuotationRepository.getAll(filters);
   }
 
@@ -20,6 +21,25 @@ export class QuotationService {
   static async create(data: CreateQuotationDTO, disciplines: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
     if (!data.customer_id) throw new Error('Customer ID is required');
     if (!data.quotation_date) throw new Error('Quotation date is required');
+
+    // Validate quotation type against project's enabled modules
+    if (data.project_id) {
+      const [pMods]: any = await dbPool.execute(
+        `SELECT module_type FROM project_modules WHERE project_id = ?`,
+        [data.project_id]
+      );
+      if (pMods && pMods.length > 0) {
+        const allowedModules: string[] = pMods.map((m: any) => m.module_type);
+        const qType = (data.quotation_type || 'discipline') as string;
+        if (qType === 'combined') {
+          if (!allowedModules.includes('labour') || !allowedModules.includes('materials')) {
+            throw new Error(`Quotation type 'combined' is not permitted because the selected project does not have both Labour and Materials enabled (Enabled: ${allowedModules.join(', ')})`);
+          }
+        } else if (!allowedModules.includes(qType)) {
+          throw new Error(`Quotation type '${qType}' is not permitted for the selected project. Project only allows: ${allowedModules.join(', ')}`);
+        }
+      }
+    }
 
     // Run unified decimal-safe calculations
     const lineItems: any[] = [];
@@ -70,26 +90,33 @@ export class QuotationService {
         }
       }
 
-      const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
-      d.amount = totalDisciplineAmount;
-      d.labour_cost = lTotal;
-      d.material_cost = mTotal;
+      if (lTotal === 0 && mTotal === 0 && cTotal === 0 && eqTotal === 0 && othTotal === 0 && (Number(d.amount || 0) > 0 || (Number(d.quantity || 0) > 0 && Number(d.rate || 0) > 0) || d.wbs_type === 'discipline')) {
+        const lineAmt = Number(d.amount !== undefined && d.amount !== null ? d.amount : (Number(d.quantity || 1) * Number(d.rate || 0)));
+        d.amount = lineAmt;
+        d.wbs_type = 'discipline';
+        lineItems.push({ wbs_type: 'discipline', quantity: d.quantity || 1, rate: d.rate || 0, amount: lineAmt });
+      } else {
+        const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
+        d.amount = totalDisciplineAmount;
+        d.labour_cost = lTotal;
+        d.material_cost = mTotal;
 
-      // Preserve rich breakdown in description JSON
-      d.description = JSON.stringify({
-        labours: d.labours || [],
-        materials: d.materials || [],
-        contractors: (d as any).contractors || [],
-        equipment: (d as any).equipment || [],
-        other_expenses: (d as any).other_expenses || []
-      });
+        // Preserve rich breakdown in description JSON
+        d.description = JSON.stringify({
+          labours: d.labours || [],
+          materials: d.materials || [],
+          contractors: (d as any).contractors || [],
+          equipment: (d as any).equipment || [],
+          other_expenses: (d as any).other_expenses || []
+        });
 
-      const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
-      const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
-      if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
-      else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
-      else if (hasLabour && hasMaterial) d.wbs_type = 'both';
-      else d.wbs_type = 'both';
+        const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
+        const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
+        if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
+        else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
+        else if (hasLabour && hasMaterial) d.wbs_type = 'both';
+        else d.wbs_type = 'both';
+      }
     });
 
     const taxInputs = data.taxes && data.taxes.length > 0
@@ -114,6 +141,11 @@ export class QuotationService {
     data.total_amount = calcResult.grand_total;
     data.taxes = calcResult.taxes;
 
+    // Validate payment slabs if provided
+    if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs) && (data as any).payment_slabs.length > 0) {
+      PaymentTermService.validateAndCalculateSlabs((data as any).payment_slabs, calcResult.grand_total);
+    }
+
     return QuotationRepository.create(data, disciplines, userId, ipAddress);
   }
 
@@ -123,6 +155,25 @@ export class QuotationService {
 
     if (existing.status === 'approved') {
       throw new Error('Approved quotations cannot be directly edited. Create a revision instead.');
+    }
+
+    const checkProjectId = data.project_id || existing.project_id;
+    const checkQType = (data.quotation_type || existing.quotation_type || 'discipline') as string;
+    if (checkProjectId) {
+      const [pMods]: any = await dbPool.execute(
+        `SELECT module_type FROM project_modules WHERE project_id = ?`,
+        [checkProjectId]
+      );
+      if (pMods && pMods.length > 0) {
+        const allowedModules: string[] = pMods.map((m: any) => m.module_type);
+        if (checkQType === 'combined') {
+          if (!allowedModules.includes('labour') || !allowedModules.includes('materials')) {
+            throw new Error(`Quotation type 'combined' is not permitted because the selected project does not have both Labour and Materials enabled (Enabled: ${allowedModules.join(', ')})`);
+          }
+        } else if (!allowedModules.includes(checkQType)) {
+          throw new Error(`Quotation type '${checkQType}' is not permitted for the selected project. Project only allows: ${allowedModules.join(', ')}`);
+        }
+      }
     }
 
     if (disciplines && disciplines.length > 0) {
@@ -174,26 +225,33 @@ export class QuotationService {
           }
         }
   
-        const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
-        d.amount = totalDisciplineAmount;
-        d.labour_cost = lTotal;
-        d.material_cost = mTotal;
+        if (lTotal === 0 && mTotal === 0 && cTotal === 0 && eqTotal === 0 && othTotal === 0 && (Number(d.amount || 0) > 0 || (Number(d.quantity || 0) > 0 && Number(d.rate || 0) > 0) || d.wbs_type === 'discipline')) {
+          const lineAmt = Number(d.amount !== undefined && d.amount !== null ? d.amount : (Number(d.quantity || 1) * Number(d.rate || 0)));
+          d.amount = lineAmt;
+          d.wbs_type = 'discipline';
+          lineItems.push({ wbs_type: 'discipline', quantity: d.quantity || 1, rate: d.rate || 0, amount: lineAmt });
+        } else {
+          const totalDisciplineAmount = lTotal + mTotal + cTotal + eqTotal + othTotal;
+          d.amount = totalDisciplineAmount;
+          d.labour_cost = lTotal;
+          d.material_cost = mTotal;
 
-        // Preserve rich breakdown in description JSON
-        d.description = JSON.stringify({
-          labours: d.labours || [],
-          materials: d.materials || [],
-          contractors: (d as any).contractors || [],
-          equipment: (d as any).equipment || [],
-          other_expenses: (d as any).other_expenses || []
-        });
+          // Preserve rich breakdown in description JSON
+          d.description = JSON.stringify({
+            labours: d.labours || [],
+            materials: d.materials || [],
+            contractors: (d as any).contractors || [],
+            equipment: (d as any).equipment || [],
+            other_expenses: (d as any).other_expenses || []
+          });
 
-        const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
-        const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
-        if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
-        else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
-        else if (hasLabour && hasMaterial) d.wbs_type = 'both';
-        else d.wbs_type = 'both';
+          const hasLabour = (d.labours && d.labours.length > 0) || ((d as any).contractors && (d as any).contractors.length > 0);
+          const hasMaterial = (d.materials && d.materials.length > 0) || ((d as any).equipment && (d as any).equipment.length > 0);
+          if (hasLabour && !hasMaterial) d.wbs_type = 'labour';
+          else if (!hasLabour && hasMaterial) d.wbs_type = 'material';
+          else if (hasLabour && hasMaterial) d.wbs_type = 'both';
+          else d.wbs_type = 'both';
+        }
       });
 
       const taxInputs = data.taxes && data.taxes.length > 0

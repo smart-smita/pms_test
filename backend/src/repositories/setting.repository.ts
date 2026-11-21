@@ -44,6 +44,39 @@ export class SettingRepository {
     }
   }
 
+  async getSettings(keys: string[]): Promise<Record<string, string>> {
+    if (!keys || keys.length === 0) return {};
+    try {
+      const [rows]: any = await dbPool.query(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN (?)`,
+        [keys]
+      );
+      const res: Record<string, string> = {};
+      for (const r of rows) {
+        res[r.setting_key] = r.setting_value;
+      }
+      return res;
+    } catch (err: any) {
+      return {};
+    }
+  }
+
+  async getSettingsByGroup(group: string): Promise<Record<string, string>> {
+    try {
+      const [rows]: any = await dbPool.query(
+        `SELECT setting_key, setting_value FROM system_settings WHERE setting_group = ?`,
+        [group]
+      );
+      const res: Record<string, string> = {};
+      for (const r of rows) {
+        res[r.setting_key] = r.setting_value;
+      }
+      return res;
+    } catch (err: any) {
+      return {};
+    }
+  }
+
   async setSetting(
     key: string,
     value: string,
@@ -83,7 +116,7 @@ export class SettingRepository {
     }
   }
 
-  async getWorkCategoryImpact(targetCategory: 'material' | 'labour' | 'both'): Promise<{
+  async getWorkCategoryImpact(targetCategory?: string): Promise<{
     target: string;
     laboursCount: number;
     pendingTimesheetsCount: number;
@@ -91,6 +124,9 @@ export class SettingRepository {
     materialsCount: number;
     pendingPurchaseOrdersCount: number;
     pendingIndentsCount: number;
+    disciplineTemplatesCount: number;
+    disciplineQuotationsCount: number;
+    pendingMilestoneSlabsCount: number;
   }> {
     // 1. Labour stats
     let laboursCount = 0;
@@ -136,14 +172,37 @@ export class SettingRepository {
       pendingIndentsCount = Number(miRows[0]?.cnt || 0);
     } catch {}
 
+    // 3. Discipline stats
+    let disciplineTemplatesCount = 0;
+    let disciplineQuotationsCount = 0;
+    let pendingMilestoneSlabsCount = 0;
+
+    try {
+      const [dtRows]: any = await dbPool.query(`SELECT COUNT(*) as cnt FROM quotation_format_templates WHERE is_active = 1`);
+      disciplineTemplatesCount = Number(dtRows[0]?.cnt || 0);
+    } catch {}
+
+    try {
+      const [dqRows]: any = await dbPool.query(`SELECT COUNT(*) as cnt FROM quotations WHERE quotation_type = 'discipline' AND is_deleted = 0`);
+      disciplineQuotationsCount = Number(dqRows[0]?.cnt || 0);
+    } catch {}
+
+    try {
+      const [psRows]: any = await dbPool.query(`SELECT COUNT(*) as cnt FROM quotation_payment_slabs WHERE status != 'paid'`);
+      pendingMilestoneSlabsCount = Number(psRows[0]?.cnt || 0);
+    } catch {}
+
     return {
-      target: targetCategory,
+      target: targetCategory || 'all',
       laboursCount,
       pendingTimesheetsCount,
       unpaidLabourPaymentsCount,
       materialsCount,
       pendingPurchaseOrdersCount,
       pendingIndentsCount,
+      disciplineTemplatesCount,
+      disciplineQuotationsCount,
+      pendingMilestoneSlabsCount,
     };
   }
 }

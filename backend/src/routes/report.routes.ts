@@ -17,6 +17,7 @@ router.get('/employee-attendance-2', controller.getEmployeeAttendanceReport2);
 router.get('/employee-attendance-daywise-2', controller.getEmployeeAttendanceDayWiseReport2);
 router.get('/employee-attendance-summary-matrix', controller.getEmployeeAttendanceSummaryMatrix);
 router.get('/employee-attendance-3', controller.getEmployeeAttendanceReport3);
+router.get('/employee-attendance-cost', controller.getEmployeeAttendanceCostReport);
 
 // Labour Reports
 router.get('/labour-details', controller.getLabourDetailsReport);
@@ -31,6 +32,8 @@ router.get('/project-budget', controller.getProjectBudgetReport);
 router.get('/project-summary', controller.getProjectSummaryReport);
 router.get('/project-profit-loss', controller.getProjectProfitLossReport);
 router.get('/project-profit-loss/pdf', controller.downloadProjectProfitLossPdf);
+router.get('/discipline-profit-loss', controller.getDisciplineProfitLossReport);
+router.get('/discipline-profit-loss/:projectId', controller.getDisciplineProfitLossReport);
 router.get('/planned-vs-actual', controller.getPlannedVsActualReport);
 
 // Unified Financial, Operational & Progress Reports
@@ -43,6 +46,9 @@ router.get('/invoice-aging', controller.getInvoiceRegisterAndAging);
 router.get('/equipment-utilization', controller.getEquipmentUtilization);
 router.get('/po-grn-reconciliation', controller.getPoGrnReconciliation);
 router.get('/material-stock-valuation', controller.getMaterialStockValuation);
+router.get('/quotation-analysis', controller.getQuotationAnalysis);
+router.get('/tax-breakdown', controller.getTaxBreakdown);
+router.get('/module-billing', controller.getModuleBilling);
 
 export default router;
 

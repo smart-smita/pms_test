@@ -23,7 +23,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ currentPage, onNavigate,
 
   return (
     <div className={`app-container ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      <Sidebar currentPage={currentPage} onNavigate={onNavigate} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} isCollapsed={sidebarCollapsed} />
+      <Sidebar
+        currentPage={currentPage}
+        onNavigate={onNavigate}
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        isCollapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+      />
       <div className="main-content" style={{ marginLeft: sidebarCollapsed ? '80px' : '265px', transition: 'margin-left 0.3s ease' }}>
         <Navbar 
           onToggleSidebar={() => {

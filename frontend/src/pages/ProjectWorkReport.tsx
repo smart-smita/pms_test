@@ -99,7 +99,7 @@ export const ProjectWorkReport: React.FC = () => {
     const map: Record<string, Record<string, ReportRow[]>> = {};
     filteredData.forEach((row) => {
       const projName = row.project_name || 'Unassigned Project';
-      const wbsName = row.wbs_name || 'General / Unallocated WBS';
+      const wbsName = row.wbs_name || 'General / Unallocated Discipline';
       if (!map[projName]) map[projName] = {};
       if (!map[projName][wbsName]) map[projName][wbsName] = [];
       map[projName][wbsName].push(row);
@@ -145,7 +145,7 @@ export const ProjectWorkReport: React.FC = () => {
   const handleExportCsv = () => {
     const exportColumns = [
       { label: 'Project Name', key: 'project_name' },
-      { label: 'WBS / Discipline', key: 'wbs_name' },
+      { label: 'Discipline', key: 'wbs_name' },
       { label: 'Task Name', key: 'task_name' },
       { label: 'Primary Employee', key: 'assigned_employee_name' },
       { label: 'Required Workers', key: 'required_worker_count' },
@@ -582,6 +582,7 @@ export const ProjectWorkReport: React.FC = () => {
                                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Workers</th>
                                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Est. Hours</th>
                                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Actual Logged</th>
+                                      <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Site Survey</th>
                                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Status</th>
                                     </tr>
                                   </thead>
@@ -616,6 +617,27 @@ export const ProjectWorkReport: React.FC = () => {
                                           }}
                                         >
                                           {Number(row.actual_hours || 0).toFixed(2)}h
+                                        </td>
+                                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                                          {row.survey_number ? (
+                                            <span
+                                              style={{
+                                                fontSize: '0.72rem',
+                                                padding: '0.15rem 0.5rem',
+                                                borderRadius: '6px',
+                                                fontWeight: 600,
+                                                background: 'rgba(99, 102, 241, 0.1)',
+                                                color: '#6366f1',
+                                                border: '1px solid rgba(99, 102, 241, 0.25)',
+                                                display: 'inline-block'
+                                              }}
+                                              title={`Survey Date: ${row.survey_date || 'N/A'}${row.survey_inspector ? ` | Inspector: ${row.survey_inspector}` : ''}`}
+                                            >
+                                              📷 #{row.survey_number}
+                                            </span>
+                                          ) : (
+                                            <span style={{ color: 'var(--text-muted, #94a3b8)', fontSize: '0.8rem' }}>—</span>
+                                          )}
                                         </td>
                                         <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
                                           <span

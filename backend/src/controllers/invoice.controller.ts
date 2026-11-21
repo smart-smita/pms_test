@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { InvoiceService } from '../services/invoice.service';
+import { ProjectRepository } from '../repositories/project.repository';
 import { sendSuccess, sendError } from '../utils/apiResponse';
 import { generateInvoicePDF } from '../utils/pdfGenerator';
 import { renderDemandTaxInvoiceDoc } from '../utils/customerBillingPdf';
@@ -73,9 +74,34 @@ export class InvoiceController {
   // ── Invoices ─────────────────────────────────────────────────────────────
   getInvoices = async (req: Request, res: Response) => {
     try {
+      const user = (req as any).user;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+
+      let allowedProjectIds: number[] | undefined = undefined;
+      if (!isAdm && isMgr) {
+        const projectRepo = new ProjectRepository();
+        const projects = await projectRepo.findAll(undefined, undefined, user.employee_id);
+        allowedProjectIds = projects.map(p => p.project_id);
+      }
+
       const projectId = req.query.project_id ? Number(req.query.project_id) : undefined;
-      const data = await this.svc.getInvoices(projectId);
-      return sendSuccess(res, 'Invoices retrieved', data);
+      const moduleType = req.query.module_type ? String(req.query.module_type) : undefined;
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const customerId = req.query.customer_id ? Number(req.query.customer_id) : undefined;
+
+      if (allowedProjectIds !== undefined && projectId && !allowedProjectIds.includes(projectId)) {
+        return sendError(res, 'Forbidden: You do not have access to invoices for this project', [], 403);
+      }
+
+      const data = await this.svc.getInvoices(projectId, { module_type: moduleType, customer_id: customerId, status });
+      const filtered = allowedProjectIds !== undefined
+        ? data.filter(inv => inv.project_id && allowedProjectIds!.includes(inv.project_id))
+        : data;
+      return sendSuccess(res, 'Invoices retrieved', filtered);
     } catch (e: any) {
       return sendError(res, e.message, [], 500);
     }
@@ -87,6 +113,22 @@ export class InvoiceController {
       if (isNaN(id)) return sendError(res, 'Invalid invoice ID', [], 400);
       const data = await this.svc.getInvoiceById(id);
       if (!data) return sendError(res, 'Invoice not found', [], 404);
+
+      const user = (req as any).user;
+      const roleName = user?.role_name || '';
+      const roleId = user?.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+
+      if (!isAdm && isMgr && data.project_id) {
+        const projectRepo = new ProjectRepository();
+        const project = await projectRepo.findById(data.project_id, user.employee_id);
+        if (!project) {
+          return sendError(res, 'Forbidden: You do not have access to this invoice', [], 403);
+        }
+      }
+
       return sendSuccess(res, 'Invoice retrieved', data);
     } catch (e: any) {
       return sendError(res, e.message, [], 500);
@@ -120,12 +162,51 @@ export class InvoiceController {
     }
   };
 
+  generateAdvancedInvoices = async (req: Request, res: Response) => {
+    try {
+      const { type, project_id, slab_ids, module_type, billing_period, due_date, items, event_key } = req.body;
+      if (!project_id) {
+        return sendError(res, 'project_id is required', [], 400);
+      }
+      const userId = (req as any).user?.employee_id || 1;
+      const invoices = await this.svc.generateAdvancedInvoices({
+        type: type || 'single',
+        project_id: Number(project_id),
+        slab_ids: Array.isArray(slab_ids) ? slab_ids.map(Number) : undefined,
+        module_type,
+        billing_period,
+        due_date,
+        items,
+        user_id: userId,
+        event_key,
+      });
+      return sendSuccess(res, 'Invoices processed successfully', invoices, 201);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 400);
+    }
+  };
+
   approveInvoice = async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);
       const userId = (req as any).user?.employee_id || 1;
       await this.svc.approveInvoice(id, userId);
       return sendSuccess(res, 'Invoice approved successfully');
+    } catch (e: any) {
+      return sendError(res, e.message, [], 400);
+    }
+  };
+
+  cancelInvoice = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const { reason } = req.body;
+      if (!reason) {
+        return sendError(res, 'Cancellation reason is required', [], 400);
+      }
+      const userId = (req as any).user?.employee_id || 1;
+      await this.svc.cancelInvoice(id, reason, userId);
+      return sendSuccess(res, 'Invoice cancelled successfully');
     } catch (e: any) {
       return sendError(res, e.message, [], 400);
     }
@@ -252,12 +333,12 @@ export class InvoiceController {
       const id = Number(req.params.id);
       const userId = (req as any).user?.employee_id || 1;
       const ipAddress = req.ip;
-      const { recipient_email, include_survey_report, subject, message } = req.body;
+      const { recipient_email, cc_emails, include_survey_report, subject, message } = req.body;
 
       const { EmailService } = await import('../services/email.service');
       const result = await EmailService.sendInvoiceEmail(
         id,
-        { recipient_email, include_survey_report, subject, message },
+        { recipient_email, cc_emails, include_survey_report, subject, message },
         userId,
         ipAddress
       );

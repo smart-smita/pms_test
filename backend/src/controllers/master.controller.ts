@@ -384,6 +384,68 @@ export class MasterController {
       return sendError(res, e.message, [], 400);
     }
   };
+
+  // ── Payment Modes ───────────────────────────────────────────────────────────
+  getPaymentModes = async (_req: Request, res: Response) => {
+    try {
+      const { dbPool } = await import('../config/db');
+      const [rows] = await dbPool.query(`SELECT * FROM payment_modes WHERE status = 1 ORDER BY is_system DESC, id ASC`);
+      return sendSuccess(res, 'Payment modes retrieved', rows);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
+  // ── Time Zones ─────────────────────────────────────────────────────────────
+  getTimeZones = async (req: Request, res: Response) => {
+    try {
+      const { dbPool } = await import('../config/db');
+      const countryId = req.query.country_id ? Number(req.query.country_id) : undefined;
+      const query = countryId
+        ? `SELECT * FROM time_zones WHERE (country_id = ? OR country_id IS NULL) AND status = 1 ORDER BY utc_offset ASC`
+        : `SELECT * FROM time_zones WHERE status = 1 ORDER BY utc_offset ASC`;
+      const [rows] = await dbPool.query(query, countryId ? [countryId] : []);
+      return sendSuccess(res, 'Time zones retrieved', rows);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
+  // ── Exchange Rates History ─────────────────────────────────────────────────
+  getExchangeRates = async (req: Request, res: Response) => {
+    try {
+      const { dbPool } = await import('../config/db');
+      const [rows] = await dbPool.query(
+        `SELECT er.*, fc.currency_code as from_code, tc.currency_code as to_code
+         FROM exchange_rates er
+         JOIN currencies fc ON er.from_currency_id = fc.currency_id
+         JOIN currencies tc ON er.to_currency_id = tc.currency_id
+         ORDER BY er.effective_date DESC, er.id DESC`
+      );
+      return sendSuccess(res, 'Exchange rates retrieved', rows);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
+  createExchangeRate = async (req: Request, res: Response) => {
+    try {
+      const { dbPool } = await import('../config/db');
+      const { from_currency_id, to_currency_id, rate, effective_date } = req.body;
+      if (!from_currency_id || !to_currency_id || !rate || !effective_date) {
+        return sendError(res, 'from_currency_id, to_currency_id, rate, and effective_date are required', [], 400);
+      }
+      const userId = (req as any).user?.employee_id || null;
+      const [resHeader]: any = await dbPool.query(
+        `INSERT INTO exchange_rates (from_currency_id, to_currency_id, rate, effective_date, created_by)
+         VALUES (?, ?, ?, ?, ?)`,
+        [from_currency_id, to_currency_id, Number(rate), effective_date, userId]
+      );
+      return sendSuccess(res, 'Exchange rate recorded successfully', { id: resHeader.insertId }, 201);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 400);
+    }
+  };
 }
 
 

@@ -1,0 +1,230 @@
+import { Request, Response, NextFunction } from 'express';
+import { DemandService } from '../services/demand.service';
+import { SiteSurveyRepository } from '../repositories/siteSurvey.repository';
+import { generateDemandNotePDF, generatePhotographicReportPDF } from '../utils/pdfGenerator';
+
+export class DemandController {
+  private static service = DemandService.getInstance();
+
+  static async getAll(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = (req as any).user;
+      let managerId = undefined;
+      if (user) {
+        const roleName = String(user.role_name || '');
+        const roleId = user.role_id;
+        const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+        const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        if (!isAdm && isMgr) {
+          managerId = user.employee_id;
+        }
+      }
+
+      const filters = {
+        project_id: req.query.project_id ? Number(req.query.project_id) : undefined,
+        customer_id: req.query.customer_id ? Number(req.query.customer_id) : undefined,
+        demand_type: req.query.demand_type ? String(req.query.demand_type) : undefined,
+        status: req.query.status ? String(req.query.status) : undefined,
+        from_date: req.query.from_date ? String(req.query.from_date) : undefined,
+        to_date: req.query.to_date ? String(req.query.to_date) : undefined,
+        search: req.query.search ? String(req.query.search) : undefined,
+        manager_id: managerId,
+      };
+
+      const demands = await DemandController.service.getAllDemands(filters);
+      res.json({ success: true, data: demands });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getById(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const demand = await DemandController.service.getDemandById(id);
+      if (!demand) {
+        return res.status(404).json({ success: false, message: 'Demand not found' });
+      }
+
+      const user = (req as any).user;
+      if (user) {
+        const roleName = String(user.role_name || '');
+        const roleId = user.role_id;
+        const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+        const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        if (!isAdm && isMgr) {
+          const { dbPool } = await import('../config/db');
+          const [access]: any = await dbPool.query(
+            `SELECT 1 FROM projects p 
+             WHERE p.project_id = ? AND (
+               p.project_id IN (SELECT project_id FROM manager_projects WHERE manager_id = ?) 
+               OR p.project_manager_id = ?
+             )`,
+            [demand.project_id, user.employee_id, user.employee_id]
+          );
+          if (access.length === 0) {
+            return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to demands for this project' });
+          }
+        }
+      }
+
+      res.json({ success: true, data: demand });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createReceiptDemand(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const demand = await DemandController.service.createReceiptDemand(req.body, userId);
+      res.status(201).json({
+        success: true,
+        message: `Demand Receipt Note #${demand.demand_number} created successfully`,
+        data: demand,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createSurveyCompletionDemand(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const demand = await DemandController.service.createSurveyCompletionDemand(req.body, userId);
+      res.status(201).json({
+        success: true,
+        message: `Discipline Survey Demand #${demand.demand_number} created successfully with photographic report`,
+        data: demand,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async approve(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const updated = await DemandController.service.approveDemand(id, userId);
+      res.json({
+        success: true,
+        message: `Demand #${updated.demand_number} approved successfully`,
+        data: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async cancel(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const { reason } = req.body;
+      const success = await DemandController.service.cancelDemand(id, reason, userId);
+      res.json({
+        success,
+        message: `Demand #${id} has been cancelled successfully`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async generateInvoice(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const result = await DemandController.service.generateInvoiceForDemand(id, userId);
+      res.json({
+        success: true,
+        message: `Invoice #${result.invoice_number} generated for Demand`,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async recordPayment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const result = await DemandController.service.recordPayment(id, req.body, userId);
+      res.json({
+        success: true,
+        message: `Payment of ₹${req.body.received_amount} recorded successfully. Status: ${result.new_status}`,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getEligibleTasks(req: Request, res: Response, next: NextFunction) {
+    try {
+      const projectId = Number(req.params.projectId);
+      const disciplineId = req.query.discipline_id ? Number(req.query.discipline_id) : undefined;
+      const tasks = await DemandController.service.getEligibleCompletedTasks(projectId, disciplineId);
+      res.json({ success: true, data: tasks });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getSummary(req: Request, res: Response, next: NextFunction) {
+    try {
+      const projectId = Number(req.params.projectId);
+      const summary = await DemandController.service.getProjectDemandSummary(projectId);
+      res.json({ success: true, data: summary });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async downloadDemandPDF(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const demand = await DemandController.service.getDemandById(id);
+      generateDemandNotePDF(demand, res);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async downloadSurveyPDF(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const demand = await DemandController.service.getDemandById(id);
+      if (!demand.survey_id) {
+        return res.status(404).json({ success: false, message: 'No photographic survey report linked to this demand' });
+      }
+      const survey = await SiteSurveyRepository.getById(demand.survey_id);
+      if (!survey) {
+        return res.status(404).json({ success: false, message: 'Survey report not found' });
+      }
+      generatePhotographicReportPDF(survey, res);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async sendEmail(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || (req as any).user?.user_id;
+      const ipAddress = req.ip;
+      const result = await DemandController.service.sendDemandEmail(id, req.body, userId, ipAddress);
+      res.json({
+        success: true,
+        message: result.message,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+}

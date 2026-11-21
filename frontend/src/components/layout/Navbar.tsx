@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { LogOut, Menu, Sun, Moon, Search, Bell, Maximize, Minimize, ChevronDown, User as UserIcon, Check } from 'lucide-react';
+import { useModuleFilter, ModuleFilterType } from '../../context/ModuleFilterContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
+import { LogOut, Menu, Sun, Moon, Search, Bell, Maximize, Minimize, ChevronDown, User as UserIcon, Check, Layers } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 
 interface NavbarProps {
@@ -13,6 +15,19 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark', onToggleTheme, currentPage = 'Dashboard', onNavigate }) => {
   const { user, logout } = useAuth();
+  const { moduleFilter, setModuleFilter } = useModuleFilter();
+  const { clientModuleConfiguration, isLabourEnabled, isMaterialEnabled, isDisciplineEnabled } = useWorkCategory();
+
+  // Automatically lock moduleFilter when the installation is configured for a single module
+  useEffect(() => {
+    if (clientModuleConfiguration === 'labour_only' && moduleFilter !== 'labour') {
+      setModuleFilter('labour');
+    } else if (clientModuleConfiguration === 'materials_only' && moduleFilter !== 'materials') {
+      setModuleFilter('materials');
+    } else if (clientModuleConfiguration === 'discipline_only' && moduleFilter !== 'discipline') {
+      setModuleFilter('discipline');
+    }
+  }, [clientModuleConfiguration, moduleFilter, setModuleFilter]);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -39,7 +54,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
     { title: 'Monthly Invoice', page: 'project/monthly-invoice' },
     { title: 'Master Management', page: 'masters' },
     { title: 'Master: Project Types', page: 'masters?tab=project-types' },
-    { title: 'Master: WBS Templates', page: 'masters?tab=wbs-templates' },
+    { title: 'Master: Discipline Templates', page: 'masters?tab=wbs-templates' },
     { title: 'Master: Terms & Conditions', page: 'masters?tab=terms' },
     { title: 'Master: Materials', page: 'masters?tab=materials' },
     { title: 'Master: Employees', page: 'masters?tab=employees' },
@@ -57,13 +72,29 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
     { title: 'Report: Cost & Budget', page: 'reports/cost' },
     { title: 'Report: Labour & Employee', page: 'reports/labour-employee' },
     { title: 'Report: Quotation', page: 'reports/quotation' },
-    { title: 'Report: WBS', page: 'reports/wbs' },
+    { title: 'Report: Discipline', page: 'reports/wbs' },
     { title: 'Report: Invoices', page: 'reports/invoice' },
     { title: 'Settings', page: 'settings' },
     { title: 'Support', page: 'support' }
   ];
 
-  const filteredPages = searchablePages.filter(p => 
+  const roleName = String(user?.role_name || '');
+  const isSuperAdmin = roleName === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
+  const isAdmin = roleName === 'Admin' || user?.role_id === 1;
+  const isManager = roleName === 'Manager' || roleName === 'Project Manager' || user?.role_id === 2 || user?.role_id === 2540;
+  const isEmployee = roleName === 'Employee' || user?.role_id === 3 || user?.role_id === 2541 || user?.role_id === 2542;
+  const isSuperOrAdmin = isSuperAdmin || isAdmin;
+
+  const accessibleSearchPages = searchablePages.filter((p) => {
+    if (p.page === 'settings' || p.page.startsWith('settings/')) return isSuperAdmin;
+    if (p.page.startsWith('masters')) return isSuperOrAdmin;
+    if (p.page.startsWith('quotations')) return isSuperOrAdmin;
+    if (p.page.startsWith('reports')) return !isEmployee;
+    if (p.page === 'planning/workspace') return !isEmployee;
+    return true;
+  });
+
+  const filteredPages = accessibleSearchPages.filter(p => 
     p.title.toLowerCase().includes(searchQuery.toLowerCase())
   );
   
@@ -276,6 +307,44 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
       {/* Right Section */}
       <div className="navbar-right-icons" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexShrink: 0 }}>
         
+        {/* Module Filter Dropdown or Locked Installation Badge */}
+        {clientModuleConfiguration === 'labour_only' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(16, 185, 129, 0.1)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid #10b981' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#10b981' }}>👷 Module: Labour</span>
+          </div>
+        ) : clientModuleConfiguration === 'materials_only' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(245, 158, 11, 0.1)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid #f59e0b' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#f59e0b' }}>📦 Module: Materials</span>
+          </div>
+        ) : clientModuleConfiguration === 'discipline_only' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(99, 102, 241, 0.1)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid #6366f1' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6366f1' }}>🏛️ Module: Discipline</span>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'var(--input-bg)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+            <Layers size={14} color="#6366f1" />
+            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Module:</span>
+            <select
+              value={moduleFilter}
+              onChange={(e) => setModuleFilter(e.target.value as ModuleFilterType)}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-primary)',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                outline: 'none',
+                cursor: 'pointer'
+              }}
+            >
+              <option value="all" style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>All Modules</option>
+              {isLabourEnabled && <option value="labour" style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>Labour</option>}
+              {isMaterialEnabled && <option value="materials" style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>Materials</option>}
+              {isDisciplineEnabled && <option value="discipline" style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>Discipline</option>}
+            </select>
+          </div>
+        )}
+
         {/* Search Bar (Design 2) */}
         <div className="navbar-search" style={{ position: 'relative', display: 'flex', alignItems: 'center' }} ref={searchRef}>
           <Search size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', pointerEvents: 'none' }} />
@@ -569,7 +638,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
                 zIndex: 50
               }}>
                 <button 
-                  onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate('settings'); }}
+                  onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate(isSuperAdmin ? 'settings' : 'profile'); }}
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left' }}
                 >
                   <UserIcon size={16} /> My Profile

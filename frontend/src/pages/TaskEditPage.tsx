@@ -8,6 +8,7 @@ import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { apiRequest } from '../services/api';
 import { showSuccess, showError } from '../utils/toast';
 import { Wbs, Employee, Labour, Project, Task } from '../types';
+import { MultiSelectDropdown } from '../components/common/MultiSelectDropdown';
 import { CheckSquare, Users } from 'lucide-react';
 
 interface TaskEditPageProps {
@@ -45,6 +46,7 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
   const [status, setStatus] = useState<'pending' | 'in_progress' | 'completed' | 'delayed'>('in_progress');
   const [progressPercentage, setProgressPercentage] = useState<number>(0);
   const [assignedEmployeeId, setAssignedEmployeeId] = useState('');
+  const [assignedEmployeeIds, setAssignedEmployeeIds] = useState<(string | number)[]>([]);
   const [assignedLabourId, setAssignedLabourId] = useState('');
   const [plannedHours, setPlannedHours] = useState<number | string>(8.0);
   const [actualHours, setActualHours] = useState<number>(0.0);
@@ -102,7 +104,11 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
         setEndDate(target ? target.split('T')[0] : '');
         setStatus((t.status as any) || 'in_progress');
         setProgressPercentage(t.progress_percentage || 0);
-        setAssignedEmployeeId(t.assigned_employee_id ? String(t.assigned_employee_id) : (t.assigned_employees?.[0]?.employee_id ? String(t.assigned_employees[0].employee_id) : ''));
+        const initialEmpIds = (t.assigned_employees && t.assigned_employees.length > 0)
+          ? t.assigned_employees.map((e: any) => e.employee_id)
+          : (t.assigned_employee_id ? [t.assigned_employee_id] : []);
+        setAssignedEmployeeIds(initialEmpIds);
+        setAssignedEmployeeId(t.assigned_employee_id ? String(t.assigned_employee_id) : (initialEmpIds[0] ? String(initialEmpIds[0]) : ''));
         const assignedLabId = t.assigned_labour_id 
           ? String(t.assigned_labour_id) 
           : (t.assigned_labours?.[0]?.labour_id 
@@ -180,11 +186,11 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
     if (wbsNum > 0) {
       payload.wbs_id = wbsNum;
     }
-    if (empIdNum > 0) {
-      payload.assigned_employee_ids = [empIdNum];
-    } else {
-      payload.assigned_employee_ids = [];
-    }
+    const finalEmpIds = Array.from(new Set([
+      ...assignedEmployeeIds.map(Number).filter(id => !isNaN(id) && id > 0),
+      ...(empIdNum > 0 ? [empIdNum] : [])
+    ]));
+    payload.assigned_employee_ids = finalEmpIds;
     if (labIdNum > 0) {
       payload.allocations = [{
         labour_id: labIdNum,
@@ -380,29 +386,20 @@ export const TaskEditPage: React.FC<TaskEditPageProps> = ({
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-              Assign Employee
-            </label>
-            <select
-              value={assignedEmployeeId}
-              onChange={(e) => setAssignedEmployeeId(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '0.65rem 0.85rem',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                background: 'var(--input-bg)',
-                color: 'var(--text-primary)',
-                fontSize: '0.85rem',
+            <MultiSelectDropdown
+              label="Assign Employees (Multiple Allocation)"
+              placeholder="Search and select employees..."
+              options={employees.map((emp) => ({
+                value: emp.employee_id,
+                label: `${emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim()} (${emp.employee_code}) - ${emp.role_name || 'Staff'}`
+              }))}
+              selectedValues={assignedEmployeeIds}
+              onChange={(vals) => {
+                setAssignedEmployeeIds(vals);
+                if (vals.length > 0) setAssignedEmployeeId(String(vals[0]));
+                else setAssignedEmployeeId('');
               }}
-            >
-              <option value="">Search employee...</option>
-              {employees.map((emp) => (
-                <option key={emp.employee_id} value={String(emp.employee_id)}>
-                  {emp.name || `${emp.first_name || ''} ${emp.last_name || ''}`.trim()} ({emp.employee_code}) - {emp.role_name || 'Staff'}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div>

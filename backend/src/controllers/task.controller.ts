@@ -16,10 +16,15 @@ export class TaskController {
       let managerId = undefined;
 
       if (req.user) {
-        if (req.user.role_name === 'Manager') {
+        const roleName = String(req.user.role_name || '');
+        const roleId = req.user.role_id;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+
+        if (isMgr) {
           managerId = req.user.employee_id;
         }
-        if (req.user.role_name === 'Employee' || assigned_to_me === 'true') {
+        if (isEmp || assigned_to_me === 'true') {
           empId = req.user.employee_id || (req.user as any).id || (req.user as any).userId; // Scopes tasks to the currently logged in employee
         }
       }
@@ -38,10 +43,15 @@ export class TaskController {
       let managerId = undefined;
 
       if (req.user) {
-        if (req.user.role_name === 'Manager') {
+        const roleName = String(req.user.role_name || '');
+        const roleId = req.user.role_id;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+
+        if (isMgr) {
           managerId = req.user.employee_id;
         }
-        if (req.user.role_name === 'Employee') {
+        if (isEmp) {
           empId = req.user.employee_id;
         }
       }
@@ -111,6 +121,27 @@ export class TaskController {
 
     try {
       const id = parseInt(req.params.id, 10);
+      if (req.user) {
+        const roleName = String(req.user.role_name || '');
+        const roleId = req.user.role_id;
+        const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+        const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+
+        if (isEmp) {
+          const allAllowed = await this.taskService.getTasks(undefined, req.user.employee_id, undefined, undefined);
+          if (!allAllowed.some(t => t.task_id === id)) {
+            return sendError(res, 'Forbidden: You are not assigned to this task', [], 403);
+          }
+        } else if (isMgr) {
+          const allAllowed = await this.taskService.getTasks(undefined, undefined, undefined, req.user.employee_id);
+          if (!allAllowed.some(t => t.task_id === id)) {
+            return sendError(res, 'Forbidden: You do not manage the project for this task', [], 403);
+          }
+        }
+      }
+
       const updated = await this.taskService.updateTask(id, parseResult.data);
       await AuditService.log({
         user_id: req.user?.employee_id || (req.user as any)?.id,
@@ -127,6 +158,17 @@ export class TaskController {
   };
 
   assignWorkers = async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user) {
+      const roleName = String(req.user.role_name || '');
+      const roleId = req.user.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      if (!isAdm && !isMgr) {
+        return sendError(res, 'Forbidden: Employees cannot assign workers to tasks', [], 403);
+      }
+    }
+
     const parseResult = assignWorkersSchema.safeParse(req.body);
     if (!parseResult.success) {
       return sendError(res, 'Validation failed', parseResult.error.errors, 400);
@@ -157,6 +199,27 @@ export class TaskController {
 
     try {
       const id = parseInt(req.params.id, 10);
+      if (req.user) {
+        const roleName = String(req.user.role_name || '');
+        const roleId = req.user.role_id;
+        const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+        const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+        const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+        const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+
+        if (isEmp) {
+          const allAllowed = await this.taskService.getTasks(undefined, req.user.employee_id, undefined, undefined);
+          if (!allAllowed.some(t => t.task_id === id)) {
+            return sendError(res, 'Forbidden: You are not assigned to this task', [], 403);
+          }
+        } else if (isMgr) {
+          const allAllowed = await this.taskService.getTasks(undefined, undefined, undefined, req.user.employee_id);
+          if (!allAllowed.some(t => t.task_id === id)) {
+            return sendError(res, 'Forbidden: You do not manage the project for this task', [], 403);
+          }
+        }
+      }
+
       const updated = await this.taskService.updateTaskStatus(id, parseResult.data.status);
       await AuditService.log({
         user_id: req.user?.employee_id || (req.user as any)?.id,
@@ -174,6 +237,16 @@ export class TaskController {
 
   delete = async (req: AuthenticatedRequest, res: Response) => {
     try {
+      if (req.user) {
+        const roleName = String(req.user.role_name || '');
+        const roleId = req.user.role_id;
+        const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+        const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+        if (!isAdm) {
+          return sendError(res, 'Forbidden: Only administrators can delete tasks', [], 403);
+        }
+      }
+
       const id = parseInt(req.params.id, 10);
       const deletedBy = req.user?.employee_id || (req as any).user.userId || (req as any).user.id;
       const success = await this.taskService.deleteTask(id, deletedBy);

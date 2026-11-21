@@ -15,6 +15,7 @@ import { Project360Modal } from '../components/projects/Project360Modal';
 import { DocumentManagerModal } from '../components/common/DocumentManagerModal';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 
 export const Projects: React.FC<{ onNavigate: (page: string) => void }> = ({ onNavigate }) => {
   const { user } = useAuth();
@@ -51,11 +52,14 @@ export const Projects: React.FC<{ onNavigate: (page: string) => void }> = ({ onN
   const [deletingProject, setDeletingProject] = useState<{ id: number; name: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const { moduleFilter } = useModuleFilter();
+
   const fetchProjects = async () => {
     setIsLoading(true);
     let url = '/projects';
     const query: string[] = [];
     if (filterStatus) query.push(`status=${filterStatus}`);
+    if (moduleFilter && moduleFilter !== 'all') query.push(`module_type=${moduleFilter}`);
     if (query.length > 0) url += `?${query.join('&')}`;
 
     const res = await apiRequest<Project[]>(url);
@@ -82,7 +86,7 @@ export const Projects: React.FC<{ onNavigate: (page: string) => void }> = ({ onN
 
   useEffect(() => {
     fetchProjects();
-  }, [filterStatus]);
+  }, [filterStatus, moduleFilter]);
 
   // Client-side filtered list for Customer, Type, Country
   const filteredProjects = projects.filter((p: any) => {

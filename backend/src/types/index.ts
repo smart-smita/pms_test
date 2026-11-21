@@ -1,6 +1,16 @@
 import { Request } from 'express';
 
-export type RoleName = 'Super Admin' | 'Admin' | 'Manager' | 'Employee';
+export type RoleName =
+  | 'Super Admin'
+  | 'Admin'
+  | 'Manager'
+  | 'Project Manager'
+  | 'Employee'
+  | 'Site Engineer'
+  | 'Store Keeper'
+  | 'Accounts Manager'
+  | 'Customer Portal'
+  | (string & {});
 
 export interface UserPayload {
   employee_id: number;
@@ -103,6 +113,8 @@ export interface ProjectRow {
   currency_code?: string;
   currency_symbol?: string;
   exchange_rate?: number;
+  modules?: string[];
+  module_types?: string;
 }
 
 
@@ -192,7 +204,7 @@ export interface ProjectWBSRow {
   wbs_id: number;
   wbs_code?: string;
   wbs_name?: string;
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   unit?: string;
   planned_quantity?: number;
   rate?: number;

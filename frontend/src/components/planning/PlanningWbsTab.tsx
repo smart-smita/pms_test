@@ -18,10 +18,12 @@ import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
 import { useConfirm } from '../../context/ConfirmationContext';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
 
 interface PlanningWbsTabProps {
   planning: any;
-  onUpdateWbsList: (updatedWbs: any[]) => void;
+  onUpdateWbsList: (updatedWbs: any[], updatedTasks?: any[]) => void;
   isReadOnly?: boolean;
 }
 
@@ -35,18 +37,49 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const labourList = planning.labour || [];
   const materialList = planning.materials || [];
 
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+
+  const isDisciplineOnly =
+    planning.quotation_type === 'discipline' ||
+    planning.module_type === 'discipline' ||
+    moduleFilter === 'discipline' ||
+    clientModuleConfiguration === 'discipline_only';
+
   const [expandedWbs, setExpandedWbs] = useState<Record<number, boolean>>({});
   const [editingWbsId, setEditingWbsId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<any>({});
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+
+  // Helper date & working days functions
+  const calculateDays = (start: string, end: string) => {
+    if (!start || !end) return 1;
+    const s = new Date(start);
+    const e = new Date(end);
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || s > e) return 1;
+    const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    return Math.max(1, diff);
+  };
+
+  const calculateEndDate = (start: string, duration: number) => {
+    if (!start) return '';
+    const d = new Date(start);
+    if (isNaN(d.getTime())) return '';
+    d.setDate(d.getDate() + Math.max(0, duration - 1));
+    return d.toISOString().split('T')[0];
+  };
 
   // Add WBS Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newWbsName, setNewWbsName] = useState('');
   const [newWbsCode, setNewWbsCode] = useState('');
-  const [newWbsType, setNewWbsType] = useState<'labour' | 'material' | 'both'>('labour');
+  const [newWbsType, setNewWbsType] = useState<'labour' | 'material' | 'both' | 'discipline'>('discipline');
   const [newWbsStartDate, setNewWbsStartDate] = useState(planning.start_date || '');
   const [newWbsEndDate, setNewWbsEndDate] = useState(planning.end_date || '');
   const [newWbsDuration, setNewWbsDuration] = useState(5);
+  const [newWbsQty, setNewWbsQty] = useState(1);
+  const [newWbsUnit, setNewWbsUnit] = useState('Sets');
+  const [newWbsRate, setNewWbsRate] = useState(0);
   const [newWbsBudget, setNewWbsBudget] = useState(0);
 
   const toggleExpand = (id: number) => {
@@ -56,18 +89,56 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const handleStartEdit = (wbs: any) => {
     if (isReadOnly) return;
     setEditingWbsId(wbs.id);
-    setEditForm({ ...wbs });
+    const start = wbs.start_date ? String(wbs.start_date).split('T')[0] : '';
+    const end = wbs.end_date ? String(wbs.end_date).split('T')[0] : '';
+    const dur = wbs.duration || calculateDays(start, end);
+    const qty = Number(wbs.planned_quantity || 1);
+    const rate = Number(wbs.rate || 0);
+    const budget = Number(wbs.budget_amount || (qty * rate) || 0);
+
+    setEditForm({
+      ...wbs,
+      wbs_type: wbs.wbs_type || 'discipline',
+      start_date: start,
+      end_date: end,
+      duration: dur,
+      planned_quantity: qty,
+      unit: wbs.unit || 'Sets',
+      rate: rate,
+      budget_amount: budget,
+    });
+    setIsEditModalOpen(true);
   };
 
   const handleSaveEdit = () => {
     if (!editingWbsId) return;
     const updated = wbsList.map((w: any) => (w.id === editingWbsId ? { ...editForm } : w));
-    onUpdateWbsList(updated);
+
+    // Synchronize child tasks to match parent discipline's new dates automatically!
+    const newStart = editForm.start_date ? String(editForm.start_date).split('T')[0] : '';
+    const updatedTasks = tasksList.map((t: any) => {
+      if (t.planning_wbs_id === editingWbsId && newStart) {
+        const taskDur = Number(t.duration || 1);
+        const taskEnd = calculateEndDate(newStart, taskDur);
+        return {
+          ...t,
+          start_date: newStart,
+          end_date: taskEnd,
+          duration: taskDur,
+          planned_hours: taskDur * 8,
+        };
+      }
+      return t;
+    });
+
+    onUpdateWbsList(updated, updatedTasks);
     setEditingWbsId(null);
+    setIsEditModalOpen(false);
   };
 
   const handleCancelEdit = () => {
     setEditingWbsId(null);
+    setIsEditModalOpen(false);
   };
 
   const { confirm } = useConfirm();
@@ -75,8 +146,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const handleDeleteWbs = async (id: number) => {
     if (isReadOnly) return;
     const isConfirmed = await confirm({
-      title: 'Remove WBS Discipline',
-      message: 'Are you sure you want to remove this WBS discipline? Its child tasks will also be removed.',
+      title: 'Remove Discipline',
+      message: 'Are you sure you want to remove this discipline? Its child tasks will also be removed.',
       confirmText: 'Remove Discipline',
       type: 'danger',
     });
@@ -89,18 +160,19 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const handleCreateWbs = () => {
     if (!newWbsName.trim()) return;
 
+    const budget = Number(newWbsBudget || (newWbsQty * newWbsRate) || 0);
     const newWbs = {
       id: undefined, // newly created
       wbs_name: newWbsName.trim(),
       wbs_code: newWbsCode.trim() || `WBS-${wbsList.length + 1}`,
       wbs_type: newWbsType,
-      unit: newWbsType === 'material' ? 'Nos' : 'hours',
-      planned_quantity: 1,
-      rate: Number(newWbsBudget || 0),
-      budget_amount: Number(newWbsBudget || 0),
-      planned_hours: newWbsType === 'material' ? 0 : 40,
-      planned_labour_cost: newWbsType === 'material' ? 0 : Number(newWbsBudget || 0),
-      planned_material_cost: newWbsType === 'material' ? Number(newWbsBudget || 0) : 0,
+      unit: newWbsUnit || (newWbsType === 'material' ? 'Nos' : 'Sets'),
+      planned_quantity: Number(newWbsQty || 1),
+      rate: Number(newWbsRate || (newWbsBudget / (newWbsQty || 1)) || 0),
+      budget_amount: budget,
+      planned_hours: newWbsType === 'material' ? 0 : (newWbsDuration * 8),
+      planned_labour_cost: newWbsType === 'material' ? 0 : budget,
+      planned_material_cost: newWbsType === 'material' ? budget : 0,
       planned_other_cost: 0,
       start_date: newWbsStartDate || null,
       end_date: newWbsEndDate || null,
@@ -115,15 +187,30 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
     setNewWbsName('');
     setNewWbsCode('');
     setNewWbsBudget(0);
+    setNewWbsRate(0);
   };
+
+  // Summary Metrics calculations
+  const totalDisciplinesCount = wbsList.length;
+  const totalDisciplineBudgetSum = wbsList.reduce(
+    (sum: number, w: any) => sum + Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0),
+    0
+  );
+  const totalWorkingDaysSum = wbsList.reduce((sum: number, w: any) => sum + Number(w.duration || 0), 0);
+
+  // Overall timeline bounds
+  const validStartDates = wbsList.map((w: any) => w.start_date).filter(Boolean).sort();
+  const validEndDates = wbsList.map((w: any) => w.end_date).filter(Boolean).sort();
+  const overallEarliestStart = validStartDates[0] ? String(validStartDates[0]).split('T')[0] : 'TBD';
+  const overallLatestEnd = validEndDates[validEndDates.length - 1] ? String(validEndDates[validEndDates.length - 1]).split('T')[0] : 'TBD';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-      {/* ── TOOLBAR ──────────────────────────────────────────────────── */}
+      {/* ── TOOLBAR & KPI SUMMARY ────────────────────────────────────── */}
       <div
         className="glass-card"
         style={{
-          padding: '1rem 1.5rem',
+          padding: '1.25rem 1.5rem',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -132,12 +219,12 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
         }}
       >
         <div>
-          <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Layers size={18} color="var(--accent-primary)" />
-            Work Breakdown Structure ({wbsList.length} Disciplines)
+          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-primary)' }}>
+            <Layers size={20} color="var(--accent-primary)" />
+            Discipline Planning & Work Packages ({totalDisciplinesCount} Disciplines)
           </h3>
           <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            Review baseline dates vs current planned schedule, adjust duration, and inspect child task roll-ups.
+            Configure working start & end dates, duration, quantities, rates, and turnkey discipline budgets.
           </p>
         </div>
 
@@ -145,27 +232,76 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
           <Button
             variant="primary"
             onClick={() => setIsAddModalOpen(true)}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', fontWeight: 600 }}
           >
-            <Plus size={16} /> Add WBS Discipline
+            <Plus size={16} /> Add Discipline
           </Button>
         )}
       </div>
 
-      {/* ── WBS TABLE ────────────────────────────────────────────────── */}
+      {/* ── 3 KPI SUMMARY CARDS ───────────────────────────────────────── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Disciplines Configured
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '0.25rem' }}>
+            {totalDisciplinesCount} <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Packages</span>
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            {tasksList.length} total child tasks linked
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Working Schedule Window
+          </div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--accent-primary)', marginTop: '0.25rem' }}>
+            {overallEarliestStart} → {overallLatestEnd}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            Cumulative duration: {totalWorkingDaysSum} working days
+          </div>
+        </div>
+
+        <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
+            Total Discipline Budget
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--success)', marginTop: '0.25rem' }}>
+            ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+            Matches quotation subtotal basis
+          </div>
+        </div>
+      </div>
+
+      {/* ── DISCIPLINE TABLE ────────────────────────────────────────────────── */}
       <div className="glass-card" style={{ padding: '0', overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
           <thead>
             <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
               <th style={{ padding: '0.85rem 1rem', width: '40px' }}></th>
-              <th style={{ padding: '0.85rem 1rem' }}>WBS Name & Code</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Discipline Name & Code</th>
               <th style={{ padding: '0.85rem 1rem' }}>Type</th>
               <th style={{ padding: '0.85rem 1rem' }}>Baseline Dates</th>
               <th style={{ padding: '0.85rem 1rem' }}>Current Planned Dates</th>
               <th style={{ padding: '0.85rem 1rem' }}>Working Days</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Labour Cost</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Material Cost</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Total Budget</th>
+              {isDisciplineOnly ? (
+                <>
+                  <th style={{ padding: '0.85rem 1rem' }}>Planned Qty & Unit</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Unit Rate</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Discipline Budget</th>
+                </>
+              ) : (
+                <>
+                  <th style={{ padding: '0.85rem 1rem' }}>Labour Cost</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Material Cost</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Total Budget</th>
+                </>
+              )}
               {!isReadOnly && <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>}
             </tr>
           </thead>
@@ -209,7 +345,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                           <input
                             type="text"
                             className="form-input"
-                            placeholder="WBS Code"
+                            placeholder="Discipline Code"
                             value={editForm.wbs_code || ''}
                             onChange={(e) => setEditForm({ ...editForm, wbs_code: e.target.value })}
                             style={{ fontSize: '0.75rem', padding: '0.2rem 0.4rem' }}
@@ -244,14 +380,22 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                             type="date"
                             className="form-input"
                             value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
-                            onChange={(e) => setEditForm({ ...editForm, start_date: e.target.value })}
+                            onChange={(e) => {
+                              const sDate = e.target.value;
+                              const dur = calculateDays(sDate, editForm.end_date);
+                              setEditForm({ ...editForm, start_date: sDate, duration: dur });
+                            }}
                             style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                           />
                           <input
                             type="date"
                             className="form-input"
                             value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
-                            onChange={(e) => setEditForm({ ...editForm, end_date: e.target.value })}
+                            onChange={(e) => {
+                              const eDate = e.target.value;
+                              const dur = calculateDays(editForm.start_date, eDate);
+                              setEditForm({ ...editForm, end_date: eDate, duration: dur });
+                            }}
                             style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                           />
                         </div>
@@ -271,24 +415,40 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                         <input
                           type="number"
                           className="form-input"
+                          min="1"
                           value={editForm.duration || 1}
-                          onChange={(e) => setEditForm({ ...editForm, duration: Number(e.target.value) })}
-                          style={{ width: '60px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
+                          onChange={(e) => {
+                            const dur = Math.max(1, Number(e.target.value));
+                            const newEnd = calculateEndDate(editForm.start_date, dur);
+                            setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date });
+                          }}
+                          style={{ width: '65px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
                         />
                       ) : (
                         <Badge variant="info">{wbs.duration || 0} Days</Badge>
                       )}
                     </td>
 
-                    {/* Labour Cost */}
-                    <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                      ₹{Number(wbs.planned_labour_cost || 0).toLocaleString()}
-                    </td>
-
-                    {/* Material Cost */}
-                    <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
-                      ₹{Number(wbs.planned_material_cost || 0).toLocaleString()}
-                    </td>
+                    {/* Cost Columns (Discipline vs Labour/Material) */}
+                    {isDisciplineOnly ? (
+                      <>
+                        <td style={{ padding: '0.85rem 1rem', color: 'var(--text-primary)' }}>
+                          {wbs.planned_quantity || 1} {wbs.unit || 'Nos'}
+                        </td>
+                        <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                          ₹{Number(wbs.rate || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                          ₹{Number(wbs.planned_labour_cost || 0).toLocaleString()}
+                        </td>
+                        <td style={{ padding: '0.85rem 1rem', color: 'var(--text-secondary)' }}>
+                          ₹{Number(wbs.planned_material_cost || 0).toLocaleString()}
+                        </td>
+                      </>
+                    )}
 
                     {/* Total Budget */}
                     <td style={{ padding: '0.85rem 1rem' }}>
@@ -302,7 +462,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                         />
                       ) : (
                         <span style={{ fontWeight: 700, color: 'var(--success)' }}>
-                          ₹{Number(wbs.budget_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ₹{Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                       )}
                     </td>
@@ -370,16 +530,23 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                                 </div>
                               ))}
                               {childTasks.length === 0 && (
-                                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>No tasks under this WBS yet.</span>
+                                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>No tasks under this discipline yet.</span>
                               )}
                             </div>
                           </div>
 
                           {/* Child Labour & Materials summary */}
-                          <div style={{ display: 'flex', gap: '2rem', fontSize: '0.8rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.5rem' }}>
-                            <span>Labour items: <strong>{childLabour.length}</strong> (Planned: ₹{childLabour.reduce((sum: number, l: any) => sum + Number(l.amount || 0), 0).toLocaleString()})</span>
-                            <span>Material items: <strong>{childMaterials.length}</strong> (Planned: ₹{childMaterials.reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0).toLocaleString()})</span>
-                          </div>
+                          {isDisciplineOnly ? (
+                            <div style={{ display: 'flex', gap: '2rem', fontSize: '0.8rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.5rem' }}>
+                              <span>Rate: <strong>₹{Number(wbs.rate || 0).toLocaleString()} / {wbs.unit || 'Nos'}</strong></span>
+                              <span>Discipline Scope Budget: <strong style={{ color: 'var(--success)' }}>₹{Number(wbs.budget_amount || (Number(wbs.planned_quantity || 1) * Number(wbs.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong></span>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', gap: '2rem', fontSize: '0.8rem', color: 'var(--text-secondary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.5rem' }}>
+                              <span>Labour items: <strong>{childLabour.length}</strong> (Planned: ₹{childLabour.reduce((sum: number, l: any) => sum + Number(l.amount || 0), 0).toLocaleString()})</span>
+                              <span>Material items: <strong>{childMaterials.length}</strong> (Planned: ₹{childMaterials.reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0).toLocaleString()})</span>
+                            </div>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -390,23 +557,53 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
             {wbsList.length === 0 && (
               <tr>
                 <td colSpan={10} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                  No WBS disciplines configured. Click "Add WBS Discipline" to start.
+                  No disciplines configured. Click "Add Discipline" to start.
                 </td>
               </tr>
             )}
           </tbody>
+          <tfoot>
+            <tr style={{ background: 'var(--bg-secondary)', borderTop: '2px solid var(--border-color)', fontWeight: 700 }}>
+              <td colSpan={5} style={{ padding: '0.85rem 1rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                Total Planning Schedule & Budget:
+              </td>
+              <td style={{ padding: '0.85rem 1rem' }}>
+                <Badge variant="info">{totalWorkingDaysSum} Days Total</Badge>
+              </td>
+              {isDisciplineOnly ? (
+                <>
+                  <td colSpan={2} style={{ padding: '0.85rem 1rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                    Discipline Net Subtotal:
+                  </td>
+                  <td style={{ padding: '0.85rem 1rem', color: 'var(--success)', fontSize: '0.98rem' }}>
+                    ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </td>
+                </>
+              ) : (
+                <>
+                  <td colSpan={2} style={{ padding: '0.85rem 1rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                    Total Budget:
+                  </td>
+                  <td style={{ padding: '0.85rem 1rem', color: 'var(--success)', fontSize: '0.98rem' }}>
+                    ₹{totalDisciplineBudgetSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </td>
+                </>
+              )}
+              {!isReadOnly && <td></td>}
+            </tr>
+          </tfoot>
         </table>
       </div>
 
-      {/* ── ADD WBS MODAL ────────────────────────────────────────────── */}
-      <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Add Work Breakdown Structure (WBS)">
+      {/* ── ADD DISCIPLINE MODAL ────────────────────────────────────────────── */}
+      <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Add Discipline">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label className="form-label">WBS Name / Discipline *</label>
+            <label className="form-label">Discipline Name *</label>
             <input
               type="text"
               className="form-input"
-              placeholder="e.g., Foundation & Structural Work"
+              placeholder="e.g., Electrical Installation & Conduiting"
               value={newWbsName}
               onChange={(e) => setNewWbsName(e.target.value)}
             />
@@ -414,7 +611,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
             <div>
-              <label className="form-label">WBS Code</label>
+              <label className="form-label">Discipline Code</label>
               <input
                 type="text"
                 className="form-input"
@@ -424,14 +621,15 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               />
             </div>
             <div>
-              <label className="form-label">WBS Type</label>
+              <label className="form-label">Discipline Scope Type</label>
               <select
                 className="form-select"
                 value={newWbsType}
                 onChange={(e: any) => setNewWbsType(e.target.value)}
               >
-                <option value="labour">Labour Only</option>
-                <option value="material">Material Only</option>
+                <option value="discipline">Discipline (Turnkey / Commercial Scope)</option>
+                <option value="labour">Labour Only Scope</option>
+                <option value="material">Material Only Scope</option>
                 <option value="both">Combined (Labour + Material)</option>
               </select>
             </div>
@@ -444,7 +642,12 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 type="date"
                 className="form-input"
                 value={newWbsStartDate}
-                onChange={(e) => setNewWbsStartDate(e.target.value)}
+                onChange={(e) => {
+                  const s = e.target.value;
+                  setNewWbsStartDate(s);
+                  const dur = calculateDays(s, newWbsEndDate);
+                  setNewWbsDuration(dur);
+                }}
               />
             </div>
             <div>
@@ -453,24 +656,82 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 type="date"
                 className="form-input"
                 value={newWbsEndDate}
-                onChange={(e) => setNewWbsEndDate(e.target.value)}
+                onChange={(e) => {
+                  const end = e.target.value;
+                  setNewWbsEndDate(end);
+                  const dur = calculateDays(newWbsStartDate, end);
+                  setNewWbsDuration(dur);
+                }}
               />
             </div>
             <div>
-              <label className="form-label">Duration (Working Days)</label>
+              <label className="form-label">Working Days</label>
               <input
                 type="number"
+                min="1"
                 className="form-input"
                 value={newWbsDuration}
-                onChange={(e) => setNewWbsDuration(Number(e.target.value))}
+                onChange={(e) => {
+                  const dur = Math.max(1, Number(e.target.value));
+                  setNewWbsDuration(dur);
+                  const newEnd = calculateEndDate(newWbsStartDate, dur);
+                  if (newEnd) setNewWbsEndDate(newEnd);
+                }}
               />
             </div>
           </div>
 
+          {isDisciplineOnly && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+              <div>
+                <label className="form-label">Planned Quantity</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={newWbsQty}
+                  onChange={(e) => {
+                    const q = Number(e.target.value);
+                    setNewWbsQty(q);
+                    setNewWbsBudget(Number((q * newWbsRate).toFixed(2)));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="form-label">Unit of Measure</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Sets, Lot, Nos"
+                  value={newWbsUnit}
+                  onChange={(e) => setNewWbsUnit(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="form-label">Unit Rate (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={newWbsRate}
+                  onChange={(e) => {
+                    const r = Number(e.target.value);
+                    setNewWbsRate(r);
+                    setNewWbsBudget(Number((newWbsQty * r).toFixed(2)));
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           <div>
-            <label className="form-label">Estimated Budget Amount (₹)</label>
+            <label className="form-label">Discipline Budget Amount (₹)</label>
             <input
               type="number"
+              min="0"
+              step="0.01"
               className="form-input"
               value={newWbsBudget}
               onChange={(e) => setNewWbsBudget(Number(e.target.value))}
@@ -482,7 +743,207 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               Cancel
             </Button>
             <Button variant="primary" onClick={handleCreateWbs}>
-              Add WBS
+              Add Discipline
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ── EDIT DISCIPLINE MODAL ───────────────────────────────────────────── */}
+      <Modal isOpen={isEditModalOpen} onClose={handleCancelEdit} title={`Edit Discipline: ${editForm.wbs_name || 'Discipline'}`}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label className="form-label">Discipline Name *</label>
+            <input
+              type="text"
+              className="form-input"
+              value={editForm.wbs_name || ''}
+              onChange={(e) => setEditForm({ ...editForm, wbs_name: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label className="form-label">Discipline Code</label>
+              <input
+                type="text"
+                className="form-input"
+                value={editForm.wbs_code || ''}
+                onChange={(e) => setEditForm({ ...editForm, wbs_code: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Discipline Scope Type</label>
+              <select
+                className="form-select"
+                value={editForm.wbs_type || 'discipline'}
+                onChange={(e: any) => setEditForm({ ...editForm, wbs_type: e.target.value })}
+              >
+                <option value="discipline">Discipline (Turnkey / Commercial Scope)</option>
+                <option value="labour">Labour Only Scope</option>
+                <option value="material">Material Only Scope</option>
+                <option value="both">Combined (Labour + Material)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Breakdown for Labour and Material when scope type includes them */}
+          {(editForm.wbs_type === 'labour' || editForm.wbs_type === 'material' || editForm.wbs_type === 'both') && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '1rem', background: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px' }}>
+              {(editForm.wbs_type === 'labour' || editForm.wbs_type === 'both') && (
+                <>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Labour Hours</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-input"
+                      value={editForm.planned_hours || 0}
+                      onChange={(e) => setEditForm({ ...editForm, planned_hours: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Labour Cost (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-input"
+                      value={editForm.planned_labour_cost || 0}
+                      onChange={(e) => {
+                        const lc = Number(e.target.value);
+                        const mc = Number(editForm.planned_material_cost || 0);
+                        const oc = Number(editForm.planned_other_cost || 0);
+                        setEditForm({ ...editForm, planned_labour_cost: lc, budget_amount: lc + mc + oc });
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+              {(editForm.wbs_type === 'material' || editForm.wbs_type === 'both') && (
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.78rem' }}>Planned Material Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-input"
+                    value={editForm.planned_material_cost || 0}
+                    onChange={(e) => {
+                      const mc = Number(e.target.value);
+                      const lc = Number(editForm.planned_labour_cost || 0);
+                      const oc = Number(editForm.planned_other_cost || 0);
+                      setEditForm({ ...editForm, planned_material_cost: mc, budget_amount: lc + mc + oc });
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label className="form-label">Planned Start Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
+                onChange={(e) => {
+                  const s = e.target.value;
+                  const dur = calculateDays(s, editForm.end_date);
+                  setEditForm({ ...editForm, start_date: s, duration: dur });
+                }}
+              />
+            </div>
+            <div>
+              <label className="form-label">Planned End Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
+                onChange={(e) => {
+                  const end = e.target.value;
+                  const dur = calculateDays(editForm.start_date, end);
+                  setEditForm({ ...editForm, end_date: end, duration: dur });
+                }}
+              />
+            </div>
+            <div>
+              <label className="form-label">Working Days</label>
+              <input
+                type="number"
+                min="1"
+                className="form-input"
+                value={editForm.duration || 1}
+                onChange={(e) => {
+                  const dur = Math.max(1, Number(e.target.value));
+                  const newEnd = calculateEndDate(editForm.start_date, dur);
+                  setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date });
+                }}
+              />
+            </div>
+          </div>
+
+          {isDisciplineOnly && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+              <div>
+                <label className="form-label">Planned Quantity</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={editForm.planned_quantity || 1}
+                  onChange={(e) => {
+                    const q = Number(e.target.value);
+                    const rate = Number(editForm.rate || 0);
+                    setEditForm({ ...editForm, planned_quantity: q, budget_amount: Number((q * rate).toFixed(2)) });
+                  }}
+                />
+              </div>
+              <div>
+                <label className="form-label">Unit of Measure</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={editForm.unit || 'Sets'}
+                  onChange={(e) => setEditForm({ ...editForm, unit: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Unit Rate (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="form-input"
+                  value={editForm.rate || 0}
+                  onChange={(e) => {
+                    const r = Number(e.target.value);
+                    const q = Number(editForm.planned_quantity || 1);
+                    setEditForm({ ...editForm, rate: r, budget_amount: Number((q * r).toFixed(2)) });
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="form-label">Discipline Budget Amount (₹)</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="form-input"
+              value={editForm.budget_amount || 0}
+              onChange={(e) => setEditForm({ ...editForm, budget_amount: Number(e.target.value) })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
+            <Button variant="secondary" onClick={handleCancelEdit}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleSaveEdit}>
+              Save Changes
             </Button>
           </div>
         </div>

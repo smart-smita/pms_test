@@ -6,13 +6,21 @@ export class ProjectService {
   private projectRepo = new ProjectRepository();
   private wbsRepo = new WbsRepository();
 
-  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number) {
-    return await this.projectRepo.findAll(status, search, managerId, employeeId);
+  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string) {
+    return await this.projectRepo.findAll(status, search, managerId, employeeId, moduleType);
   }
 
-  async getProjectById(id: number, managerId?: number, employeeId?: number) {
+  async getProjectById(id: number, managerId?: number, employeeId?: number, moduleType?: string) {
     const project: any = await this.projectRepo.findById(id, managerId, employeeId);
     if (!project) throw new Error('Project not found');
+    if (moduleType && moduleType !== 'all') {
+      const allowed = project.modules && project.modules.includes(moduleType);
+      if (!allowed) {
+        const err: any = new Error(`Access forbidden: Project does not belong to the '${moduleType}' module`);
+        err.statusCode = 403;
+        throw err;
+      }
+    }
     const [taxes]: any = await dbPool.execute(`SELECT * FROM project_taxes WHERE project_id = ?`, [id]);
     project.taxes = taxes || [];
     return project;
@@ -26,20 +34,24 @@ export class ProjectService {
       const existing = await this.projectRepo.findByCode(data.project_code);
       if (existing) throw new Error('Project code already exists');
 
+      const managerId = data.project_manager_id || data.manager_id || null;
+
       // Create project using connection
       const [result]: any = await connection.execute(
         `INSERT INTO projects (
            project_code, project_name, customer_id, source_quotation_id, project_type_id,
+           project_manager_id,
            country_id, community_id, nationality_id, currency_id, budget_amount, project_address,
            client_name, client_code, contact_email, latitude, longitude, radius_meters,
            project_date, start_date, end_date, status, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.project_code,
           data.project_name,
           data.customer_id || null,
           data.source_quotation_id || null,
           data.project_type_id || null,
+          managerId ? Number(managerId) : null,
           data.country_id || null,
           data.community_id || null,
           data.nationality_id || null,
@@ -60,6 +72,26 @@ export class ProjectService {
         ]
       );
       const projectId = result.insertId;
+
+      if (managerId) {
+        await connection.execute(
+          `INSERT IGNORE INTO manager_projects (manager_id, project_id) VALUES (?, ?)`,
+          [Number(managerId), projectId]
+        );
+      }
+
+      // Save project modules
+      const incomingModules = Array.isArray(data.modules) && data.modules.length > 0 
+        ? data.modules 
+        : (data.module_type ? [data.module_type] : ['labour']);
+      for (const m of incomingModules) {
+        if (['labour', 'materials', 'discipline'].includes(m)) {
+          await connection.execute(
+            `INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, ?)`,
+            [projectId, m]
+          );
+        }
+      }
 
       // Auto-provision dedicated Site Store for this project
       try {
@@ -144,7 +176,8 @@ export class ProjectService {
       for (const wbs of allocations) {
         const isMat = wbs.wbs_type === 'material';
         const isLab = wbs.wbs_type === 'labour';
-        const isBoth = wbs.wbs_type === 'both' || (!isMat && !isLab);
+        const isDisc = wbs.wbs_type === 'discipline';
+        const isBoth = wbs.wbs_type === 'both' || (!isMat && !isLab && !isDisc);
         const normName = (wbs.wbs_name || '').trim().toLowerCase();
         if (normName && createdWbsNames.has(normName)) continue; // prevent duplicate WBS
 
@@ -170,10 +203,10 @@ export class ProjectService {
           if (existMaster.length > 0) {
             wbsId = existMaster[0].id;
           } else {
-            const prefix = isMat ? 'MAT-WBS' : (isBoth ? 'WBS' : 'LAB-WBS');
+            const prefix = isDisc ? 'DISC' : (isMat ? 'MAT-WBS' : (isBoth ? 'WBS' : 'LAB-WBS'));
             const [masterRes]: any = await connection.execute(
               `INSERT INTO work_breakdown_structures (wbs_code, wbs_name, wbs_type) VALUES (?, ?, ?)`,
-              [`${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, wbs.wbs_name, isBoth ? 'both' : (isMat ? 'material' : 'labour')]
+              [`${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, wbs.wbs_name, isDisc ? 'discipline' : (isBoth ? 'both' : (isMat ? 'material' : 'labour'))]
             );
             wbsId = masterRes.insertId;
           }
@@ -181,14 +214,14 @@ export class ProjectService {
 
         if (wbsId) {
           if (normName) createdWbsNames.add(normName);
-          const plannedLabCost = isMat ? 0 : Number(wbs.planned_labour_cost !== undefined ? wbs.planned_labour_cost : (isBoth ? (wbs.labour_cost || 0) : (wbs.budget_amount || 0)));
-          const plannedMatCost = isLab ? 0 : Number(wbs.planned_material_cost !== undefined ? wbs.planned_material_cost : (isBoth ? (wbs.material_cost || 0) : (wbs.budget_amount || 0)));
+          const plannedLabCost = (isMat || isDisc) ? 0 : Number(wbs.planned_labour_cost !== undefined ? wbs.planned_labour_cost : (isBoth ? (wbs.labour_cost || 0) : (wbs.budget_amount || 0)));
+          const plannedMatCost = (isLab || isDisc) ? 0 : Number(wbs.planned_material_cost !== undefined ? wbs.planned_material_cost : (isBoth ? (wbs.material_cost || 0) : (wbs.budget_amount || 0)));
           const calculatedBudget = plannedLabCost + plannedMatCost;
-          const plannedQty = Number(wbs.planned_quantity !== undefined ? wbs.planned_quantity : (isMat ? 1 : (wbs.total_hours || 1)));
+          const plannedQty = Number(wbs.planned_quantity !== undefined ? wbs.planned_quantity : (isMat || isDisc ? 1 : (wbs.total_hours || 1)));
           const rate = Number(wbs.rate || 0);
-          const budget = Number(wbs.budget_amount !== undefined && wbs.budget_amount > 0 ? wbs.budget_amount : (calculatedBudget > 0 ? calculatedBudget : plannedQty * rate));
-          const totalHours = isMat ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
-          const finalWbsType: 'labour' | 'material' | 'both' = (plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both'));
+          const budget = Number(wbs.budget_amount !== undefined && wbs.budget_amount > 0 ? wbs.budget_amount : (isDisc ? plannedQty * rate : (calculatedBudget > 0 ? calculatedBudget : plannedQty * rate)));
+          const totalHours = (isMat || isDisc) ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
+          const finalWbsType: 'labour' | 'material' | 'both' | 'discipline' = isDisc ? 'discipline' : ((plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both')));
 
           const serializeNote = (w: any) => {
             if ((w.labours && w.labours.length > 0) || (w.materials && w.materials.length > 0) || (w.contractors && w.contractors.length > 0)) {
@@ -279,6 +312,17 @@ export class ProjectService {
       const fields: string[] = [];
       const params: any[] = [];
       if (data.project_name !== undefined) { fields.push('project_name = ?'); params.push(data.project_name); }
+      const incomingManagerId = data.project_manager_id !== undefined ? data.project_manager_id : data.manager_id;
+      if (incomingManagerId !== undefined) {
+        fields.push('project_manager_id = ?');
+        params.push(incomingManagerId ? Number(incomingManagerId) : null);
+        if (incomingManagerId) {
+          await connection.execute(
+            `INSERT IGNORE INTO manager_projects (manager_id, project_id) VALUES (?, ?)`,
+            [Number(incomingManagerId), id]
+          );
+        }
+      }
       if (data.customer_id !== undefined) { fields.push('customer_id = ?'); params.push(data.customer_id); }
       if (data.source_quotation_id !== undefined) { fields.push('source_quotation_id = ?'); params.push(data.source_quotation_id); }
       if (data.quotation_reference !== undefined) { fields.push('quotation_reference = ?'); params.push(data.quotation_reference); }
@@ -306,6 +350,18 @@ export class ProjectService {
         await connection.execute(`UPDATE projects SET ${fields.join(', ')} WHERE project_id = ?`, params);
       }
 
+      if (data.modules !== undefined && Array.isArray(data.modules)) {
+        await connection.execute(`DELETE FROM project_modules WHERE project_id = ?`, [id]);
+        for (const m of data.modules) {
+          if (['labour', 'materials', 'discipline'].includes(m)) {
+            await connection.execute(
+              `INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, ?)`,
+              [id, m]
+            );
+          }
+        }
+      }
+
       if (data.wbs_allocations && Array.isArray(data.wbs_allocations)) {
         // Fetch existing
         const [existingRows]: any = await connection.execute(
@@ -330,15 +386,16 @@ export class ProjectService {
           
           const isMat = wbs.wbs_type === 'material';
           const isLab = wbs.wbs_type === 'labour';
-          const isBoth = wbs.wbs_type === 'both' || (!isMat && !isLab);
-          const plannedLabCost = isMat ? 0 : Number(wbs.planned_labour_cost !== undefined ? wbs.planned_labour_cost : (isBoth ? (wbs.labour_cost || 0) : (wbs.budget_amount || 0)));
-          const plannedMatCost = isLab ? 0 : Number(wbs.planned_material_cost !== undefined ? wbs.planned_material_cost : (isBoth ? (wbs.material_cost || 0) : (wbs.budget_amount || 0)));
+          const isDisc = wbs.wbs_type === 'discipline';
+          const isBoth = wbs.wbs_type === 'both' || (!isMat && !isLab && !isDisc);
+          const plannedLabCost = (isMat || isDisc) ? 0 : Number(wbs.planned_labour_cost !== undefined ? wbs.planned_labour_cost : (isBoth ? (wbs.labour_cost || 0) : (wbs.budget_amount || 0)));
+          const plannedMatCost = (isLab || isDisc) ? 0 : Number(wbs.planned_material_cost !== undefined ? wbs.planned_material_cost : (isBoth ? (wbs.material_cost || 0) : (wbs.budget_amount || 0)));
           const calculatedBudget = plannedLabCost + plannedMatCost;
           const plannedQty = Number(wbs.planned_quantity !== undefined ? wbs.planned_quantity : (isMat ? 1 : (wbs.total_hours || 1)));
           const rate = Number(wbs.rate || 0);
           const budget = Number(wbs.budget_amount !== undefined && wbs.budget_amount > 0 ? wbs.budget_amount : (calculatedBudget > 0 ? calculatedBudget : plannedQty * rate));
-          const totalHours = isMat ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
-          const finalWbsType: 'labour' | 'material' | 'both' = (plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both'));
+          const totalHours = (isMat || isDisc) ? 0 : Number(wbs.total_hours !== undefined ? wbs.total_hours : (isBoth ? (wbs.labour_hours || plannedQty) : plannedQty));
+          const finalWbsType: 'labour' | 'material' | 'both' | 'discipline' = isDisc ? 'discipline' : ((plannedLabCost > 0 && plannedMatCost > 0) ? 'both' : (plannedMatCost > 0 && plannedLabCost === 0 ? 'material' : (wbs.wbs_type || 'both')));
 
           const serializeNote = (w: any) => {
             if ((w.labours && w.labours.length > 0) || (w.materials && w.materials.length > 0) || (w.contractors && w.contractors.length > 0)) {
@@ -511,9 +568,9 @@ export class ProjectService {
     return await this.projectRepo.softDelete(id, deletedBy);
   }
 
-  async getProject360Details(id: number, managerId?: number, employeeId?: number) {
-    const details = await this.projectRepo.getProject360Details(id);
-    if (!details) throw new Error('Project not found');
+  async getProject360Details(id: number, managerId?: number, employeeId?: number, moduleType?: string) {
+    const details = await this.projectRepo.getProject360Details(id, managerId, employeeId, moduleType);
+    if (!details) throw new Error('Project not found or access denied');
     return details;
   }
 }

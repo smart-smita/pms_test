@@ -1,5 +1,6 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
-import React, { useEffect, useState, useMemo } from 'react';
+import { useModuleFilter } from '../context/ModuleFilterContext';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
 import { FormInput } from '../components/forms/FormInput';
@@ -140,6 +141,12 @@ export interface QuotationWbsItem {
   wbs_template_id?: number | null;
   wbs_template_name?: string;
   discipline_name: string; // WBS Task Name
+  item_name?: string;
+  description?: string;
+  unit?: string;
+  quantity?: number;
+  rate?: number;
+  amount?: number;
   start_date: string;
   end_date: string;
   labours: WbsLabourItem[];
@@ -179,10 +186,87 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
   const [laboursList, setLaboursList] = useState<any[]>([]);
   const [materialsList, setMaterialsList] = useState<any[]>([]);
   const [equipmentList, setEquipmentList] = useState<any[]>([]);
-  const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
   const [taxesList, setTaxesList] = useState<TaxMaster[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Configurable Units for Discipline Quotations
+  const configurableUnits = [
+    'Sq. Ft.',
+    'Sq. Mtr.',
+    'Running Ft.',
+    'Nos.',
+    'Bags',
+    'Dozen',
+    'Kg',
+    'Ton',
+    'Litre',
+    'Hours',
+    'Days',
+    'Lot',
+    'Set',
+    'Box',
+    'Mtr'
+  ];
+
+  // Quotation Types and Masters
+  const { moduleFilter } = useModuleFilter();
+  const [quotationType, setQuotationType] = useState<'labour' | 'materials' | 'discipline' | 'combined'>(() => {
+    if (moduleFilter === 'labour') return 'labour';
+    if (moduleFilter === 'materials') return 'materials';
+    if (moduleFilter === 'discipline') return 'discipline';
+    return isDisciplineEnabled ? 'discipline' : (isLabourEnabled ? 'labour' : 'materials');
+  });
+
+  // Keep quotationType in sync with active workspace moduleFilter
+  useEffect(() => {
+    if (!isEditMode && moduleFilter && moduleFilter !== 'all') {
+      if (quotationType !== moduleFilter) {
+        setQuotationType(moduleFilter as any);
+        setWbsItems([]);
+        setSelectedWbsTemplateIds([]);
+        setFormatTemplateId('');
+      }
+    }
+  }, [moduleFilter, isEditMode]);
+
+  const handleSelectQuotationType = (newType: 'labour' | 'materials' | 'discipline' | 'combined') => {
+    if (newType === quotationType) return;
+    if (wbsItems.length > 0) {
+      const confirmSwitch = window.confirm(`Switching quotation type to "${newType.toUpperCase()}" will reset the currently added items. Are you sure you want to proceed?`);
+      if (!confirmSwitch) return;
+    }
+    setQuotationType(newType);
+    setWbsItems([]);
+    setSelectedWbsTemplateIds([]);
+    setFormatTemplateId('');
+  };
+  const [formatTemplates, setFormatTemplates] = useState<any[]>([]);
+  const [formatTemplateId, setFormatTemplateId] = useState<string>('');
+
+  // Discount & Payment Slabs State (Discipline Only)
+  const [discountMode, setDiscountMode] = useState<'fixed' | 'percentage'>('fixed');
+  const [discountPercent, setDiscountPercent] = useState<string>('0');
+  const [paymentSlabs, setPaymentSlabs] = useState<{
+    id: string;
+    slab_name: string;
+    description: string;
+    type: 'percentage' | 'fixed';
+    percentage: number;
+    fixed_amount: number;
+    calculated_amount: number;
+  }[]>([
+    { id: 'slab_1', slab_name: 'Advance', description: 'Advance payment upon signing', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: 0 },
+    { id: 'slab_2', slab_name: 'Booking', description: 'Booking & mobilization payment', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: 0 },
+    { id: 'slab_3', slab_name: 'Work Progress', description: 'During execution milestones', type: 'percentage', percentage: 30, fixed_amount: 0, calculated_amount: 0 },
+    { id: 'slab_4', slab_name: 'Completion', description: 'Completion payment', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: 0 },
+    { id: 'slab_5', slab_name: 'Final', description: 'Final handover payment', type: 'percentage', percentage: 10, fixed_amount: 0, calculated_amount: 0 },
+  ]);
+
+  // Wizard Stepper State for Redesigned Discipline Quotation Workflow
+  const [activeStep, setActiveStep] = useState<number>(1);
+  const [showAllSteps, setShowAllSteps] = useState<boolean>(false);
 
   // Project Selection Mode: 'existing' or 'new'
   const [projectMode, setProjectMode] = useState<'existing' | 'new'>('existing');
@@ -293,6 +377,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     const fetchData = async () => {
       setIsLoading(true);
       try {
+        const shouldFetchFormatTemplates = quotationType === 'discipline' || quotationType === 'combined' || (moduleFilter !== 'labour' && moduleFilter !== 'materials');
+
         const [
           custRes,
           projRes,
@@ -304,6 +390,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           labRes,
           matRes,
           eqRes,
+          formatRes,
         ] = await Promise.all([
           apiRequest<Customer[]>('/customers'),
           apiRequest<Project[]>('/projects'),
@@ -315,6 +402,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           apiRequest<any[]>('/labours'),
           apiRequest<any[]>('/materials/master'),
           apiRequest<any[]>('/equipment'),
+          shouldFetchFormatTemplates
+            ? apiRequest<any[]>('/quotation-format-templates?module_context=discipline')
+            : Promise.resolve({ success: true, data: [] } as any),
         ]);
 
         if (custRes.success && custRes.data) setCustomers(custRes.data);
@@ -322,6 +412,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         if (ptRes.success && ptRes.data) setProjectTypesList(ptRes.data);
         if (termsRes.success && termsRes.data) setTermsTemplates(termsRes.data);
         if (wbsRes.success && wbsRes.data) setWbsTemplates(wbsRes.data);
+        if (formatRes?.success && formatRes.data) setFormatTemplates(formatRes.data);
         if (currRes.success && currRes.data) {
           setCurrenciesList(currRes.data);
           if (!formData.currency_id && currRes.data.length > 0) {
@@ -354,6 +445,13 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               status: q.status || 'draft',
               planning_required: q.planning_required !== undefined ? Boolean(q.planning_required) : true,
             });
+
+            if (q.quotation_type) setQuotationType(q.quotation_type);
+            if (q.format_template_id) {
+              setFormatTemplateId(String(q.format_template_id));
+            } else if (q.discipline_item_template_id) {
+              setFormatTemplateId(String(q.discipline_item_template_id));
+            }
 
             if (q.project_id) {
               setProjectMode('existing');
@@ -402,6 +500,12 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   wbs_template_id: d.wbs_template_id || null,
                   wbs_template_name: d.wbs_template_name || undefined,
                   discipline_name: d.discipline_name || `WBS Item ${idx + 1}`,
+                  item_name: d.item_name || '',
+                  description: typeof d.description === 'string' && !d.description.startsWith('{') ? d.description : '',
+                  unit: d.unit || 'Nos',
+                  quantity: Number(d.quantity || 1),
+                  rate: Number(d.rate || d.amount || 0),
+                  amount: Number(d.amount || 0),
                   start_date: d.start_date ? d.start_date.split('T')[0] : '',
                   end_date: d.end_date ? d.end_date.split('T')[0] : '',
                   labours: parsedLabours,
@@ -438,6 +542,21 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   mime_type: doc.mime_type,
                   file_path: doc.file_path,
                   uploaded_at: doc.created_at,
+                }))
+              );
+            }
+
+            // Restore Payment Slabs
+            if (q.payment_slabs && Array.isArray(q.payment_slabs) && q.payment_slabs.length > 0) {
+              setPaymentSlabs(
+                q.payment_slabs.map((s: any, idx: number) => ({
+                  id: `slab_${s.id || idx}`,
+                  slab_name: s.slab_name || `Stage ${idx + 1}`,
+                  description: s.description || s.milestone_name || '',
+                  type: s.percentage != null ? 'percentage' : 'fixed',
+                  percentage: Number(s.percentage || 0),
+                  fixed_amount: Number(s.fixed_amount || 0),
+                  calculated_amount: Number(s.calculated_amount || 0),
                 }))
               );
             }
@@ -499,27 +618,65 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     let materialSubtotal = 0;
     let equipmentSubtotal = 0;
     let otherExpensesSubtotal = 0;
+    let disciplineSubtotal = 0;
 
     wbsItems.forEach((item) => {
+      let itemSub = 0;
       if (isLabourEnabled && item.labours) {
-        item.labours.forEach(l => labourSubtotal += Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0))));
+        item.labours.forEach(l => {
+          const amt = Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0)));
+          labourSubtotal += amt;
+          itemSub += amt;
+        });
       }
       if (item.contractors) {
-        item.contractors.forEach(c => contractorSubtotal += Number(c.amount || (Number(c.quantity || 1) * Number(c.rate || 0))));
+        item.contractors.forEach(c => {
+          const amt = Number(c.amount || (Number(c.quantity || 1) * Number(c.rate || 0)));
+          contractorSubtotal += amt;
+          itemSub += amt;
+        });
       }
       if (isMaterialEnabled && item.materials) {
-        item.materials.forEach(m => materialSubtotal += Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))));
+        item.materials.forEach(m => {
+          const amt = Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0)));
+          materialSubtotal += amt;
+          itemSub += amt;
+        });
       }
       if (item.equipment) {
-        item.equipment.forEach(eq => equipmentSubtotal += Number(eq.amount || (Number(eq.usage_duration || 1) * Number(eq.rate || 0))));
+        item.equipment.forEach(eq => {
+          const amt = Number(eq.amount || (Number(eq.usage_duration || 1) * Number(eq.rate || 0)));
+          equipmentSubtotal += amt;
+          itemSub += amt;
+        });
       }
       if (item.other_expenses) {
-        item.other_expenses.forEach(oth => otherExpensesSubtotal += Number(oth.amount || (Number(oth.quantity || 1) * Number(oth.rate || 0))));
+        item.other_expenses.forEach(oth => {
+          const amt = Number(oth.amount || (Number(oth.quantity || 1) * Number(oth.rate || 0)));
+          otherExpensesSubtotal += amt;
+          itemSub += amt;
+        });
+      }
+
+      // If item has direct rate/quantity and no sub-costs (discipline line):
+      if (itemSub === 0 && (Number(item.rate || 0) > 0 || Number(item.amount || 0) > 0 || item.unit)) {
+        const dAmt = Number(item.amount || (Number(item.quantity || 1) * Number(item.rate || 0)));
+        disciplineSubtotal += dAmt;
       }
     });
 
-    const netSubtotal = labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal;
-    const discount = Math.min(netSubtotal, Math.max(0, Number(formData.discount_amount || 0)));
+    const netSubtotal = quotationType === 'labour'
+      ? labourSubtotal
+      : quotationType === 'materials'
+      ? materialSubtotal
+      : quotationType === 'discipline'
+      ? disciplineSubtotal
+      : (labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal + disciplineSubtotal);
+
+    const discount = discountMode === 'percentage'
+      ? Math.round(((netSubtotal * Math.min(100, Math.max(0, Number(discountPercent || 0)))) / 100) * 100) / 100
+      : Math.min(netSubtotal, Math.max(0, Number(formData.discount_amount || 0)));
+
     const taxableAmount = Math.max(0, netSubtotal - discount);
 
     let totalTaxAmount = 0;
@@ -540,6 +697,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       materialSubtotal,
       equipmentSubtotal,
       otherExpensesSubtotal,
+      disciplineSubtotal,
       netSubtotal,
       discountAmount: discount,
       taxableAmount,
@@ -547,7 +705,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       taxDetails,
       grandTotal,
     };
-  }, [wbsItems, formData.discount_amount, selectedTaxes, isLabourEnabled, isMaterialEnabled]);
+  }, [wbsItems, formData.discount_amount, discountMode, discountPercent, quotationType, selectedTaxes, isLabourEnabled, isMaterialEnabled]);
 
   // Customer Select Options
   const customerOptions: SearchableOption[] = useMemo(() => {
@@ -578,15 +736,22 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
   // Project Select Options
   const projectOptions: SearchableOption[] = useMemo(() => {
-    const filtered = formData.customer_id
-      ? projects.filter((p) => String(p.customer_id) === formData.customer_id || (formData.project_id && String(p.project_id) === formData.project_id))
-      : projects;
-    return filtered.map((p) => ({
+    let filtered = projects;
+    if (moduleFilter && moduleFilter !== 'all') {
+      filtered = filtered.filter((p: any) => {
+        const pMods = p.modules || (p.module_types ? p.module_types.split(',') : []);
+        return pMods.includes(moduleFilter);
+      });
+    }
+    if (formData.customer_id) {
+      filtered = filtered.filter((p) => String(p.customer_id) === formData.customer_id || (formData.project_id && String(p.project_id) === formData.project_id));
+    }
+    return filtered.map((p: any) => ({
       value: String(p.project_id),
       label: `${p.project_name} (${p.project_code || 'PROJ'})`,
-      subLabel: p.project_type_name ? `Type: ${p.project_type_name}` : undefined,
+      subLabel: p.project_type_name ? `Type: ${p.project_type_name} • Modules: ${(p.modules || (p.module_types ? p.module_types.split(',') : [])).join(', ')}` : undefined,
     }));
-  }, [projects, formData.customer_id, formData.project_id]);
+  }, [projects, formData.customer_id, formData.project_id, moduleFilter]);
 
   // Quick Customer Submit
   const handleQuickCustomerSubmit = async (e: React.FormEvent) => {
@@ -639,10 +804,265 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     }
   };
 
+  // Selected Format Template Object
+  const selectedFormatTemplate = useMemo(() => {
+    if (!formatTemplateId) return null;
+    return formatTemplates.find((ft) => String(ft.id) === String(formatTemplateId)) || null;
+  }, [formatTemplates, formatTemplateId]);
+
+  // Reusable function to auto-fetch & apply selected template's Scope Items, Payment Slabs, and Terms
+  const applyFormatTemplate = useCallback((tplId: string, templateList: any[] = formatTemplates, force: boolean = false) => {
+    if (!tplId) return;
+    const matched = templateList.find((ft) => String(ft.id) === String(tplId));
+    if (!matched) return;
+
+    // 1. Project Type
+    if (matched.project_type_id && (!formData.project_type_id || force)) {
+      setFormData((prev) => ({ ...prev, project_type_id: String(matched.project_type_id) }));
+      if (errors.project_type_id) setErrors((prev) => ({ ...prev, project_type_id: '' }));
+    }
+
+    // 2. Discipline Scope & Work Items (Auto-fetch from template)
+    let ps = matched.page_settings;
+    if (typeof ps === 'string') {
+      try { ps = JSON.parse(ps); } catch (e) { ps = null; }
+    }
+    const discItems = ps?.disciplineItems || ps?.discipline_items;
+    if (Array.isArray(discItems) && discItems.length > 0) {
+      const hasRealWork = wbsItems.some(
+        (it) => (it.item_name && it.item_name.trim().length > 0) || Number(it.rate || 0) > 0 || Number(it.amount || 0) > 0
+      );
+      if (!hasRealWork || force) {
+        const importedItems: QuotationWbsItem[] = discItems
+          .filter((di: any) => di.is_included !== false)
+          .map((di: any, idx: number) => ({
+            id: `disc_tpl_${Date.now()}_${idx}`,
+            discipline_name: di.discipline_name || 'General Discipline',
+            item_name: di.item_name || di.description || 'Scope Item',
+            description: di.description || '',
+            unit: di.unit || 'Lot',
+            quantity: Number(di.quantity || 1),
+            rate: Number(di.rate || 0),
+            amount: Number(di.amount || ((Number(di.quantity || 1)) * (Number(di.rate || 0))) || 0),
+            start_date: formData.quotation_date || todayStr,
+            end_date: '',
+            labours: [],
+            materials: [],
+            contractors: [],
+            equipment: [],
+            other_expenses: [],
+          }));
+        setWbsItems(importedItems);
+      }
+    }
+
+    // 3. Payment Slabs & Milestones Schedule (Auto-fetch from template)
+    let rawSlabs = matched.payment_cycle_config;
+    if (typeof rawSlabs === 'string') {
+      try { rawSlabs = JSON.parse(rawSlabs); } catch (e) { rawSlabs = []; }
+    }
+    const showSlabs = matched.show_payment_slabs !== 0 && matched.show_payment_slabs !== false;
+    if (showSlabs && Array.isArray(rawSlabs) && rawSlabs.length > 0) {
+      setPaymentSlabs(
+        rawSlabs.map((s: any, idx: number) => ({
+          id: s.id || `ps_${idx + 1}`,
+          slab_name: s.slab_name || `Milestone ${idx + 1}`,
+          description: s.description || s.milestone_name || '',
+          type: s.percentage != null ? 'percentage' : 'fixed',
+          percentage: Number(s.percentage || 0),
+          fixed_amount: Number(s.fixed_amount || 0),
+          calculated_amount: 0,
+        }))
+      );
+    }
+
+    // 4. Terms & Conditions (Auto-fetch from template)
+    let rawTerms = matched.default_terms;
+    if (typeof rawTerms === 'string') {
+      try { rawTerms = JSON.parse(rawTerms); } catch (e) { rawTerms = []; }
+    }
+    const showTerms = matched.show_terms_conditions !== 0 && matched.show_terms_conditions !== false;
+    let secConfig = matched.sections_config;
+    if (typeof secConfig === 'string') {
+      try { secConfig = JSON.parse(secConfig); } catch (e) { secConfig = null; }
+    }
+    let secTermsVisible = true;
+    if (Array.isArray(secConfig)) {
+      const termsSec = secConfig.find((s: any) => s.type === 'terms_conditions');
+      if (termsSec && termsSec.visible === false) {
+        secTermsVisible = false;
+      }
+    }
+
+    if (showTerms && secTermsVisible && Array.isArray(rawTerms) && rawTerms.length > 0) {
+      setTermsSnapshots(
+        rawTerms.map((t: any, idx: number) => ({
+          title: t.title || `Clause ${idx + 1}`,
+          description: t.description || '',
+          sort_order: idx + 1,
+          is_mandatory: false,
+        }))
+      );
+    } else {
+      // If terms are not available / disabled in this template, clear them out!
+      setTermsSnapshots([]);
+    }
+  }, [formatTemplates, formData.project_type_id, formData.quotation_date, todayStr, wbsItems, errors.project_type_id]);
+
+  // Determine if Terms & Conditions are available in the selected template
+  const isTermsSectionVisible = useMemo(() => {
+    // If no format template is selected, standard terms section is available
+    if (!formatTemplateId) return true;
+    if (!selectedFormatTemplate) return false;
+
+    // Check show_terms_conditions flag
+    if (selectedFormatTemplate.show_terms_conditions === 0 || selectedFormatTemplate.show_terms_conditions === false) {
+      return false;
+    }
+
+    // Check sections_config if present
+    let secConfig = selectedFormatTemplate.sections_config;
+    if (typeof secConfig === 'string') {
+      try { secConfig = JSON.parse(secConfig); } catch (e) { secConfig = null; }
+    }
+    if (Array.isArray(secConfig)) {
+      const termsSec = secConfig.find((s: any) => s.type === 'terms_conditions');
+      if (termsSec && termsSec.visible === false) {
+        return false;
+      }
+    }
+
+    // Check default_terms
+    let rawTerms = selectedFormatTemplate.default_terms;
+    if (typeof rawTerms === 'string') {
+      try { rawTerms = JSON.parse(rawTerms); } catch (e) { rawTerms = []; }
+    }
+    return Boolean(Array.isArray(rawTerms) && rawTerms.length > 0);
+  }, [formatTemplateId, selectedFormatTemplate]);
+
+  // Determine if Payment Slabs are visible in the selected template
+  const isPaymentSlabsSectionVisible = useMemo(() => {
+    if (quotationType !== 'discipline' && quotationType !== 'combined') return false;
+    if (!formatTemplateId) return true;
+    if (!selectedFormatTemplate) return true;
+    if (selectedFormatTemplate.show_payment_slabs === 0 || selectedFormatTemplate.show_payment_slabs === false) {
+      return false;
+    }
+    let secConfig = selectedFormatTemplate.sections_config;
+    if (typeof secConfig === 'string') {
+      try { secConfig = JSON.parse(secConfig); } catch (e) { secConfig = null; }
+    }
+    if (Array.isArray(secConfig)) {
+      const slabsSec = secConfig.find((s: any) => s.type === 'payment_milestones');
+      if (slabsSec && slabsSec.visible === false) {
+        return false;
+      }
+    }
+    return true;
+  }, [quotationType, formatTemplateId, selectedFormatTemplate]);
+
+  // When customer changes, load mapped quotation format template (Discipline only)
+  useEffect(() => {
+    if (formData.customer_id && (quotationType === 'discipline' || quotationType === 'combined')) {
+      apiRequest<any>(`/quotation-format-templates/customer/${formData.customer_id}?module_context=discipline`)
+        .then((res) => {
+          if (res.success && res.data && res.data.length > 0) {
+            const mappedTpl = res.data[0];
+            const tplId = String(mappedTpl.id);
+            setFormatTemplateId(tplId);
+            applyFormatTemplate(tplId, res.data, false);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [formData.customer_id, quotationType, applyFormatTemplate]);
+
+  const handleAddDisciplineItem = () => {
+    const newItem: QuotationWbsItem = {
+      id: `disc_item_${Date.now()}_${Math.random()}`,
+      discipline_name: 'Flooring',
+      item_name: '',
+      description: '',
+      unit: 'Sq. Ft.',
+      quantity: 1,
+      rate: 0,
+      amount: 0,
+      start_date: formData.quotation_date || todayStr,
+      end_date: '',
+      labours: [],
+      materials: [],
+      contractors: [],
+      equipment: [],
+      other_expenses: [],
+    };
+    setWbsItems((prev) => [...prev, newItem]);
+  };
+
+  const handleAddSlab = () => {
+    setPaymentSlabs((prev) => [
+      ...prev,
+      {
+        id: `slab_${Date.now()}`,
+        slab_name: `Milestone ${prev.length + 1}`,
+        description: 'Progress milestone payment',
+        type: 'percentage',
+        percentage: 0,
+        fixed_amount: 0,
+        calculated_amount: 0,
+      },
+    ]);
+  };
+
+  const handleRemoveSlab = (id: string) => {
+    setPaymentSlabs((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  const handleUpdateSlab = (id: string, updates: Partial<{ slab_name: string; description: string; type: 'percentage' | 'fixed'; percentage: number; fixed_amount: number; calculated_amount: number }>) => {
+    setPaymentSlabs((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...updates };
+        if (next.type === 'percentage') {
+          next.calculated_amount = Math.round(((calculations.grandTotal * Number(next.percentage || 0)) / 100) * 100) / 100;
+        } else {
+          next.calculated_amount = Number(next.fixed_amount || 0);
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleLoadStandardSlabs = () => {
+    setPaymentSlabs([
+      { id: `slab_${Date.now()}_1`, slab_name: 'Advance', description: 'Advance payment upon signing', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: Math.round(((calculations.grandTotal * 20) / 100) * 100) / 100 },
+      { id: `slab_${Date.now()}_2`, slab_name: 'Booking', description: 'Booking & mobilization payment', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: Math.round(((calculations.grandTotal * 20) / 100) * 100) / 100 },
+      { id: `slab_${Date.now()}_3`, slab_name: 'Work Progress', description: 'During execution milestones', type: 'percentage', percentage: 30, fixed_amount: 0, calculated_amount: Math.round(((calculations.grandTotal * 30) / 100) * 100) / 100 },
+      { id: `slab_${Date.now()}_4`, slab_name: 'Completion', description: 'Completion payment', type: 'percentage', percentage: 20, fixed_amount: 0, calculated_amount: Math.round(((calculations.grandTotal * 20) / 100) * 100) / 100 },
+      { id: `slab_${Date.now()}_5`, slab_name: 'Final', description: 'Final handover payment', type: 'percentage', percentage: 10, fixed_amount: 0, calculated_amount: Math.round(((calculations.grandTotal * 10) / 100) * 100) / 100 },
+    ]);
+  };
+
   const { confirm } = useConfirm();
 
   const handleProjectTypeChange = async (newTypeId: string) => {
-    if (selectedWbsTemplateIds.length > 0 || wbsItems.length > 0) {
+    // 1. In Discipline mode, discipline scope items DO NOT depend on project type WBS trees.
+    // They are independent scope line items and payment slabs. Never wipe them out!
+    if (quotationType === 'discipline') {
+      setFormData((prev) => ({ ...prev, project_type_id: newTypeId }));
+      if (errors.project_type_id) setErrors((prev) => ({ ...prev, project_type_id: '' }));
+      return;
+    }
+
+    // 2. If project_type_id was not previously selected (initial selection):
+    // Never show warning or reset items!
+    if (!formData.project_type_id) {
+      setFormData((prev) => ({ ...prev, project_type_id: newTypeId }));
+      if (errors.project_type_id) setErrors((prev) => ({ ...prev, project_type_id: '' }));
+      return;
+    }
+
+    // 3. If actually changing an already selected project type and WBS templates were selected:
+    if (formData.project_type_id !== newTypeId && selectedWbsTemplateIds.length > 0) {
       const isConfirmed = await confirm({
         title: 'Change Project Type',
         message: 'Changing the Project Type will reset your selected WBS Templates and tasks. Are you sure?',
@@ -1227,7 +1647,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       newErrors.new_project_name = 'Please enter a name for the new project';
     }
 
-    if (!formData.project_type_id) {
+    if (!formData.project_type_id && quotationType !== 'discipline') {
       newErrors.project_type_id = 'Please select a Project Type';
     }
 
@@ -1311,8 +1731,16 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         const totalEquipmentAmount = (item.equipment || []).reduce((sum, eq) => sum + Number(eq.amount || (Number(eq.usage_duration || 1) * Number(eq.rate || 0))), 0);
         const totalOtherAmount = (item.other_expenses || []).reduce((sum, oth) => sum + Number(oth.amount || (Number(oth.quantity || 1) * Number(oth.rate || 0))), 0);
 
-        const totalWbsAmount = totalLabourAmount + totalMaterialAmount + totalContractorAmount + totalEquipmentAmount + totalOtherAmount;
-        const wbsType = (item.labours && item.labours.length > 0 && item.materials && item.materials.length > 0) ? 'both' : (item.materials && item.materials.length > 0 ? 'material' : 'labour');
+        const subcosts = totalLabourAmount + totalMaterialAmount + totalContractorAmount + totalEquipmentAmount + totalOtherAmount;
+        const totalWbsAmount = subcosts > 0
+          ? subcosts
+          : Number(item.amount || (Number(item.quantity || 1) * Number(item.rate || 0)));
+
+        const wbsType = (item.labours && item.labours.length > 0 && item.materials && item.materials.length > 0)
+          ? 'both'
+          : (item.materials && item.materials.length > 0
+              ? 'material'
+              : (item.labours && item.labours.length > 0 ? 'labour' : 'discipline'));
 
         disciplinesPayload.push({
           wbs_id: item.wbs_id || null,
@@ -1322,16 +1750,18 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           start_date: item.start_date || null,
           end_date: item.end_date || null,
           wbs_type: wbsType,
-          quantity: 1,
-          rate: totalWbsAmount,
+          quantity: item.quantity !== undefined ? Number(item.quantity) : 1,
+          rate: Number(item.rate || totalWbsAmount),
           amount: totalWbsAmount,
+          unit: item.unit || 'Nos',
+          module_type: wbsType === 'discipline' ? 'discipline' : (wbsType === 'material' ? 'materials' : 'labour'),
           labour_hours: totalLabourHours,
           labour_rate: avgLabourRate,
           labour_cost: totalLabourAmount,
           material_quantity: totalMaterialQty,
           material_rate: avgMaterialRate,
           material_cost: totalMaterialAmount,
-          description: null,
+          description: item.item_name ? (item.description ? `${item.item_name} - ${item.description}` : item.item_name) : (item.description || null),
           labours: item.labours || [],
           materials: item.materials || [],
           contractors: item.contractors || [],
@@ -1340,12 +1770,35 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         });
       });
 
+      if (quotationType === 'discipline' && paymentSlabs.length > 0) {
+        const totalPct = paymentSlabs.reduce((sum, s) => sum + (s.type === 'percentage' ? Number(s.percentage || 0) : 0), 0);
+        if (Math.abs(totalPct - 100) > 0.05) {
+          showError(`Payment slab percentages must sum to exactly 100%. Current sum: ${totalPct}%`);
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const payload = {
         quotation_code: formData.quotation_code.trim() || undefined,
         customer_id: Number(formData.customer_id),
         project_id: projectMode === 'existing' && formData.project_id ? Number(formData.project_id) : null,
         new_project_name: projectMode === 'new' ? formData.new_project_name.trim() : null,
         project_type_id: Number(formData.project_type_id),
+        quotation_type: quotationType,
+        format_template_id: (quotationType === 'labour' || quotationType === 'materials') ? null : (formatTemplateId ? Number(formatTemplateId) : null),
+        discipline_item_template_id: null,
+        payment_slabs: (quotationType === 'discipline' || quotationType === 'combined')
+          ? paymentSlabs.map((s, idx) => ({
+              slab_name: s.slab_name,
+              description: s.description,
+              percentage: s.type === 'percentage' ? Number(s.percentage) : null,
+              fixed_amount: s.type === 'fixed' ? Number(s.fixed_amount) : null,
+              calculated_amount: s.calculated_amount,
+              sort_order: idx + 1,
+              module_type: 'discipline',
+            }))
+          : [],
         currency_id: Number(formData.currency_id || selectedCurrency.currency_id),
         exchange_rate: Number(formData.exchange_rate || 1),
         quotation_date: formData.quotation_date,
@@ -1497,6 +1950,102 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         </div>
       </div>
 
+      {/* ── 4-STEP WIZARD PROGRESS TRACK ──────────────────────────────── */}
+      <div
+        className="glass-card"
+        style={{
+          padding: '0.75rem 1.25rem',
+          marginBottom: '1.5rem',
+          borderRadius: '12px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+          background: 'var(--bg-card)',
+          border: '1px solid var(--border-color)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {[
+            { step: 1, label: '1. Client & Project', icon: Building2 },
+            { step: 2, label: `2. Scope & BOQ (${wbsItems.length})`, icon: Layers },
+            ...(quotationType === 'discipline' ? [{ step: 3, label: `3. Milestones (${paymentSlabs.length})`, icon: Calendar }] : []),
+            { step: 4, label: '4. Terms & Review', icon: FileCheck },
+          ].map(({ step, label, icon: Icon }) => {
+            const isActive = activeStep === step;
+            const isCompleted = activeStep > step;
+            return (
+              <button
+                key={step}
+                type="button"
+                onClick={() => {
+                  setActiveStep(step);
+                  setShowAllSteps(false);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.5rem 0.85rem',
+                  borderRadius: '8px',
+                  border: isActive ? '1.5px solid #4f46e5' : '1px solid var(--border-color)',
+                  background: isActive
+                    ? 'rgba(79, 70, 229, 0.12)'
+                    : isCompleted
+                    ? 'rgba(16, 185, 129, 0.08)'
+                    : 'transparent',
+                  color: isActive ? '#4f46e5' : isCompleted ? '#10b981' : 'var(--text-secondary)',
+                  fontWeight: isActive ? 700 : 500,
+                  fontSize: '0.84rem',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <div
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    borderRadius: '50%',
+                    background: isActive ? '#4f46e5' : isCompleted ? '#10b981' : 'var(--border-color)',
+                    color: '#ffffff',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {isCompleted ? <Check size={12} /> : step}
+                </div>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* View All Sections Toggle */}
+        <button
+          type="button"
+          onClick={() => setShowAllSteps(!showAllSteps)}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            padding: '0.45rem 0.75rem',
+            borderRadius: '6px',
+            border: '1px solid var(--border-color)',
+            background: showAllSteps ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
+            color: showAllSteps ? '#4f46e5' : 'var(--text-secondary)',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          <span>{showAllSteps ? 'Switch to Step-by-Step' : 'Show All Sections'}</span>
+        </button>
+      </div>
+
       {/* ── RESPONSIVE MAIN CONTENT GRID ──────────────────────────────── */}
       <div
         style={{
@@ -1509,8 +2058,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
       >
         {/* ── LEFT COLUMN: MAIN FORM SECTIONS ────────────────────────── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {/* 1. CUSTOMER & PROJECT SECTION */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
+          
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {/* STEP 1: CLIENT & PROJECT SETUP (SECTIONS 1 & 2)                */}
+          {/* ═══════════════════════════════════════════════════════════════ */}
+          {(showAllSteps || activeStep === 1) && (
+            <>
+              {/* 1. CUSTOMER & PROJECT SECTION */}
+              <div className="glass-card" style={{ padding: '1.25rem' }}>
             <div
               style={{
                 display: 'flex',
@@ -1526,6 +2081,100 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             >
               <Building2 size={18} color="var(--accent-primary)" />
               <span>1. Customer & Project Details</span>
+            </div>
+
+            {/* Quotation Type & Scope Selector */}
+            <div style={{ marginBottom: '1.25rem', padding: '0.85rem', borderRadius: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span>Quotation Work Scope & Type:</span>
+                <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>Selected: <strong style={{ color: 'var(--accent-primary)', textTransform: 'uppercase' }}>{quotationType}</strong></span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {(() => {
+                  const selectedProj = formData.project_id ? projects.find(p => String(p.project_id) === formData.project_id) : null;
+                  const projAllowedModules: string[] = selectedProj?.modules || (selectedProj?.module_types ? selectedProj.module_types.split(',') : []);
+
+                  const allTypes = [
+                    ...(isLabourEnabled ? [{ id: 'labour', label: '1. Labour Quotation' }] : []),
+                    ...(isMaterialEnabled ? [{ id: 'materials', label: '2. Materials Quotation' }] : []),
+                    ...(isDisciplineEnabled ? [{ id: 'discipline', label: '3. Discipline Quotation' }] : []),
+                    ...(isEditMode && quotationType === 'combined' ? [{ id: 'combined', label: 'Combined (Legacy)' }] : []),
+                  ];
+
+                  return allTypes.filter((t) => {
+                    if (moduleFilter && moduleFilter !== 'all') {
+                      return t.id === moduleFilter;
+                    }
+                    if (projAllowedModules.length > 0) {
+                      if (t.id === 'combined') {
+                        return projAllowedModules.includes('labour') && projAllowedModules.includes('materials');
+                      }
+                      return projAllowedModules.includes(t.id);
+                    }
+                    return true;
+                  }).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectQuotationType(t.id as any);
+                      }}
+                      style={{
+                        padding: '0.45rem 0.9rem',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                        border: quotationType === t.id ? '2px solid var(--accent-primary)' : '1px solid var(--border-color)',
+                        background: quotationType === t.id ? 'var(--accent-primary)' : 'transparent',
+                        color: quotationType === t.id ? '#ffffff' : 'var(--text-secondary)',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ));
+                })()}
+              </div>
+
+              {/* Unified Discipline Quotation Template (Design & Commercial Layout) */}
+              {(quotationType === 'discipline' || quotationType === 'combined') && (
+                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed var(--border-color)' }}>
+                  <div>
+                    <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span>Discipline Quotation Template (Layout, Milestones & Terms)</span>
+                      {formatTemplateId && (
+                        <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: 500 }}>
+                          ✓ Template Active
+                        </span>
+                      )}
+                    </label>
+                    <select
+                      className="form-input"
+                      value={formatTemplateId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormatTemplateId(val);
+                        if (val) {
+                          applyFormatTemplate(val, formatTemplates, true);
+                          const matched = formatTemplates.find((ft) => String(ft.id) === val);
+                          if (matched) {
+                            showSuccess(`Applied Scope Items, Payment Slabs & Terms from "${matched.template_name}"`);
+                          }
+                        }
+                      }}
+                      style={{ fontSize: '0.82rem', width: '100%' }}
+                    >
+                      <option value="">-- Standard Corporate Format --</option>
+                      {formatTemplates.map((ft) => (
+                        <option key={ft.id} value={String(ft.id)}>
+                          {ft.template_name} {ft.project_type_name ? `[${ft.project_type_name}]` : ''} ({ft.layout_type?.toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div
@@ -1641,6 +2290,14 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                                 }
                                 if (pDetails.data.taxes && pDetails.data.taxes.length > 0) {
                                   setSelectedTaxIds(pDetails.data.taxes.map((t: any) => t.tax_id));
+                                }
+                                const pMods = pDetails.data.modules || sp.modules || (sp.module_types ? sp.module_types.split(',') : []);
+                                if (moduleFilter && moduleFilter !== 'all') {
+                                  if (quotationType !== moduleFilter) {
+                                    setQuotationType(moduleFilter as any);
+                                  }
+                                } else if (pMods.length > 0 && !pMods.includes(quotationType)) {
+                                  setQuotationType(pMods[0] as any);
                                 }
                               }
                             } catch (_e) {}
@@ -1805,6 +2462,27 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             </div>
           </div>
 
+          {/* Step 1 Next Navigation */}
+          {!showAllSteps && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.25rem' }}>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => setActiveStep(2)}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
+              >
+                <span>Next: Scope & Bill of Quantities →</span>
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/* STEP 2: DISCIPLINE SCOPE & BOQ                                 */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {(showAllSteps || activeStep === 2) && (
+        <>
           {/* Dynamic Project Costing Source Selector (Project → WBS → WBS Task → Costing Type → Costing Details → Quotation) */}
           {projectMode === 'existing' && formData.project_id && (
             <div
@@ -2095,74 +2773,293 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
             </div>
           )}
 
-          {/* 3. WBS TEMPLATE SELECTION */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.5rem',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                <Layers size={18} color="var(--purple)" />
-                <span>3. WBS Template Selection</span>
-              </div>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                {formData.project_type_id ? 'Templates matching selected Project Type' : 'Select Project Type to filter'}
-              </span>
-            </div>
+          {/* 3. WBS TEMPLATE SELECTION (Labour, Materials & Combined only) */}
+          {quotationType !== 'discipline' && (
+            <>
+              <div className="glass-card" style={{ padding: '1.25rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                    marginBottom: '1rem',
+                    paddingBottom: '0.5rem',
+                    borderBottom: '1px solid var(--border-color)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    <Layers size={18} color="var(--purple)" />
+                    <span>3. WBS Template Selection</span>
+                  </div>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {formData.project_type_id ? 'Templates matching selected Project Type' : 'Select Project Type to filter'}
+                  </span>
+                </div>
 
-            {availableWbsTemplates.length === 0 ? (
-              <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                No WBS Templates found for the selected Project Type. You can still add Custom WBS tasks below.
+                {availableWbsTemplates.length === 0 ? (
+                  <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                    No WBS Templates found for the selected Project Type. You can still add Custom WBS tasks below.
+                  </div>
+                ) : (
+                  <MultiSelectDropdown
+                    options={availableWbsTemplates.map(tpl => ({ value: tpl.template_id || tpl.id, label: tpl.template_name }))}
+                    selectedValues={selectedWbsTemplateIds}
+                    onChange={handleWbsTemplatesChange}
+                    placeholder="Select WBS Templates..."
+                  />
+                )}
               </div>
-            ) : (
-              <MultiSelectDropdown
-                options={availableWbsTemplates.map(tpl => ({ value: tpl.template_id || tpl.id, label: tpl.template_name }))}
-                selectedValues={selectedWbsTemplateIds}
-                onChange={handleWbsTemplatesChange}
-                placeholder="Select WBS Templates..."
-              />
-            )}
-          </div>
 
-
-          {/* Available WBS Selection (from templates) */}
-          {availableWbsNodes.length > 0 && (
-            <div className="glass-card" style={{ padding: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-                <Layers size={18} color="var(--info)" />
-                <span>Select Required WBS</span>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {availableWbsNodes.map(node => {
-                  const isSelected = wbsItems.some(i => i.wbs_id === node.id && i.wbs_template_id === node.template_id);
-                  return (
-                    <label key={`node_${node.template_id}_${node.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', background: isSelected ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-secondary)', border: isSelected ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => handleToggleWbsNode(node)}
-                        style={{ cursor: 'pointer', width: '16px', height: '16px' }}
-                      />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{node.wbs_name}</div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{node.template_name}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
+              {/* Available WBS Selection (from templates) */}
+              {availableWbsNodes.length > 0 && (
+                <div className="glass-card" style={{ padding: '1.25rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+                    <Layers size={18} color="var(--info)" />
+                    <span>Select Required WBS</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {availableWbsNodes.map(node => {
+                      const isSelected = wbsItems.some(i => i.wbs_id === node.id && i.wbs_template_id === node.template_id);
+                      return (
+                        <label key={`node_${node.template_id}_${node.id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.6rem 0.8rem', background: isSelected ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-secondary)', border: isSelected ? '1px solid var(--accent-primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleToggleWbsNode(node)}
+                            style={{ cursor: 'pointer', width: '16px', height: '16px' }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{node.wbs_name}</div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{node.template_name}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
-          {/* 4. WBS CONFIGURATION & LINE ITEMS */}
+          {/* 3. WORK SCOPE & CONFIGURATION */}
+          {quotationType === 'discipline' ? (
+            <div className="glass-card" style={{ padding: '1.25rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  marginBottom: '1rem',
+                  paddingBottom: '0.5rem',
+                  borderBottom: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <Layers size={18} color="var(--accent-primary)" />
+                  <span>3. Discipline Scope & Bill of Quantities (BOQ) ({wbsItems.length} items)</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {formatTemplateId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyFormatTemplate(formatTemplateId, formatTemplates, true);
+                        const matched = formatTemplates.find((ft) => String(ft.id) === formatTemplateId);
+                        showSuccess(`Applied scope items, payment milestones & terms from template "${matched?.template_name || 'selected template'}"`);
+                      }}
+                      style={{
+                        padding: '0.35rem 0.65rem',
+                        fontSize: '0.82rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--accent-primary)',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ⚡ Apply Template Scope
+                    </button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    onClick={handleAddDisciplineItem}
+                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <Plus size={14} /> Add Discipline Item
+                  </Button>
+                </div>
+              </div>
+
+                {errors.wbs && (
+                  <div
+                    style={{
+                      padding: '0.6rem 0.85rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'rgba(239, 68, 68, 0.12)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      color: 'var(--danger)',
+                      fontSize: '0.82rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                    }}
+                  >
+                    <AlertCircle size={15} /> {errors.wbs}
+                  </div>
+                )}
+
+                {wbsItems.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '2rem',
+                      textAlign: 'center',
+                      color: 'var(--text-muted)',
+                      border: '1px dashed var(--border-color)',
+                      borderRadius: 'var(--radius-md)',
+                    }}
+                  >
+                    <p>No discipline work items added yet.</p>
+                    <p style={{ fontSize: '0.8rem', marginTop: '0.3rem' }}>
+                      Click <strong>+ Add Discipline Item</strong> to add turnkey scope items. <em>(Note: If 0 items are added, the discipline section will be cleanly omitted from the printed quotation).</em>
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="wbs-details-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                      <thead>
+                        <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
+                          <th style={{ padding: '0.6rem', textAlign: 'center', width: '40px' }}>#</th>
+                          <th style={{ padding: '0.6rem', minWidth: '130px' }}>Discipline</th>
+                          <th style={{ padding: '0.6rem', minWidth: '160px' }}>Scope / Item Name</th>
+                          <th style={{ padding: '0.6rem', minWidth: '180px' }}>Specifications / Description</th>
+                          <th style={{ padding: '0.6rem', width: '120px' }}>Unit</th>
+                          <th style={{ padding: '0.6rem', width: '90px', textAlign: 'right' }}>Qty</th>
+                          <th style={{ padding: '0.6rem', width: '110px', textAlign: 'right' }}>Rate ({selectedCurrency.symbol})</th>
+                          <th style={{ padding: '0.6rem', width: '120px', textAlign: 'right' }}>Amount ({selectedCurrency.symbol})</th>
+                          <th style={{ padding: '0.6rem', width: '50px', textAlign: 'center' }}></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {wbsItems.map((item, idx) => {
+                          const lineAmount = (Number(item.quantity || 0) * Number(item.rate || 0));
+                          return (
+                            <tr key={item.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                              <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
+                              <td>
+                                <input
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
+                                  value={item.discipline_name}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { discipline_name: e.target.value })}
+                                  placeholder="e.g. Flooring"
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
+                                  value={item.item_name || ''}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
+                                  placeholder="e.g. Tile Laying Work"
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
+                                  value={item.description || ''}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { description: e.target.value })}
+                                  placeholder="e.g. 600x600mm vitrified tiles"
+                                />
+                              </td>
+                              <td>
+                                <select
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
+                                  value={item.unit || 'Sq. Ft.'}
+                                  onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
+                                >
+                                  {configurableUnits.map((u) => (
+                                    <option key={u} value={u}>{u}</option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
+                                  value={item.quantity !== undefined ? item.quantity : 1}
+                                  onChange={(e) => {
+                                    const q = parseFloat(e.target.value) || 0;
+                                    const r = Number(item.rate || 0);
+                                    handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
+                                  }}
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  className="form-input"
+                                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
+                                  value={item.rate !== undefined ? item.rate : 0}
+                                  onChange={(e) => {
+                                    const r = parseFloat(e.target.value) || 0;
+                                    const q = Number(item.quantity !== undefined ? item.quantity : 1);
+                                    handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
+                                  }}
+                                />
+                              </td>
+                              <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', fontSize: '0.88rem' }}>
+                                {lineAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveWbsItem(item.id)}
+                                  style={{
+                                    padding: '0.25rem',
+                                    background: 'transparent',
+                                    border: 'none',
+                                    color: 'var(--danger)',
+                                    cursor: 'pointer',
+                                  }}
+                                  title="Remove Item"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
+                          <td colSpan={7} style={{ padding: '0.75rem', textAlign: 'right' }}>Discipline Net Subtotal:</td>
+                          <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem' }}>
+                            {selectedCurrency.symbol} {calculations.disciplineSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td></td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : (
           <div className="glass-card" style={{ padding: '1.25rem' }}>
             <div
               style={{
@@ -2364,6 +3261,70 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                       />
                     </div>
 
+                    {/* Discipline Item Scope, Unit & Rate Row */}
+                    {quotationType === 'combined' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.6rem', background: 'var(--bg-card)', padding: '0.6rem 0.8rem', borderRadius: '6px', marginBottom: '0.85rem', border: '1px solid var(--border-color)' }}>
+                      <div>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Item / Scope Name</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
+                          value={item.item_name || ''}
+                          onChange={(e) => handleUpdateWbsItem(item.id, { item_name: e.target.value })}
+                          placeholder="e.g. Floor Tiles, Internal Paint"
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem' }}
+                          value={item.unit || 'Nos'}
+                          onChange={(e) => handleUpdateWbsItem(item.id, { unit: e.target.value })}
+                          placeholder="Nos, Sq.Mtr, R.Mtr"
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="form-input"
+                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
+                          value={item.quantity !== undefined ? item.quantity : 1}
+                          onChange={(e) => {
+                            const q = parseFloat(e.target.value) || 0;
+                            const r = Number(item.rate || 0);
+                            handleUpdateWbsItem(item.id, { quantity: q, amount: q * r });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate / Unit</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          className="form-input"
+                          style={{ fontSize: '0.82rem', padding: '0.3rem 0.5rem', textAlign: 'right' }}
+                          value={item.rate !== undefined ? item.rate : 0}
+                          onChange={(e) => {
+                            const r = parseFloat(e.target.value) || 0;
+                            const q = Number(item.quantity || 1);
+                            handleUpdateWbsItem(item.id, { rate: r, amount: q * r });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline Line Total</label>
+                        <div style={{ fontSize: '0.88rem', fontWeight: 700, padding: '0.35rem 0', color: 'var(--accent-primary)', textAlign: 'right' }}>
+                          {selectedCurrency.symbol} {((Number(item.quantity || 1) * Number(item.rate || 0))).toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                    )}
+
                     {/* Optional Labour & Material Sub-sections */}
                     <div
                       style={{
@@ -2404,6 +3365,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                       `}</style>
 
                       {/* Labour Section */}
+                      {(quotationType === 'labour' || quotationType === 'combined') && (
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--warning)' }}>
@@ -2521,8 +3483,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                           </div>
                         )}
                       </div>
+                      )}
 
                       {/* Material Section */}
+                      {(quotationType === 'materials' || quotationType === 'combined') && (
                       <div style={{ paddingTop: '0.75rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--info)' }}>
@@ -2748,9 +3712,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                           </div>
                         )}
                       </div>
+                      )}
 
                       {/* Contractor Section */}
-                      {((item.contractors?.length || 0) > 0) && (
+                      {(quotationType === 'combined' && ((item.contractors?.length || 0) > 0)) && (
                         <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
@@ -2837,7 +3802,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                       )}
 
                       {/* Equipment Section */}
-                      {((item.equipment?.length || 0) > 0) && (
+                      {((quotationType === 'materials' || quotationType === 'combined') && ((item.equipment?.length || 0) > 0)) && (
                         <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#b45309' }}>
@@ -2924,7 +3889,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                       )}
 
                       {/* Other Expenses Section */}
-                      {((item.other_expenses?.length || 0) > 0) && (
+                      {(quotationType === 'combined' && ((item.other_expenses?.length || 0) > 0)) && (
                         <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#10b981' }}>
@@ -3080,8 +4045,228 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               </div>
             )}
           </div>
+          )}
 
-          {/* 5. TERMS & CONDITIONS */}
+          {/* Step 2 Navigation Footer */}
+          {!showAllSteps && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setActiveStep(1)}
+                style={{ fontWeight: 600 }}
+              >
+                ← Back to Client Setup
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 4)}
+                style={{ fontWeight: 700 }}
+              >
+                {quotationType === 'discipline' ? 'Next: Payment Milestones Schedule →' : 'Next: Terms & Conditions →'}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/* STEP 3: PAYMENT MILESTONES SCHEDULE (Discipline Turnkey)       */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {quotationType === 'discipline' && (showAllSteps || activeStep === 3) && (
+        <>
+          {isPaymentSlabsSectionVisible && (
+            <div className="glass-card" style={{ padding: '1.25rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  marginBottom: '1rem',
+                  paddingBottom: '0.5rem',
+                  borderBottom: '1px solid var(--border-color)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  <Calendar size={18} color="var(--accent-primary)" />
+                  <span>4. Payment Slabs & Milestones Schedule ({paymentSlabs.length} milestones)</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Button
+                    variant="outline"
+                    onClick={handleLoadStandardSlabs}
+                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem' }}
+                  >
+                    Reset 5 Standard Slabs
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={handleAddSlab}
+                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <Plus size={14} /> Add Milestone
+                  </Button>
+                </div>
+              </div>
+
+              {/* Visual Percentage Allocation Progress Bar */}
+              {(() => {
+                const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
+                const is100 = Math.abs(totalPct - 100) < 0.05;
+                return (
+                  <div style={{ marginBottom: '1rem', padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', fontSize: '0.8rem', fontWeight: 600 }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Milestone Allocation: <strong>{totalPct.toFixed(1)}% / 100%</strong></span>
+                      <span style={{ color: is100 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
+                        {is100 ? '✓ Balanced (100%)' : `⚠ ${totalPct < 100 ? `${(100 - totalPct).toFixed(1)}% Remaining` : `${(totalPct - 100).toFixed(1)}% Over-allocated`}`}
+                      </span>
+                    </div>
+                    <div style={{ width: '100%', height: '8px', borderRadius: '4px', background: 'rgba(100, 116, 139, 0.2)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${Math.min(100, totalPct)}%`,
+                          height: '100%',
+                          background: is100 ? '#10b981' : totalPct > 100 ? '#ef4444' : '#4f46e5',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="wbs-details-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-secondary)', borderBottom: '2px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.6rem', textAlign: 'center', width: '40px' }}>#</th>
+                      <th style={{ padding: '0.6rem', minWidth: '150px' }}>Milestone / Stage Name</th>
+                      <th style={{ padding: '0.6rem', minWidth: '220px' }}>Trigger / Milestone Description</th>
+                      <th style={{ padding: '0.6rem', width: '110px', textAlign: 'right' }}>% Share</th>
+                      <th style={{ padding: '0.6rem', width: '140px', textAlign: 'right' }}>Calculated Amount ({selectedCurrency.symbol})</th>
+                      <th style={{ padding: '0.6rem', width: '50px', textAlign: 'center' }}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paymentSlabs.map((slab, idx) => {
+                      const slabAmt = Math.round(((calculations.grandTotal * Number(slab.percentage || 0)) / 100) * 100) / 100;
+                      return (
+                        <tr key={slab.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-muted)' }}>{idx + 1}</td>
+                          <td>
+                            <input
+                              className="form-input"
+                              style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', fontWeight: 600 }}
+                              value={slab.slab_name}
+                              onChange={(e) => handleUpdateSlab(slab.id, { slab_name: e.target.value })}
+                              placeholder="e.g. Booking Advance"
+                            />
+                          </td>
+                          <td>
+                            <input
+                              className="form-input"
+                              style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem' }}
+                              value={slab.description || ''}
+                              onChange={(e) => handleUpdateSlab(slab.id, { description: e.target.value })}
+                              placeholder="e.g. Payable upon agreement signing"
+                            />
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="100"
+                                className="form-input"
+                                style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', textAlign: 'right' }}
+                                value={slab.percentage}
+                                onChange={(e) => handleUpdateSlab(slab.id, { percentage: parseFloat(e.target.value) || 0 })}
+                              />
+                              <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>%</span>
+                            </div>
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
+                            {slabAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSlab(slab.id)}
+                              style={{
+                                padding: '0.25rem',
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'var(--danger)',
+                                cursor: 'pointer',
+                              }}
+                              title="Remove Milestone"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    {(() => {
+                      const totalPct = paymentSlabs.reduce((sum, s) => sum + Number(s.percentage || 0), 0);
+                      const totalSlabAmt = paymentSlabs.reduce((sum, s) => sum + Math.round(((calculations.grandTotal * Number(s.percentage || 0)) / 100) * 100) / 100, 0);
+                      const is100 = Math.abs(totalPct - 100) < 0.05;
+                      return (
+                        <tr style={{ background: 'var(--bg-secondary)', fontWeight: 700, borderTop: '2px solid var(--border-color)' }}>
+                          <td colSpan={3} style={{ padding: '0.75rem', textAlign: 'right' }}>Total Payment Schedule:</td>
+                          <td style={{ padding: '0.75rem', textAlign: 'right', color: is100 ? 'var(--success)' : 'var(--danger)' }}>
+                            {totalPct.toFixed(1)}% {is100 ? '✓' : '(Must be 100%)'}
+                          </td>
+                          <td style={{ padding: '0.75rem', textAlign: 'right', color: 'var(--accent-primary)', fontSize: '1rem' }}>
+                            {selectedCurrency.symbol} {totalSlabAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td></td>
+                        </tr>
+                      );
+                    })()}
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3 Navigation Footer */}
+          {!showAllSteps && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setActiveStep(2)}
+                style={{ fontWeight: 600 }}
+              >
+                ← Back to Scope & BOQ
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => setActiveStep(4)}
+                style={{ fontWeight: 700 }}
+              >
+                Next: Terms & Supporting Documents →
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {/* STEP 4: TERMS & CONDITIONS & SUPPORTING DOCUMENTS              */}
+      {/* ═══════════════════════════════════════════════════════════════ */}
+      {(showAllSteps || activeStep === 4) && (
+        <>
+          {/* 5. TERMS & CONDITIONS (Only shown if terms are available in selected template) */}
+          {isTermsSectionVisible && (
           <div className="glass-card" style={{ padding: '1.25rem' }}>
             <div
               style={{
@@ -3175,6 +4360,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               </div>
             )}
           </div>
+          )}
 
           {/* 6. DOCUMENTS & ATTACHMENTS */}
           <div className="glass-card" style={{ padding: '1.25rem' }}>
@@ -3285,10 +4471,35 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
               </div>
             )}
           </div>
+
+          {/* Step 4 Navigation Footer */}
+          {!showAllSteps && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.75rem' }}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setActiveStep(quotationType === 'discipline' ? 3 : 2)}
+                style={{ fontWeight: 600 }}
+              >
+                ← Back to {quotationType === 'discipline' ? 'Payment Milestones' : 'Scope & BOQ'}
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => handleSubmit('pending_approval')}
+                disabled={isSubmitting}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 700 }}
+              >
+                <Send size={16} /> {isEditMode ? 'Update & Submit' : 'Save & Submit'}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
         </div>
 
         {/* ── RIGHT COLUMN: STICKY FINANCIAL SUMMARY ───────────────────── */}
-        <div style={{ position: 'sticky', top: '1.5rem' }}>
+        <div style={{ position: 'sticky', top: '1.5rem', maxHeight: 'calc(100vh - 3rem)', overflowY: 'auto' }}>
           <div className="glass-card" style={{ padding: '1.25rem' }}>
             <div
               style={{
@@ -3369,15 +4580,73 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                 </span>
               </div>
 
-              {/* Discount Input */}
+              {/* Discount Input (Fixed or Percentage) */}
               <div style={{ paddingTop: '0.4rem' }}>
-                <FormInput
-                  label={`Discount (${selectedCurrency.symbol})`}
-                  type="number"
-                  placeholder="0.00"
-                  value={formData.discount_amount}
-                  onChange={(e) => setFormData({ ...formData, discount_amount: e.target.value })}
-                />
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.3rem' }}>
+                  <label className="form-label" style={{ margin: 0, fontSize: '0.8rem', fontWeight: 600 }}>Discount:</label>
+                  <div style={{ display: 'flex', gap: '0.2rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('fixed')}
+                      style={{
+                        padding: '0.15rem 0.4rem',
+                        fontSize: '0.72rem',
+                        borderRadius: '4px',
+                        border: '1px solid var(--border-color)',
+                        background: discountMode === 'fixed' ? 'var(--accent-primary)' : 'transparent',
+                        color: discountMode === 'fixed' ? '#ffffff' : 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {selectedCurrency.symbol} Fixed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountMode('percentage')}
+                      style={{
+                        padding: '0.15rem 0.4rem',
+                        fontSize: '0.72rem',
+                        borderRadius: '4px',
+                        border: '1px solid var(--border-color)',
+                        background: discountMode === 'percentage' ? 'var(--accent-primary)' : 'transparent',
+                        color: discountMode === 'percentage' ? '#ffffff' : 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        fontWeight: 600,
+                      }}
+                    >
+                      % Percent
+                    </button>
+                  </div>
+                </div>
+                {discountMode === 'percentage' ? (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    className="form-input"
+                    placeholder="0.00 %"
+                    value={discountPercent}
+                    onChange={(e) => setDiscountPercent(e.target.value)}
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="form-input"
+                    placeholder="0.00"
+                    value={formData.discount_amount}
+                    onChange={(e) => setFormData({ ...formData, discount_amount: e.target.value })}
+                  />
+                )}
+                {calculations.discountAmount > 0 && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Post-discount Taxable:</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{selectedCurrency.symbol} {calculations.taxableAmount.toFixed(2)}</strong>
+                  </div>
+                )}
               </div>
 
               {/* Tax Master Multi-Selection */}

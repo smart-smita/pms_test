@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
 
 interface PlanningHeaderProps {
   planning: any;
@@ -32,6 +34,7 @@ interface PlanningHeaderProps {
   onApprove: () => void;
   onReject: () => void;
   onOpenDiffModal: () => void;
+  onSyncSlabs?: () => void;
   isSaving: boolean;
   isAdminOrManager: boolean;
 }
@@ -48,24 +51,47 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
   onApprove,
   onReject,
   onOpenDiffModal,
+  onSyncSlabs,
   isSaving,
   isAdminOrManager,
 }) => {
   const hasQuotationChanges = planning.quotation_changes?.has_changes;
   const diffCount = planning.quotation_changes?.diffs?.length || 0;
 
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
-    { id: 'wbs', label: 'WBS Planning', icon: <Layers size={15} /> },
-    { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
-    { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
-    { id: 'labour', label: 'Labour', icon: <Briefcase size={15} /> },
-    { id: 'materials', label: 'Materials', icon: <Layers size={15} /> },
-    { id: 'terms', label: 'Terms & Conditions', icon: <FileText size={15} /> },
-    { id: 'calendar', label: 'Calendar Rules', icon: <Calendar size={15} /> },
-    { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
-    { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
-  ];
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+
+  const isDisciplineOnly =
+    planning.quotation_type === 'discipline' ||
+    planning.module_type === 'discipline' ||
+    moduleFilter === 'discipline' ||
+    clientModuleConfiguration === 'discipline_only';
+
+  const tabs = isDisciplineOnly
+    ? [
+        { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
+        { id: 'wbs', label: 'Discipline Planning', icon: <Layers size={15} /> },
+        { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
+        { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
+        { id: 'slabs', label: 'Payment Slabs & Milestones', icon: <DollarSign size={15} /> },
+        { id: 'terms', label: 'Terms & Conditions', icon: <FileText size={15} /> },
+        { id: 'calendar', label: 'Calendar Rules', icon: <Calendar size={15} /> },
+        { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
+        { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
+      ]
+    : [
+        { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
+        { id: 'wbs', label: 'Discipline Planning', icon: <Layers size={15} /> },
+        { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
+        { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
+        { id: 'labour', label: 'Labour', icon: <Briefcase size={15} /> },
+        { id: 'materials', label: 'Materials', icon: <Layers size={15} /> },
+        { id: 'slabs', label: 'Payment Slabs & Milestones', icon: <DollarSign size={15} /> },
+        { id: 'terms', label: 'Terms & Conditions', icon: <FileText size={15} /> },
+        { id: 'calendar', label: 'Calendar Rules', icon: <Calendar size={15} /> },
+        { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
+        { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
+      ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -188,12 +214,36 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                     ({planning.total_duration || 0} Working Days)
                   </span>
                 </div>
-                <div>
-                  <strong style={{ color: 'var(--text-primary)' }}>Planned Budget:</strong>{' '}
-                  <span style={{ color: 'var(--success)', fontWeight: 700 }}>
-                    ₹{Number(planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
+                {isDisciplineOnly ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ color: 'var(--text-primary)' }}>Subtotal:</strong>{' '}
+                      <span>₹{Number(planning.quotation_subtotal || planning.subtotal_amount || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    {Number(planning.quotation_discount || planning.discount_amount || 0) > 0 && (
+                      <div style={{ color: 'var(--danger)' }}>
+                        <strong>Discount:</strong> -₹{Number(planning.quotation_discount || planning.discount_amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </div>
+                    )}
+                    <div>
+                      <strong style={{ color: 'var(--text-primary)' }}>Tax:</strong>{' '}
+                      <span>+₹{Number(planning.quotation_tax_amount || planning.total_tax_amount || planning.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div style={{ background: 'rgba(34, 197, 94, 0.1)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
+                      <strong style={{ color: 'var(--text-primary)' }}>Total Planned Budget:</strong>{' '}
+                      <span style={{ color: 'var(--success)', fontWeight: 700 }}>
+                        ₹{Number(planning.quotation_total || planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <strong style={{ color: 'var(--text-primary)' }}>Planned Budget:</strong>{' '}
+                    <span style={{ color: 'var(--success)', fontWeight: 700 }}>
+                      ₹{Number(planning.total_budget || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -278,6 +328,158 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
             )}
           </div>
         </div>
+
+        {/* ── 3-WAY PLANNING AMOUNT RECONCILIATION BAR ──────────────────── */}
+        {(() => {
+          const wbsList = planning.wbs || [];
+          const tasksList = planning.tasks || [];
+          const slabsList = planning.payment_slabs || [];
+
+          // 1. Total Discipline Budget
+          const totalDisciplineBudget = wbsList.reduce((sum: number, w: any) => {
+            return sum + Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
+          }, 0);
+
+          // 2. Total Tasks Budget
+          const totalTasksBudget = tasksList.reduce((sum: number, t: any) => {
+            const taskCost = Number(t.budget_amount ?? (Number(t.planned_labour_cost || 0) + Number(t.planned_material_cost || 0) + Number(t.planned_other_cost || 0)));
+            return sum + taskCost;
+          }, 0);
+
+          // 3. Total Payment Slabs
+          const totalSlabsAmount = slabsList.reduce((sum: number, s: any) => {
+            return sum + Number(s.calculated_amount || s.fixed_amount || 0);
+          }, 0);
+
+          const tasksDiff = Math.abs(totalDisciplineBudget - totalTasksBudget);
+          const isTasksBalanced = tasksList.length === 0 || tasksDiff < 1.0;
+          const slabsDiff = Math.abs(totalDisciplineBudget - totalSlabsAmount);
+          const isSlabsBalanced = slabsList.length === 0 || slabsDiff < 1.0;
+          const isFullyBalanced = isTasksBalanced && isSlabsBalanced;
+
+          return (
+            <div
+              style={{
+                marginTop: '1rem',
+                padding: '0.85rem 1.15rem',
+                borderRadius: '8px',
+                background: isFullyBalanced
+                  ? 'rgba(16, 185, 129, 0.06)'
+                  : 'rgba(245, 158, 11, 0.08)',
+                border: isFullyBalanced
+                  ? '1px solid rgba(16, 185, 129, 0.25)'
+                  : '1px solid rgba(245, 158, 11, 0.35)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.85rem',
+              }}
+            >
+              {/* Amounts summary pills */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Layers size={16} color="var(--accent-primary)" />
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Discipline Budget:</span>
+                  <strong style={{ fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                    ₹{totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </strong>
+                </div>
+
+                <span style={{ color: 'var(--border-color)' }}>•</span>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Briefcase size={16} color="#6366f1" />
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Tasks Budget:</span>
+                  <strong style={{ fontSize: '0.92rem', color: isTasksBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
+                    ₹{totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </strong>
+                </div>
+
+                <span style={{ color: 'var(--border-color)' }}>•</span>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <DollarSign size={16} color="#10b981" />
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Slabs Total:</span>
+                  <strong style={{ fontSize: '0.92rem', color: isSlabsBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
+                    ₹{totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Status pill & reconciliation indicator */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                {isFullyBalanced ? (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: '#10b981',
+                      background: 'rgba(16, 185, 129, 0.12)',
+                      padding: '0.25rem 0.65rem',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    <CheckCircle2 size={13} /> Amounts 100% Matched
+                  </span>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {!isTasksBalanced && (
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          color: '#d97706',
+                          background: 'rgba(245, 158, 11, 0.12)',
+                          padding: '0.25rem 0.55rem',
+                          borderRadius: '12px',
+                        }}
+                      >
+                        Tasks Delta: ₹{(totalDisciplineBudget - totalTasksBudget).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </span>
+                    )}
+                    {!isSlabsBalanced && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            color: '#d97706',
+                            background: 'rgba(245, 158, 11, 0.12)',
+                            padding: '0.25rem 0.55rem',
+                            borderRadius: '12px',
+                          }}
+                        >
+                          Slabs Delta: ₹{(totalDisciplineBudget - totalSlabsAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                        {onSyncSlabs && (
+                          <Button
+                            variant="secondary"
+                            onClick={onSyncSlabs}
+                            title="Recalculate payment slab amounts from Discipline Budget"
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '0.2rem 0.55rem',
+                              background: 'rgba(245, 158, 11, 0.15)',
+                              borderColor: '#f59e0b',
+                              color: '#b45309',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Sync Slabs
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ── TABS NAVIGATION BAR ────────────────────────────────────── */}
         <div className="procurement-tabs-wrapper" style={{ marginTop: '1.25rem', marginBottom: 0 }}>

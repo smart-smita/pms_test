@@ -14,6 +14,7 @@ export class PlanningRepository {
         p.*,
         q.quotation_code,
         q.quotation_date,
+        q.quotation_type,
         q.total_amount AS quotation_total,
         c.customer_name,
         c.customer_code,
@@ -65,6 +66,7 @@ export class PlanningRepository {
         p.*,
         q.quotation_code,
         q.quotation_date,
+        q.quotation_type,
         q.total_amount AS quotation_total,
         q.subtotal_amount AS quotation_subtotal,
         q.discount_amount AS quotation_discount,
@@ -187,7 +189,15 @@ export class PlanningRepository {
       [planning.quotation_id]
     );
 
-    // 10. Quotation Change Detection Diff
+    // 10. Fetch Payment Slabs & Milestones Schedule
+    const [slabRows]: any = await dbPool.query(
+      `SELECT * FROM payment_slabs 
+       WHERE (quotation_id = ? OR (project_id IS NOT NULL AND project_id = ?))
+       ORDER BY sort_order ASC, id ASC`,
+      [planning.quotation_id, planning.project_id || 0]
+    );
+
+    // 11. Quotation Change Detection Diff
     const quotationChanges = await this.detectQuotationChanges(id, planning.quotation_id);
 
     planning.wbs = wbsRows;
@@ -198,6 +208,7 @@ export class PlanningRepository {
     planning.terms_templates = termTemplates;
     planning.terms_snapshots = termSnapshots;
     planning.terms = termSnapshots;
+    planning.payment_slabs = slabRows || [];
     planning.taxes = taxesRows;
     planning.revisions = revisionRows;
     planning.documents = documents;
@@ -361,8 +372,8 @@ export class PlanningRepository {
 
       for (let i = 0; i < qDisciplines.length; i++) {
         const qd = qDisciplines[i];
-        const wbsType = qd.wbs_type === 'material' ? 'material' : (qd.wbs_type === 'both' ? 'both' : 'labour');
-        const defaultUnit = wbsType === 'material' ? 'Nos' : 'hours';
+        const wbsType = qd.wbs_type === 'material' ? 'material' : (qd.wbs_type === 'both' ? 'both' : (qd.wbs_type === 'discipline' ? 'discipline' : (qd.module_type === 'discipline' ? 'discipline' : 'labour')));
+        const defaultUnit = wbsType === 'material' ? 'Nos' : (wbsType === 'discipline' ? (qd.unit || 'Nos') : 'hours');
 
         const [wbsRes]: any = await connection.query(
           `INSERT INTO planning_wbs (
@@ -777,7 +788,55 @@ export class PlanningRepository {
         }
       }
 
-      // 8. Run schedule recalculation to roll up dates and costs
+      // Calculate latest total discipline budget
+      const newTotalDisciplineBudget = (data.wbs && Array.isArray(data.wbs))
+        ? data.wbs.reduce((sum: number, w: any) => sum + Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0), 0)
+        : Number(currentPlan.total_budget || 0);
+
+      if (newTotalDisciplineBudget > 0 && newTotalDisciplineBudget !== Number(currentPlan.total_budget)) {
+        await connection.query(`UPDATE planning SET total_budget = ? WHERE id = ?`, [newTotalDisciplineBudget, id]);
+      }
+
+      // 8. Sync Payment Slabs & Milestones Schedule
+      const slabsToSave = data.payment_slabs || data.slabs;
+      if (slabsToSave && Array.isArray(slabsToSave)) {
+        await connection.query(
+          `DELETE FROM payment_slabs WHERE quotation_id = ? AND (is_invoiced = 0 OR is_invoiced IS NULL)`,
+          [currentPlan.quotation_id]
+        );
+        for (let i = 0; i < slabsToSave.length; i++) {
+          const s = slabsToSave[i];
+          const pct = s.percentage != null && s.percentage !== '' ? Number(s.percentage) : null;
+          const grandTotal = newTotalDisciplineBudget > 0 ? newTotalDisciplineBudget : Number(currentPlan.total_budget || 0);
+          const calcAmt = s.calculated_amount != null && s.calculated_amount !== '' && !s.sync_with_discipline_budget
+            ? Number(s.calculated_amount)
+            : (pct != null ? Number(((pct * grandTotal) / 100).toFixed(2)) : Number(s.fixed_amount || 0));
+
+          await connection.query(
+            `INSERT INTO payment_slabs (
+               quotation_id, project_id, module_type, slab_name, percentage,
+               fixed_amount, calculated_amount, paid_amount, due_date, milestone_name,
+               invoice_rule, sort_order, is_invoiced, status
+             ) VALUES (?, ?, 'discipline', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+            [
+              currentPlan.quotation_id,
+              currentPlan.project_id || null,
+              s.slab_name || `Milestone ${i + 1}`,
+              pct,
+              s.fixed_amount != null ? Number(s.fixed_amount) : null,
+              calcAmt,
+              Number(s.paid_amount || 0),
+              s.due_date ? String(s.due_date).split('T')[0] : null,
+              s.milestone_name || s.description || null,
+              s.invoice_rule || 'milestone_completed',
+              s.sort_order ?? (i + 1),
+              s.status || 'pending',
+            ]
+          );
+        }
+      }
+
+      // 9. Run schedule recalculation to roll up dates and costs
       await ScheduleService.calculatePlanningSchedule(id, connection);
 
       // Record revision if reason provided
@@ -880,6 +939,35 @@ export class PlanningRepository {
           errors.push({ field: 'terms', message: `Mandatory Term "${term.title}" description is empty`, tab: 'Terms & Conditions' });
         }
       });
+    }
+
+    // Financial and Budget Parity validations
+    const totalDisciplineBudget = (planning.wbs || []).reduce((sum: number, w: any) => sum + Number(w.budget_amount || 0), 0);
+    const totalTasksBudget = (planning.tasks || []).reduce((sum: number, t: any) => sum + Number(t.budget || t.estimated_cost || 0), 0);
+    const totalSlabsAmount = (planning.payment_slabs || []).reduce((sum: number, s: any) => sum + Number(s.calculated_amount || s.fixed_amount || 0), 0);
+    const totalSlabsPercentage = (planning.payment_slabs || []).reduce((sum: number, s: any) => sum + Number(s.percentage || 0), 0);
+
+    // Payment Slabs total percentage warning
+    if (planning.payment_slabs && planning.payment_slabs.length > 0) {
+      if (Math.abs(totalSlabsPercentage - 100) > 0.1) {
+        warnings.push(`Payment slabs allocation is ${totalSlabsPercentage.toFixed(1)}% (expected 100%).`);
+      }
+    }
+
+    // Task Budget vs Discipline Budget parity check
+    if (planning.tasks && planning.tasks.length > 0 && totalDisciplineBudget > 0) {
+      const taskDiff = Math.abs(totalTasksBudget - totalDisciplineBudget);
+      if (taskDiff > 0.01) {
+        warnings.push(`Task budgets total (₹${totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ₹${taskDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+      }
+    }
+
+    // Payment Slabs vs Discipline Budget parity check
+    if (planning.payment_slabs && planning.payment_slabs.length > 0 && totalDisciplineBudget > 0) {
+      const slabDiff = Math.abs(totalSlabsAmount - totalDisciplineBudget);
+      if (slabDiff > 0.01) {
+        warnings.push(`Payment slabs total (₹${totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ₹${slabDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+      }
     }
 
     // Check if quotation changes are unreviewed
@@ -1095,7 +1183,7 @@ export class PlanningRepository {
           if (masterRows.length > 0) {
             wbsMasterId = masterRows[0].id;
           } else {
-            const prefix = pw.wbs_type === 'material' ? 'MAT-WBS' : (pw.wbs_type === 'both' ? 'COM-WBS' : 'LAB-WBS');
+            const prefix = pw.wbs_type === 'material' ? 'MAT-WBS' : (pw.wbs_type === 'both' ? 'COM-WBS' : (pw.wbs_type === 'discipline' ? 'DISC-WBS' : 'LAB-WBS'));
             const [newMaster]: any = await connection.query(
               `INSERT INTO work_breakdown_structures (wbs_code, wbs_name, description, status) VALUES (?, ?, ?, 1)`,
               [`${prefix}-${Date.now().toString().slice(-4)}-${Math.floor(Math.random() * 100)}`, pw.wbs_name, pw.description || null]
@@ -1415,7 +1503,37 @@ export class PlanningRepository {
         );
       }
 
+      // 9. Sync Payment Slabs to Project
+      await connection.query(
+        `UPDATE payment_slabs SET project_id = ? WHERE quotation_id = ? AND (project_id IS NULL OR project_id = 0)`,
+        [projectId, planning.quotation_id]
+      );
+
       await connection.commit();
+
+      // 10. Auto-process all milestone invoices for Discipline projects
+      try {
+        const [modRows]: any = await dbPool.query(
+          `SELECT module_type FROM project_modules WHERE project_id = ? AND module_type = 'discipline'`,
+          [projectId]
+        );
+        const [slabCountRows]: any = await dbPool.query(
+          `SELECT COUNT(*) as cnt FROM payment_slabs WHERE project_id = ?`,
+          [projectId]
+        );
+        if ((modRows.length > 0 || quotation?.quotation_type === 'discipline') && (slabCountRows[0]?.cnt || 0) > 0) {
+          const { InvoiceService } = await import('../services/invoice.service');
+          const invoiceService = new InvoiceService();
+          await invoiceService.generateAdvancedInvoices({
+            type: 'slab',
+            project_id: projectId,
+            module_type: 'discipline',
+            user_id: userId,
+          });
+        }
+      } catch (autoInvErr) {
+        console.error('[approvePlanning] Auto milestone invoice generation error (non-fatal):', autoInvErr);
+      }
 
       if (userId) {
         await AuditService.log({
@@ -1527,8 +1645,8 @@ export class PlanningRepository {
       for (let i = 0; i < qDisciplines.length; i++) {
         const qd = qDisciplines[i];
         const match = pWbs.find((pw: any) => pw.quotation_discipline_id === qd.id || pw.wbs_name.toLowerCase() === qd.discipline_name.toLowerCase());
-        const wbsType = qd.wbs_type === 'material' ? 'material' : (qd.wbs_type === 'both' ? 'both' : 'labour');
-        const defaultUnit = wbsType === 'material' ? 'Nos' : 'hours';
+        const wbsType = qd.wbs_type === 'material' ? 'material' : (qd.wbs_type === 'both' ? 'both' : (qd.wbs_type === 'discipline' ? 'discipline' : (qd.module_type === 'discipline' ? 'discipline' : 'labour')));
+        const defaultUnit = wbsType === 'material' ? 'Nos' : (wbsType === 'discipline' ? (qd.unit || 'Nos') : 'hours');
 
         if (match) {
           await connection.query(

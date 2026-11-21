@@ -69,6 +69,14 @@ export class ReportService {
     return await this.reportRepo.getProjectProfitLossReport(filters);
   }
 
+  async getDisciplineProfitLossReport(projectId: number) {
+    return await this.reportRepo.getDisciplineProfitLossReport(projectId);
+  }
+
+  async getEmployeeAttendanceCostReport(filters?: any) {
+    return await this.reportRepo.getEmployeeAttendanceCostReport(filters);
+  }
+
   async getPlannedVsActualReport(filters?: any) {
     return await this.reportRepo.getPlannedVsActualReport(filters);
   }
@@ -86,5 +94,17 @@ export class ReportService {
       default:
         return await this.paymentRepo.getLabourPaymentSummary(startDate, endDate, employeeId);
     }
+  }
+
+  async getQuotationAnalysisReport(filters?: any) {
+    return await this.reportRepo.getQuotationAnalysisReport(filters);
+  }
+
+  async getTaxReport(filters?: any) {
+    return await this.reportRepo.getTaxReport(filters);
+  }
+
+  async getModuleBillingReport(filters?: any) {
+    return await this.reportRepo.getModuleBillingReport(filters);
   }
 }

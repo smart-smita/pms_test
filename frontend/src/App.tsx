@@ -37,6 +37,9 @@ import { QuotationForm } from './pages/QuotationForm';
 import { QuotationView } from './pages/QuotationView';
 import { SiteSurveys } from './pages/SiteSurveys';
 import { Invoices } from './pages/Invoices';
+import { DisciplineInvoices } from './pages/DisciplineInvoices';
+import { DisciplineDemands } from './pages/DisciplineDemands';
+import { Receipts } from './pages/Receipts';
 import { PlannedVsActualReport } from './pages/PlannedVsActualReport';
 import { Materials } from './pages/Materials';
 import { MaterialQuotations } from './pages/MaterialQuotations';
@@ -47,9 +50,22 @@ import { WbsTemplates } from './pages/WbsTemplates';
 import { LoadingSpinner } from './components/common/LoadingSpinner';
 import { RequirePermission } from './components/common/RequirePermission';
 import { PWAInstallPrompt } from './components/common/PWAInstallPrompt';
+import { useModuleFilter } from './context/ModuleFilterContext';
+import { useWorkCategory } from './context/WorkCategoryContext';
+import { ShieldAlert } from 'lucide-react';
 
 const AppContent: React.FC = () => {
   const { user, isLoading } = useAuth();
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration } = useWorkCategory();
+  const isDisciplineActive = moduleFilter === 'discipline' || clientModuleConfiguration === 'discipline_only';
+
+  const roleName = (user?.role_name || '').toLowerCase();
+  const isSuperAdmin = roleName.includes('super admin') || roleName.includes('superadmin') || user?.role_id === 4;
+  const isAdmin = !isSuperAdmin && (roleName.includes('admin') || user?.role_id === 1);
+  const isManager = roleName.includes('manager') || user?.role_id === 2;
+  const isEmployee = roleName.includes('employee') || roleName.includes('field staff') || user?.role_id === 3;
+  const isSuperOrAdmin = isSuperAdmin || isAdmin;
   
   // Initialize page from URL Path or Session Storage
   const getInitialPage = () => {
@@ -78,6 +94,8 @@ const AppContent: React.FC = () => {
       'gantt-chart': 'project/workspace/0/gantt',
       'invoices': 'project/monthly-invoice',
       'project/invoices': 'project/monthly-invoice',
+      'demands': 'project/workspace/0/demands',
+      'discipline-demands': 'project/workspace/0/demands',
       'wbs-templates': 'masters?tab=wbs-templates',
       'employees': 'masters?tab=employees'
     };
@@ -131,9 +149,24 @@ const AppContent: React.FC = () => {
 
   const renderContent = () => {
     const fallback = (
-      <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-        <h2>Access Denied</h2>
-        <p>You do not have permission to view this page.</p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '65vh', padding: '2rem' }}>
+        <div style={{ maxWidth: '480px', width: '100%', textAlign: 'center', padding: '2.5rem', borderRadius: '16px', background: 'var(--bg-card, #ffffff)', border: '1px solid var(--border-color, #e2e8f0)', boxShadow: '0 8px 30px rgba(0,0,0,0.08)' }}>
+          <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.25rem' }}>
+            <ShieldAlert size={34} />
+          </div>
+          <h2 style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+            Access Denied
+          </h2>
+          <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)', marginBottom: '1.75rem', lineHeight: 1.5 }}>
+            You do not have the required role or authorization to access this option. Please contact your system administrator.
+          </p>
+          <button
+            onClick={() => nav('dashboard')}
+            style={{ padding: '0.65rem 1.5rem', borderRadius: '8px', border: 'none', background: '#4f46e5', color: '#ffffff', fontWeight: 600, fontSize: '0.9rem', cursor: 'pointer', transition: 'all 0.15s ease' }}
+          >
+            Return to Dashboard
+          </button>
+        </div>
       </div>
     );
 
@@ -241,11 +274,13 @@ const AppContent: React.FC = () => {
       let projectId: number | undefined = undefined;
       let initialTab = 'list';
 
-      if (segments.length >= 3 && !isNaN(Number(segments[2]))) {
+      if (segments.length >= 3 && !isNaN(Number(segments[2])) && Number(segments[2]) > 0) {
         projectId = parseInt(segments[2], 10);
         if (segments.length >= 4) {
           initialTab = segments[3];
         }
+      } else {
+        initialTab = 'list';
       }
 
       if (parts[1]) {
@@ -262,6 +297,7 @@ const AppContent: React.FC = () => {
 
     // ── 2.5 Planning Workspace Route ──
     if (currentPage.startsWith('planning/workspace')) {
+      if (isEmployee) return fallback;
       const parts = currentPage.split('?');
       const segments = parts[0].split('/');
       let planningId: number | undefined = undefined;
@@ -288,16 +324,19 @@ const AppContent: React.FC = () => {
 
     // ── 3. Quotation Routes ──
     if (currentPage.startsWith('quotations/edit/')) {
+      if (!isSuperOrAdmin) return fallback;
       const id = parseInt(currentPage.split('/').pop() || '0', 10);
       return <RequirePermission module="quotations" action="update" fallback={fallback}><QuotationForm quotationId={id} onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
     }
     if (currentPage.startsWith('quotations/view/')) {
+      if (!isSuperOrAdmin) return fallback;
       const id = parseInt(currentPage.split('/').pop() || '0', 10);
       return <RequirePermission module="quotations" action="view" fallback={fallback}><QuotationView quotationId={id} onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
     }
 
     // ── 3.5 Master Routes (Single Master Workspace with Tab Routing) ──
     if (currentPage.startsWith('masters')) {
+      if (!isSuperOrAdmin) return fallback;
       const parts = currentPage.split('?');
       let initialTab: string | undefined = undefined;
       let initialAction: string | undefined = undefined;
@@ -335,13 +374,41 @@ const AppContent: React.FC = () => {
       case 'project/workspace':
         return <RequirePermission module="projects" action="view" fallback={fallback}><ProjectWorkspace onNavigate={nav} /></RequirePermission>;
 
+      case 'discipline-invoices':
       case 'project/monthly-invoice':
       case 'project/invoices':
       case 'invoices':
+        if (isDisciplineActive) {
+          return (
+            <RequirePermission module="projects" action="view" fallback={fallback}>
+              <ProjectWorkspace onNavigate={nav} initialTab="invoices" />
+            </RequirePermission>
+          );
+        }
         return <RequirePermission module="invoices" action="view" fallback={fallback}><Invoices /></RequirePermission>;
+
+      case 'demands':
+        if (isEmployee) return fallback;
+        return (
+          <RequirePermission module="demands" action="view" fallback={fallback}>
+            <ProjectWorkspace onNavigate={nav} initialTab="demands" />
+          </RequirePermission>
+        );
+
+      case 'receipts':
+        if (isEmployee) return fallback;
+        if (isDisciplineActive) {
+          return (
+            <RequirePermission module="projects" action="view" fallback={fallback}>
+              <ProjectWorkspace onNavigate={nav} initialTab="invoices" />
+            </RequirePermission>
+          );
+        }
+        return <RequirePermission module="invoices" action="view" fallback={fallback}><Receipts /></RequirePermission>;
 
       // Planning Workspace (Primary Route) Fallback
       case 'planning/workspace':
+        if (isEmployee) return fallback;
         return <RequirePermission module="projects" action="view" fallback={fallback}><PlanningWorkspace onNavigate={nav} /></RequirePermission>;
 
       case 'customers':
@@ -349,42 +416,67 @@ const AppContent: React.FC = () => {
       case 'vendors':
         return <RequirePermission module="vendors" action="view" fallback={fallback}><Vendors /></RequirePermission>;
       case 'quotations':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="quotations" action="view" fallback={fallback}><Quotations onNavigate={nav} /></RequirePermission>;
       case 'quotations/create':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="quotations" action="create" fallback={fallback}><QuotationForm onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
       case 'employees': 
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="employees" onNavigate={nav} /></RequirePermission>;
       case 'payments': 
+        if (isEmployee) return fallback;
         return <RequirePermission module="payments" action="view" fallback={fallback}><Payments /></RequirePermission>;
       
       // Reports Hub & Individual Report Pages
       case 'reports': 
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub onNavigate={nav} /></RequirePermission>;
       case 'reports/project-work':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="project-work" onNavigate={nav} /></RequirePermission>;
       case 'reports/project-profit-loss':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="profit-loss" onNavigate={nav} /></RequirePermission>;
       case 'reports/planned-vs-actual':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="planned-vs-actual" onNavigate={nav} /></RequirePermission>;
       case 'reports/collections-spending':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="collections-spending" onNavigate={nav} /></RequirePermission>;
       case 'reports/cost':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="collections-spending" onNavigate={nav} /></RequirePermission>;
       case 'reports/invoice-aging':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="invoice-aging" onNavigate={nav} /></RequirePermission>;
       case 'reports/equipment':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="equipment" onNavigate={nav} /></RequirePermission>;
       case 'reports/attendance':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="emp-attendance-1" onNavigate={nav} /></RequirePermission>;
       case 'reports/quotation':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="quotation" onNavigate={nav} /></RequirePermission>;
       case 'reports/wbs':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="wbs" onNavigate={nav} /></RequirePermission>;
       case 'reports/labour-employee':
+        if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="labour-employee" onNavigate={nav} /></RequirePermission>;
       case 'reports/material':
+        if (isEmployee) return fallback;
         return <RequirePermission module="site_surveys" action="view" fallback={fallback}><SiteSurveys initialTab="material" /></RequirePermission>;
       case 'reports/invoice':
+        if (isEmployee) return fallback;
+        if (moduleFilter === 'discipline') {
+          return (
+            <RequirePermission module="invoices" action="view" fallback={fallback}>
+              <DisciplineInvoices initialTab="reports" />
+            </RequirePermission>
+          );
+        }
         return <RequirePermission module="invoices" action="view" fallback={fallback}><Invoices /></RequirePermission>;
       
       // Masters & Procurement
@@ -394,51 +486,82 @@ const AppContent: React.FC = () => {
       case 'procurement/po':
       case 'procurement/indents':
       case 'procurement/issues':
+      case 'procurement/warehouse':
       case 'procurement/invoices':
       case 'procurement/supplier-invoices':
       case 'procurement/reports':
       case 'reports/procurement':
+        if (isEmployee) return fallback;
+        const procTab = currentPage.includes('reports')
+          ? 'reports'
+          : currentPage.includes('invoice')
+          ? 'invoices'
+          : currentPage.includes('grn')
+          ? 'grn'
+          : currentPage.includes('po') || currentPage.includes('indents')
+          ? 'po'
+          : currentPage.includes('issues')
+          ? 'issues'
+          : 'stock';
         return (
           <RequirePermission module="stock" action="view" fallback={fallback}>
-            <ProcurementHub
-              initialTab={
-                currentPage.includes('reports')
-                  ? 'reports'
-                  : currentPage.includes('invoice')
-                  ? 'invoices'
-                  : undefined
-              }
-            />
+            <ProcurementHub initialTab={procTab} />
           </RequirePermission>
         );
 
       case 'materials':
         return <RequirePermission module="materials" action="view" fallback={fallback}><Materials /></RequirePermission>;
       case 'material-quotations':
+        if (isEmployee) return fallback;
         return <RequirePermission module="materials" action="view" fallback={fallback}><MaterialQuotations /></RequirePermission>;
 
       case 'wbs-templates':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="wbs_templates" onNavigate={nav} /></RequirePermission>;
       case 'masters': 
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters onNavigate={nav} /></RequirePermission>;
       case 'masters/project-types':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="project_types" onNavigate={nav} /></RequirePermission>;
       case 'masters/terms-templates':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="terms_templates" onNavigate={nav} /></RequirePermission>;
       case 'masters/labour-types':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="labour_types" onNavigate={nav} /></RequirePermission>;
       case 'masters/units':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="units" onNavigate={nav} /></RequirePermission>;
       case 'masters/communities':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="communities" onNavigate={nav} /></RequirePermission>;
       case 'masters/currency':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="currencies" onNavigate={nav} /></RequirePermission>;
       case 'masters/taxes':
+        if (!isSuperOrAdmin) return fallback;
         return <RequirePermission module="masters" action="manage" fallback={fallback}><Masters initialTab="taxes" onNavigate={nav} /></RequirePermission>;
+
+      case 'profile':
+      case 'change-password':
+        return <Settings initialTab="profile" />;
 
       case 'settings':
       case 'settings/work-category':
-        return <Settings initialTab={currentPage === 'settings/work-category' ? 'project-config' : undefined} />;
+      case 'settings/modules':
+      case 'settings/notifications':
+      case 'settings/email':
+        if (!isSuperAdmin) return fallback;
+        const initialSettingsTab =
+          currentPage === 'settings/work-category' || currentPage === 'settings/modules'
+            ? 'project-config'
+            : currentPage === 'settings/notifications'
+            ? 'notifications'
+            : currentPage === 'settings/email'
+            ? 'email'
+            : undefined;
+        return <Settings initialTab={initialSettingsTab} />;
       case 'support':
         return <Support />;
       default: 
@@ -454,17 +577,20 @@ const AppContent: React.FC = () => {
 };
 
 import { ConfirmationProvider } from './context/ConfirmationContext';
+import { ModuleFilterProvider } from './context/ModuleFilterContext';
 
 export const App: React.FC = () => {
   return (
     <AuthProvider>
-      <WorkCategoryProvider>
-        <ConfirmationProvider>
-          <ToastContainer />
-          <AppContent />
-          <PWAInstallPrompt />
-        </ConfirmationProvider>
-      </WorkCategoryProvider>
+      <ModuleFilterProvider>
+        <WorkCategoryProvider>
+          <ConfirmationProvider>
+            <ToastContainer />
+            <AppContent />
+            <PWAInstallPrompt />
+          </ConfirmationProvider>
+        </WorkCategoryProvider>
+      </ModuleFilterProvider>
     </AuthProvider>
   );
 };

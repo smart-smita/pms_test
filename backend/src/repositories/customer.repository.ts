@@ -9,6 +9,9 @@ export interface CustomerRow {
   contact_number: string | null;
   phone_country_code?: string | null;
   email: string | null;
+  billing_email?: string | null;
+  additional_recipients?: string | null;
+  cc_recipients?: string | null;
   country_id: number | null;
   country_name?: string | null;
   country_code?: string | null;
@@ -118,6 +121,9 @@ export class CustomerRepository {
     contact_number?: string | null;
     phone_country_code?: string | null;
     email?: string | null;
+    billing_email?: string | null;
+    additional_recipients?: string | null;
+    cc_recipients?: string | null;
     country_id?: number | null;
     state?: string | null;
     city?: string | null;
@@ -144,14 +150,15 @@ export class CustomerRepository {
 
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO customers
-         (customer_code, customer_name, contact_person, contact_number, phone_country_code, email,
+         (customer_code, customer_name, contact_person, contact_number, phone_country_code, email, billing_email, additional_recipients, cc_recipients,
           country_id, state, city, postal_code, tax_identifier_type, tax_identifier_value, business_reg_type, business_reg_value,
           community_id, nationality_id, address, gst_number, pan_number, billing_state, currency_id, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.customer_code.trim(), data.customer_name.trim(),
         data.contact_person || null, data.contact_number || null, data.phone_country_code || '+91',
-        data.email || null, countryId, data.state || null,
+        data.email || null, data.billing_email || null, data.additional_recipients || null, data.cc_recipients || null,
+        countryId, data.state || null,
         data.city || null, data.postal_code || null,
         taxType, taxVal, bizType, bizVal,
         data.community_id || null, data.nationality_id || null,
@@ -168,6 +175,7 @@ export class CustomerRepository {
     const params: any[] = [];
     const editable = [
       'customer_name','contact_person','contact_number','phone_country_code','email',
+      'billing_email', 'additional_recipients', 'cc_recipients',
       'country_id','state','city','postal_code','tax_identifier_type','tax_identifier_value',
       'business_reg_type','business_reg_value','community_id','nationality_id','address',
       'gst_number','pan_number','billing_state','currency_id','status',

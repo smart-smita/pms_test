@@ -1,4 +1,5 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import React, { useEffect, useState } from 'react';
 import { Badge } from '../components/common/Badge';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
@@ -49,6 +50,7 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const { user } = useAuth();
   const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { moduleFilter } = useModuleFilter();
   const isEmployee = user?.role_name === 'Employee';
 
   const [metrics, setMetrics] = useState<any | null>(null);
@@ -440,9 +442,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         <div>
           <h1
             className="page-title"
-            style={{ fontSize: '1.65rem', fontWeight: 800, margin: 0, letterSpacing: '-0.02em' }}
+            style={{ fontSize: '1.65rem', fontWeight: 800, margin: 0, letterSpacing: '-0.02em', color: moduleFilter === 'discipline' ? '#818cf8' : 'inherit' }}
           >
-            Executive PMS Dashboard
+            {moduleFilter === 'discipline' ? '📐 Discipline Operations Dashboard' : 'Executive PMS Dashboard'}
           </h1>
           <p
             className="page-subtitle"
@@ -454,7 +456,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
               color: 'var(--text-secondary)',
             }}
           >
-            <span>Portfolio overview, real-time cashflow, verified costs, and delivery tracking</span>
+            <span>
+              {moduleFilter === 'discipline'
+                ? 'Discipline work packages, slab invoicing, milestone receipts, and outstanding balances'
+                : 'Portfolio overview, real-time cashflow, verified costs, and delivery tracking'}
+            </span>
             <span>•</span>
             <span style={{ color: '#10b981', fontWeight: 600 }}>● Live DB Connected</span>
           </p>
@@ -1736,7 +1742,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
 
         {/* Live Site GPS Attendance */}
-        {isLabourEnabled && (
+        {(isLabourEnabled && moduleFilter !== 'discipline') && (
           <div
             className="glass-card"
             style={{

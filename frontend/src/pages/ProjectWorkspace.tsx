@@ -1,4 +1,5 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../services/api';
 import { Project, Project360Data, Customer } from '../types';
@@ -16,6 +17,8 @@ import { LabourWorkTab } from '../components/projects/tabs/LabourWorkTab';
 import { GanttTab } from '../components/projects/tabs/GanttTab';
 import { InvoicesTab } from '../components/projects/tabs/InvoicesTab';
 import { CustomerAllotmentTab } from '../components/projects/tabs/CustomerAllotmentTab';
+import { DisciplineDemands } from './DisciplineDemands';
+import { Receipts } from './Receipts';
 import { showSuccess, showError } from '../utils/toast';
 import { FolderKanban, Plus } from 'lucide-react';
 import { Button } from '../components/common/Button';
@@ -34,30 +37,49 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(propProjectId || null);
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'list');
   const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { moduleFilter } = useModuleFilter();
 
   useEffect(() => {
-    if (!isMaterialEnabled && activeTab === 'materials') {
-      setActiveTab('manage-work');
+    if (moduleFilter === 'discipline') {
+      if (activeTab === 'materials' || activeTab === 'timesheets' || activeTab === 'attendance' || activeTab === 'labour-work') {
+        setActiveTab('manage-work');
+      }
+      if (activeTab === 'receipts') {
+        setActiveTab('invoices');
+      }
+    } else {
+      if (!isMaterialEnabled && activeTab === 'materials') {
+        setActiveTab('manage-work');
+      }
+      if (!isLabourEnabled && (activeTab === 'timesheets' || activeTab === 'attendance' || activeTab === 'labour-work')) {
+        setActiveTab('manage-work');
+      }
     }
-    if (!isLabourEnabled && (activeTab === 'timesheets' || activeTab === 'attendance' || activeTab === 'labour-work')) {
-      setActiveTab('manage-work');
-    }
-  }, [isMaterialEnabled, isLabourEnabled, activeTab]);
+  }, [isMaterialEnabled, isLabourEnabled, moduleFilter, activeTab]);
   const [projectData, setProjectData] = useState<Project360Data | null>(null);
   const [isLoadingHeader, setIsLoadingHeader] = useState(false);
+  const [allProjectsList, setAllProjectsList] = useState<Project[]>([]);
+
+  useEffect(() => {
+    apiRequest<Project[]>('/projects').then((res) => {
+      if (res.success && res.data) setAllProjectsList(res.data);
+    }).catch(() => {});
+  }, []);
 
   // Sync prop changes
   useEffect(() => {
-    if (propProjectId && propProjectId !== selectedProjectId) {
-      setSelectedProjectId(propProjectId);
+    if (propProjectId && Number(propProjectId) > 0) {
+      setSelectedProjectId(Number(propProjectId));
+      if (initialTab && initialTab !== 'list') {
+        setActiveTab(initialTab);
+      } else {
+        setActiveTab('manage-work');
+      }
+    } else {
+      setSelectedProjectId(null);
+      setActiveTab('list');
     }
-  }, [propProjectId]);
-
-  useEffect(() => {
-    if (initialTab && initialTab !== activeTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  }, [propProjectId, initialTab]);
 
   // Fetch project 360 header info whenever a project is selected
   useEffect(() => {
@@ -74,9 +96,14 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       const res = await apiRequest<Project360Data>(`/projects/${id}/360`);
       if (res.success && res.data) {
         setProjectData(res.data);
+      } else {
+        setSelectedProjectId(null);
+        showError(res.message || 'Access Denied: You are not authorized for this project.');
       }
     } catch (e) {
       console.error('Failed to load project header data', e);
+      setSelectedProjectId(null);
+      showError('Access Denied: You are not authorized for this project.');
     }
     setIsLoadingHeader(false);
   };
@@ -88,11 +115,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   };
 
   const handleTabChange = (tabId: string) => {
+    if (tabId === 'list') {
+      handleBackToProjectList();
+      return;
+    }
     setActiveTab(tabId);
     if (selectedProjectId) {
       onNavigate(`project/workspace/${selectedProjectId}/${tabId}`);
     } else {
-      onNavigate(`project/workspace/0/${tabId}`);
+      onNavigate('project/workspace');
     }
   };
 
@@ -170,116 +201,112 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
               </h1>
             </div>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <Button
-              variant="primary"
-              onClick={() => onNavigate('project/new')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                background: '#4f46e5',
-                color: '#ffffff',
-                borderRadius: '8px',
-                padding: '0.5rem 1.1rem',
-                fontWeight: 600,
-                fontSize: '0.86rem',
-                boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)',
-              }}
-            >
-              <Plus size={16} />
-              <span>Add Project</span>
-            </Button>
-          </div>
         </div>
       )}
 
-      {/* 2. Horizontal Navigation Tabs Bar */}
-      <WorkspaceTabs
-        activeTab={activeTab}
-        onSelectTab={handleTabChange}
-        hasSelectedProject={!!selectedProjectId}
-      />
+      {/* 2. Horizontal Navigation Tabs Bar - ONLY visible when viewing a specific project */}
+      {selectedProjectId && (
+        <WorkspaceTabs
+          activeTab={activeTab === 'list' ? 'manage-work' : activeTab}
+          onSelectTab={handleTabChange}
+          hasSelectedProject={true}
+        />
+      )}
 
       {/* 3. Tab Content Body */}
       <div style={{ flex: 1, padding: '1.5rem', overflowY: 'auto' }}>
-        {activeTab === 'list' && (
+        {!selectedProjectId || activeTab === 'list' ? (
           <ProjectListTab
             onSelectProject={handleSelectProject}
             onNavigate={onNavigate}
           />
-        )}
+        ) : (
+          <>
+            {activeTab === 'manage-work' && (
+              <ManageWorkTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+                canManage={true}
+              />
+            )}
 
-        {activeTab === 'manage-work' && (
-          <ManageWorkTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-            canManage={true}
-          />
-        )}
+            {activeTab === 'tasks' && (
+              <TaskManagementTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'tasks' && (
-          <TaskManagementTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'materials' && (
+              <MaterialTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'materials' && (
-          <MaterialTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'site-surveys' && (
+              <SiteSurveyTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'site-surveys' && (
-          <SiteSurveyTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'timesheets' && (
+              <TimesheetTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'timesheets' && (
-          <TimesheetTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'attendance' && (
+              <AttendanceTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'attendance' && (
-          <AttendanceTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'labour-work' && (
+              <LabourWorkTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'labour-work' && (
-          <LabourWorkTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'gantt' && (
+              <GanttTab
+                projectId={selectedProjectId || undefined}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'gantt' && (
-          <GanttTab
-            projectId={selectedProjectId || undefined}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'allotments' && (
+              <CustomerAllotmentTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'allotments' && (
-          <CustomerAllotmentTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
-        )}
+            {activeTab === 'demands' && (
+              <DisciplineDemands
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
 
-        {activeTab === 'invoices' && (
-          <InvoicesTab
-            projectId={selectedProjectId || 0}
-            onNavigate={onNavigate}
-          />
+            {(activeTab === 'invoices' || (activeTab === 'receipts' && moduleFilter === 'discipline')) && (
+              <InvoicesTab
+                projectId={selectedProjectId || 0}
+                onNavigate={onNavigate}
+              />
+            )}
+
+            {activeTab === 'receipts' && moduleFilter !== 'discipline' && (
+              <Receipts
+                projectId={selectedProjectId || 0}
+                hideHeader={true}
+              />
+            )}
+          </>
         )}
       </div>
     </div>

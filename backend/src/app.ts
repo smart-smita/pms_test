@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import { env } from './config/env';
 import { testDbConnection } from './config/db';
+import { runSqlMigrations } from './utils/sqlMigrationRunner';
 import { migrate } from './migrate';
 import apiRoutes from './routes';
 import { errorHandler } from './middleware/errorHandler';
@@ -68,6 +69,7 @@ app.get('/test-reports', async (_req, res) => {
 
 // API Routes
 app.use('/api/v1', apiRoutes);
+app.use('/api', apiRoutes);
 
 // JSON 404 Handler for API routes
 app.use('/api/*', (req, res) => {
@@ -80,34 +82,45 @@ app.use(errorHandler);
 const PORT = parseInt(String(env.PORT || 5000), 10);
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, '0.0.0.0', async () => {
-    await migrate();
-    console.log(`🚀 Backend running in ${env.NODE_ENV} mode on port ${PORT}`);
-    console.log(`📍 API: /api/v1  |  Health: /health`);
+  (async () => {
+    try {
+      console.log('🔄 Checking and applying pending database migrations...');
+      await runSqlMigrations();
+      await migrate();
+      console.log('✅ Database migrations verified and up to date.');
+    } catch (err: any) {
+      console.error('❌ FATAL: Database migration failed during startup:', err);
+      process.exit(1);
+    }
 
-    // Initialize automatic document expiry engine
-    setTimeout(async () => {
-      try {
-        const { DocumentService } = await import('./services/document.service');
-        const ds = new DocumentService();
-        const res = await ds.triggerExpiryCheckJob();
-        console.log(`⏰ [Expiry Engine] Initial check complete: checked ${res.checked_count} docs, sent ${res.notifications_sent} alert(s).`);
-      } catch (e: any) {
-        console.warn('⏰ [Expiry Engine] Initial check error:', e.message);
-      }
-    }, 4000);
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`🚀 Backend running in ${env.NODE_ENV} mode on port ${PORT}`);
+      console.log(`📍 API: /api/v1  |  Health: /health`);
 
-    // Run periodic check every 6 hours
-    setInterval(async () => {
-      try {
-        const { DocumentService } = await import('./services/document.service');
-        const ds = new DocumentService();
-        await ds.triggerExpiryCheckJob();
-      } catch (e: any) {
-        console.warn('⏰ [Expiry Engine] Periodic check error:', e.message);
-      }
-    }, 6 * 60 * 60 * 1000);
-  });
+      // Initialize automatic document expiry engine
+      setTimeout(async () => {
+        try {
+          const { DocumentService } = await import('./services/document.service');
+          const ds = new DocumentService();
+          const res = await ds.triggerExpiryCheckJob();
+          console.log(`⏰ [Expiry Engine] Initial check complete: checked ${res.checked_count} docs, sent ${res.notifications_sent} alert(s).`);
+        } catch (e: any) {
+          console.warn('⏰ [Expiry Engine] Initial check error:', e.message);
+        }
+      }, 4000);
+
+      // Run periodic check every 6 hours
+      setInterval(async () => {
+        try {
+          const { DocumentService } = await import('./services/document.service');
+          const ds = new DocumentService();
+          await ds.triggerExpiryCheckJob();
+        } catch (e: any) {
+          console.warn('⏰ [Expiry Engine] Periodic check error:', e.message);
+        }
+      }, 6 * 60 * 60 * 1000);
+    });
+  })();
 }
 
 export default app;

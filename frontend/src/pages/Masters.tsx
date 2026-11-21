@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useWorkCategory } from '../context/WorkCategoryContext';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import { apiRequest } from '../services/api';
 import { DataTable, Column } from '../components/common/DataTable';
 import { Button } from '../components/common/Button';
@@ -19,6 +21,8 @@ import { WbsTemplates } from './WbsTemplates';
 import { Employees } from './Employees';
 import { Labours } from './Labours';
 import { Materials } from './Materials';
+import { QuotationFormatTemplates } from './QuotationFormatTemplates';
+import { LayoutTemplate } from 'lucide-react';
 
 export type MasterTab =
   | 'project_types'
@@ -33,34 +37,38 @@ export type MasterTab =
   | 'communities'
   | 'currencies'
   | 'taxes'
-  | 'calendars';
+  | 'calendars'
+  | 'quotation_format_templates';
 
 export interface MasterTabDef {
   key: MasterTab;
   label: string;
   icon: LucideIcon;
   slug: string;
+  modules?: ('discipline' | 'labour' | 'materials' | 'shared')[];
 }
 
 export const masterTabDefinitions: MasterTabDef[] = [
-  { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types' },
-  { key: 'wbs_templates', label: 'WBS Templates', icon: Layers, slug: 'wbs-templates' },
-  { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms' },
-  { key: 'materials', label: 'Materials', icon: Package, slug: 'materials' },
-  { key: 'equipment', label: 'Equipment & Plant', icon: Wrench, slug: 'equipment' },
-  { key: 'stores', label: 'Stores & Warehouses', icon: Warehouse, slug: 'stores' },
-  { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees' },
-  { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour' },
-  { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units' },
-  { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities' },
-  { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency' },
-  { key: 'taxes', label: 'Taxes', icon: Percent, slug: 'taxes' },
-  { key: 'calendars', label: 'Calendars & Holidays', icon: CalendarCheck, slug: 'calendars' },
+  { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline'] },
+  { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', modules: ['discipline'] },
+  { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', modules: ['discipline', 'shared'] },
+  { key: 'materials', label: 'Materials', icon: Package, slug: 'materials', modules: ['materials'] },
+  { key: 'equipment', label: 'Equipment & Plant', icon: Wrench, slug: 'equipment', modules: ['materials'] },
+  { key: 'stores', label: 'Stores & Warehouses', icon: Warehouse, slug: 'stores', modules: ['materials'] },
+  { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees', modules: ['discipline', 'labour', 'shared'] },
+  { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour', modules: ['labour'] },
+  { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units', modules: ['discipline', 'materials', 'shared'] },
+  { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities', modules: ['shared'] },
+  { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'taxes', label: 'Taxes', icon: Percent, slug: 'taxes', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'calendars', label: 'Calendars & Holidays', icon: CalendarCheck, slug: 'calendars', modules: ['labour', 'shared'] },
 ];
 
 export function parseMasterTab(tabStr?: string): MasterTab {
   if (!tabStr) return 'project_types';
   const clean = tabStr.toLowerCase().replace(/_/g, '-');
+  if (clean === 'quotation-formats' || clean === 'quotation-format-templates' || clean === 'quotation_format_templates' || clean === 'discipline-items' || clean === 'discipline-item-templates' || clean === 'discipline_item_templates') return 'quotation_format_templates';
   if (clean === 'wbs-templates' || clean === 'wbs' || clean === 'wbs-template') return 'wbs_templates';
   if (clean === 'terms' || clean === 'terms-templates' || clean === 'terms_templates' || clean === 'terms-and-conditions') return 'terms_templates';
   if (clean === 'materials' || clean === 'material') return 'materials';
@@ -103,8 +111,30 @@ function generateShortCode(name: string, fallback = 'CODE'): string {
 export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onNavigate }) => {
   const { hasPermission, user } = useAuth();
   const isAdminOrSuperAdmin = user?.role_name === 'Admin' || user?.role_name === 'Super Admin';
+  const { moduleFilter } = useModuleFilter();
+  const { clientModuleConfiguration, isLabourEnabled, isMaterialEnabled, isDisciplineEnabled } = useWorkCategory();
 
-  const [activeTab, setActiveTab] = useState<MasterTab>(() => parseMasterTab(initialTab));
+  const isLabourWorkspace = clientModuleConfiguration === 'labour_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'labour');
+  const isMaterialsWorkspace = clientModuleConfiguration === 'materials_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'materials');
+  const isDisciplineWorkspace = clientModuleConfiguration === 'discipline_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'discipline');
+
+  const visibleTabs = useMemo(() => {
+    return masterTabDefinitions.filter((tab) => {
+      if (isDisciplineWorkspace) return tab.modules?.includes('discipline') || tab.modules?.includes('shared');
+      if (isLabourWorkspace) return tab.modules?.includes('labour') || tab.modules?.includes('shared');
+      if (isMaterialsWorkspace) return tab.modules?.includes('materials') || tab.modules?.includes('shared');
+      // All modules / mixed mode:
+      if (tab.modules?.includes('discipline') && !tab.modules?.includes('shared') && !isDisciplineEnabled) return false;
+      if (tab.modules?.includes('labour') && !tab.modules?.includes('shared') && !isLabourEnabled) return false;
+      if (tab.modules?.includes('materials') && !tab.modules?.includes('shared') && !isMaterialEnabled) return false;
+      return true;
+    });
+  }, [isDisciplineWorkspace, isLabourWorkspace, isMaterialsWorkspace, isDisciplineEnabled, isLabourEnabled, isMaterialEnabled]);
+
+  const [activeTab, setActiveTab] = useState<MasterTab>(() => {
+    const parsed = parseMasterTab(initialTab);
+    return parsed;
+  });
   const [data, setData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -114,6 +144,16 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       setActiveTab(parseMasterTab(initialTab));
     }
   }, [initialTab]);
+
+  // Guard against navigating to hidden tabs via direct URL / query string
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some(t => t.key === activeTab)) {
+      if (activeTab === 'quotation_format_templates') {
+        showWarning('Discipline Quotation Templates are strictly available within the Discipline module.');
+      }
+      handleTabChange(visibleTabs[0].key);
+    }
+  }, [activeTab, visibleTabs]);
 
   // Auto-open create modal if initialAction === 'create' for native tabs
   useEffect(() => {
@@ -157,7 +197,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
   }, [activeTab]);
 
   const fetchData = async () => {
-    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'materials') {
+    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'materials' || activeTab === 'quotation_format_templates') {
       setIsLoading(false);
       return;
     }
@@ -766,7 +806,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
             Master Management
           </h1>
           <p className="page-subtitle">
-            Centralized master repository for project types, WBS hierarchies, terms & conditions, workforce masters, materials, and enterprise reference configurations.
+            Centralized master repository for project types, Discipline hierarchies, terms & conditions, workforce masters, materials, and enterprise reference configurations.
           </p>
         </div>
         {(activeTab === 'project_types' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
@@ -792,7 +832,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
         }}
         className="master-tab-bar"
       >
-        {masterTabDefinitions.map((tab) => {
+        {visibleTabs.map((tab) => {
           const isActive = activeTab === tab.key;
           const Icon = tab.icon;
           return (
@@ -829,6 +869,10 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       </div>
 
       {/* Embedded Master Modules */}
+      {activeTab === 'quotation_format_templates' && (
+        <QuotationFormatTemplates isEmbedded={true} />
+      )}
+
       {activeTab === 'wbs_templates' && (
         <WbsTemplates isEmbedded={true} initialAction={initialAction as any} onNavigate={onNavigate} />
       )}

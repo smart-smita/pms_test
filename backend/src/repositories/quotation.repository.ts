@@ -1,6 +1,7 @@
 import { dbPool } from '../config/db';
 import { AuditService } from '../services/audit.service';
 import { CalculationService, TaxInput } from '../services/calculation.service';
+import { PaymentTermService } from '../services/paymentTerm.service';
 import { saveBase64DocumentFile } from '../utils/documentHelper';
 
 export interface CreateQuotationDTO {
@@ -43,6 +44,11 @@ export interface CreateQuotationDTO {
   taxes?: TaxInput[];
   status?: 'draft' | 'pending_approval' | 'approved' | 'rejected' | 'revised';
   planning_required?: number | boolean;
+  format_template_id?: number | null;
+  discipline_item_template_id?: number | null;
+  quotation_type?: 'labour' | 'materials' | 'discipline' | 'combined';
+  disciplines?: QuotationDisciplineDTO[];
+  payment_slabs?: any[];
   created_by?: number | null;
   documents?: {
     file_name: string;
@@ -63,7 +69,8 @@ export interface QuotationDisciplineDTO {
   rate: number;
   amount: number;
   terms_conditions?: string | null;
-  wbs_type?: 'labour' | 'material' | 'both';
+  wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
+  module_type?: 'labour' | 'materials' | 'discipline';
   wbs_template_id?: number | null;
   wbs_id?: number | null;
   labour_hours?: number;
@@ -79,7 +86,7 @@ export interface QuotationDisciplineDTO {
 }
 
 export class QuotationRepository {
-  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string } = {}) {
+  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
     let sql = `
       SELECT 
         q.*,
@@ -117,6 +124,22 @@ export class QuotationRepository {
       sql += ` AND q.status = ?`;
       params.push(filters.status);
     }
+    if (filters.allowed_project_ids !== undefined) {
+      if (filters.allowed_project_ids.length > 0) {
+        sql += ` AND q.project_id IN (?)`;
+        params.push(filters.allowed_project_ids);
+      } else {
+        sql += ` AND 1 = 0`;
+      }
+    }
+    if (filters.module_type && filters.module_type !== 'all') {
+      sql += ` AND (
+        q.quotation_type = ? 
+        OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = q.quotation_id AND qm.module_type = ?)
+        OR (q.quotation_type = 'combined' AND ? IN ('labour', 'materials'))
+      )`;
+      params.push(filters.module_type, filters.module_type, filters.module_type);
+    }
 
     sql += ` ORDER BY q.created_at DESC`;
     const [rows]: any = await dbPool.query(sql, params);
@@ -133,6 +156,9 @@ export class QuotationRepository {
         c.contact_person,
         c.contact_number,
         c.email AS customer_email,
+        c.billing_email,
+        c.additional_recipients,
+        c.cc_recipients,
         c.address AS customer_address,
         COALESCE(p.project_name, q.new_project_name, 'New Project (Pending)') AS project_name,
         p.project_code,
@@ -144,7 +170,23 @@ export class QuotationRepository {
         cur.symbol AS currency_symbol,
         2 AS decimal_places,
         e1.name AS created_by_name,
-        e2.name AS approved_by_name
+        e2.name AS approved_by_name,
+        q.template_snapshot,
+        qft.template_name AS format_template_name,
+        qft.layout_type,
+        qft.sections_config,
+        qft.page_settings,
+        qft.payment_cycle_config,
+        qft.default_terms,
+        qft.show_company_profile AS show_company_header,
+        qft.show_customer_details,
+        qft.show_project_details AS show_project_summary,
+        qft.show_discipline_summary,
+        qft.show_terms_conditions AS show_terms_and_conditions,
+        qft.show_payment_slabs,
+        qft.show_signatures AS show_signature_block,
+        qft.footer_text AS footer_note,
+        dit.template_name AS discipline_item_template_name
       FROM quotations q
       JOIN customers c ON q.customer_id = c.customer_id
       LEFT JOIN projects p ON q.project_id = p.project_id
@@ -153,6 +195,8 @@ export class QuotationRepository {
       LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
       LEFT JOIN employees e1 ON q.created_by = e1.employee_id
       LEFT JOIN employees e2 ON q.approved_by = e2.employee_id
+      LEFT JOIN quotation_format_templates qft ON q.format_template_id = qft.id
+      LEFT JOIN discipline_item_templates dit ON q.discipline_item_template_id = dit.id
       WHERE q.quotation_id = ? AND q.is_deleted = 0
     `,
       [id]
@@ -273,10 +317,59 @@ export class QuotationRepository {
     );
     quotation.taxes = taxes;
 
+    // Fetch quotation modules
+    try {
+      const [modules]: any = await dbPool.query(
+        `SELECT * FROM quotation_modules WHERE quotation_id = ? AND status = 'active'`,
+        [id]
+      );
+      quotation.modules = modules;
+    } catch (_e) {
+      quotation.modules = [];
+    }
+
+    // Fetch payment slabs
+    try {
+      const [slabs]: any = await dbPool.query(
+        `SELECT * FROM payment_slabs WHERE quotation_id = ? ORDER BY sort_order ASC, id ASC`,
+        [id]
+      );
+      quotation.payment_slabs = slabs || [];
+    } catch (_e) {
+      quotation.payment_slabs = [];
+    }
+
+    if (quotation.template_snapshot) {
+      try {
+        quotation.template_snapshot = typeof quotation.template_snapshot === 'string' ? JSON.parse(quotation.template_snapshot) : quotation.template_snapshot;
+      } catch (_e) {}
+    }
+    if (quotation.sections_config) {
+      try {
+        quotation.sections_config = typeof quotation.sections_config === 'string' ? JSON.parse(quotation.sections_config) : quotation.sections_config;
+      } catch (_e) {}
+    }
+    if (quotation.page_settings) {
+      try {
+        quotation.page_settings = typeof quotation.page_settings === 'string' ? JSON.parse(quotation.page_settings) : quotation.page_settings;
+      } catch (_e) {}
+    }
+    if (quotation.payment_cycle_config) {
+      try {
+        quotation.payment_cycle_config = typeof quotation.payment_cycle_config === 'string' ? JSON.parse(quotation.payment_cycle_config) : quotation.payment_cycle_config;
+      } catch (_e) {}
+    }
+    if (quotation.default_terms) {
+      try {
+        quotation.default_terms = typeof quotation.default_terms === 'string' ? JSON.parse(quotation.default_terms) : quotation.default_terms;
+      } catch (_e) {}
+    }
+
     return quotation;
   }
 
-  static async create(data: CreateQuotationDTO, disciplines: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
+  static async create(data: CreateQuotationDTO, disciplinesParam?: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
+    const disciplines = disciplinesParam || (data as any).disciplines || [];
     const connection = await dbPool.getConnection();
     try {
       await connection.beginTransaction();
@@ -306,9 +399,9 @@ export class QuotationRepository {
           quotation_code, customer_id, project_id, new_project_name, project_type_id,
           currency_id, exchange_rate, quotation_date, validity_date, start_date, end_date,
           description, subtotal_amount, tax_id, tax_type, tax_percentage,
-          cgst_amount, sgst_amount, igst_amount, tax_amount, discount_amount,
-          total_amount, terms_conditions, status, planning_required, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          cgst_amount, sgst_amount, igst_amount, tax_amount, discount_amount, discount_type, discount_percentage,
+          total_amount, terms_conditions, status, planning_required, billing_frequency, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           code,
@@ -332,10 +425,13 @@ export class QuotationRepository {
           data.igst_amount || 0,
           data.tax_amount || 0,
           data.discount_amount || 0,
+          (data as any).discount_type || (Number(data.discount_amount) > 0 ? ((data as any).discount_percentage > 0 ? 'percentage' : 'fixed') : 'none'),
+          (data as any).discount_percentage || 0,
           data.total_amount,
           data.terms_conditions || null,
           data.status || 'draft',
           data.planning_required !== undefined ? (data.planning_required ? 1 : 0) : 1,
+          (data as any).billing_frequency || 'milestone',
           userId || data.created_by || null,
         ]
       );
@@ -412,7 +508,7 @@ export class QuotationRepository {
       // Insert line item disciplines
       if (disciplines && disciplines.length > 0) {
         for (const disc of disciplines) {
-          const wbsType = disc.wbs_type === 'material' ? 'material' : (disc.wbs_type === 'both' ? 'both' : 'labour');
+          const wbsType = disc.wbs_type === 'material' ? 'material' : (disc.wbs_type === 'both' ? 'both' : (disc.wbs_type === 'discipline' ? 'discipline' : ((disc as any).module_type === 'discipline' ? 'discipline' : 'labour')));
           const defaultUnit = wbsType === 'material' ? 'Nos' : 'hours';
           const [discRes] = await connection.query(
             `
@@ -482,6 +578,64 @@ export class QuotationRepository {
         }
       }
 
+      // Save quotation_modules
+      let labourModSub = 0;
+      let matModSub = 0;
+      let discModSub = 0;
+
+      for (const d of (disciplines || [])) {
+        const isMat = d.wbs_type === 'material' || (d as any).module_type === 'materials';
+        const isLab = d.wbs_type === 'labour' || (d as any).module_type === 'labour';
+        if (isMat) matModSub += Number(d.amount || 0);
+        else if (isLab) labourModSub += Number(d.amount || 0);
+        else discModSub += Number(d.amount || 0);
+      }
+
+      const qType = (data as any).quotation_type || (
+        (labourModSub > 0 && matModSub > 0) || (discModSub > 0 && (labourModSub > 0 || matModSub > 0)) ? 'combined' :
+        labourModSub > 0 ? 'labour' :
+        matModSub > 0 ? 'materials' : 'discipline'
+      );
+
+      const resolvedFormatId = (qType === 'labour' || qType === 'materials') ? null : (data.format_template_id || null);
+      const resolvedDiscTplId = (qType === 'labour' || qType === 'materials') ? null : (data.discipline_item_template_id || null);
+
+      let templateSnapshot: string | null = null;
+      if (resolvedFormatId) {
+        const [tplRows]: any = await connection.query(`SELECT * FROM quotation_format_templates WHERE id = ?`, [resolvedFormatId]);
+        if (tplRows && tplRows.length > 0) {
+          templateSnapshot = JSON.stringify(tplRows[0]);
+        }
+      }
+
+      await connection.query(
+        `UPDATE quotations SET quotation_type = ?, template_id = ?, format_template_id = ?, discipline_item_template_id = ?, template_snapshot = COALESCE(?, template_snapshot) WHERE quotation_id = ?`,
+        [qType, (data as any).template_id || null, resolvedFormatId, resolvedDiscTplId, templateSnapshot, quotationId]
+      );
+
+      // Insert modules
+      const modulesToInsert = [
+        { type: 'labour', sub: labourModSub },
+        { type: 'materials', sub: matModSub },
+        { type: 'discipline', sub: discModSub },
+      ];
+
+      for (const m of modulesToInsert) {
+        if (m.sub > 0 || qType === m.type || qType === 'combined') {
+          const modRatio = Number(data.subtotal_amount || 0) > 0 ? m.sub / Number(data.subtotal_amount) : 0;
+          const modDisc = Math.round(Number(data.discount_amount || 0) * modRatio * 100) / 100;
+          const modTax = Math.round(Number(data.tax_amount || 0) * modRatio * 100) / 100;
+          const modTotal = m.sub - modDisc + modTax;
+          await connection.query(
+            `INSERT INTO quotation_modules (quotation_id, module_type, subtotal_amount, discount_amount, tax_amount, total_amount, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'active')
+             ON DUPLICATE KEY UPDATE subtotal_amount = VALUES(subtotal_amount), discount_amount = VALUES(discount_amount),
+             tax_amount = VALUES(tax_amount), total_amount = VALUES(total_amount)`,
+            [quotationId, m.type, m.sub, modDisc, modTax, modTotal]
+          );
+        }
+      }
+
       // Insert documents
       if (data.documents && data.documents.length > 0) {
         const [docTypes]: any = await connection.query(`SELECT doc_type_id FROM document_types LIMIT 1`);
@@ -516,6 +670,14 @@ export class QuotationRepository {
 
       await connection.commit();
 
+      if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs)) {
+        try {
+          await PaymentTermService.saveQuotationSlabs(quotationId, (data as any).payment_slabs, Number(data.total_amount || 0));
+        } catch (slabErr) {
+          console.error('Failed to save quotation payment slabs:', slabErr);
+        }
+      }
+
       await AuditService.log({
         user_id: userId,
         action: 'CREATE_QUOTATION',
@@ -534,7 +696,8 @@ export class QuotationRepository {
     }
   }
 
-  static async update(id: number, data: Partial<CreateQuotationDTO>, disciplines?: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
+  static async update(id: number, data: Partial<CreateQuotationDTO>, disciplinesParam?: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
+    const disciplines = disciplinesParam || (data as any).disciplines;
     const connection = await dbPool.getConnection();
     try {
       await connection.beginTransaction();
@@ -565,10 +728,16 @@ export class QuotationRepository {
           igst_amount = COALESCE(?, igst_amount),
           tax_amount = COALESCE(?, tax_amount),
           discount_amount = COALESCE(?, discount_amount),
+          discount_type = COALESCE(?, discount_type),
+          discount_percentage = COALESCE(?, discount_percentage),
           total_amount = COALESCE(?, total_amount),
           terms_conditions = ?,
           status = COALESCE(?, status),
-          planning_required = COALESCE(?, planning_required)
+          planning_required = COALESCE(?, planning_required),
+          billing_frequency = COALESCE(?, billing_frequency),
+          format_template_id = COALESCE(?, format_template_id),
+          discipline_item_template_id = COALESCE(?, discipline_item_template_id),
+          quotation_type = COALESCE(?, quotation_type)
         WHERE quotation_id = ?
       `,
         [
@@ -592,13 +761,26 @@ export class QuotationRepository {
           data.igst_amount,
           data.tax_amount,
           data.discount_amount,
+          (data as any).discount_type || (Number(data.discount_amount) > 0 ? ((data as any).discount_percentage > 0 ? 'percentage' : 'fixed') : null),
+          (data as any).discount_percentage !== undefined ? (data as any).discount_percentage : null,
           data.total_amount,
           data.terms_conditions,
           data.status,
           data.planning_required !== undefined ? (data.planning_required ? 1 : 0) : null,
+          (data as any).billing_frequency || null,
+          (data as any).format_template_id !== undefined ? (data as any).format_template_id : null,
+          (data as any).discipline_item_template_id !== undefined ? (data as any).discipline_item_template_id : null,
+          (data as any).quotation_type || null,
           id,
         ]
       );
+
+      if ((data as any).format_template_id) {
+        const [tplRows]: any = await connection.query(`SELECT * FROM quotation_format_templates WHERE id = ?`, [(data as any).format_template_id]);
+        if (tplRows && tplRows.length > 0) {
+          await connection.query(`UPDATE quotations SET template_snapshot = ? WHERE quotation_id = ?`, [JSON.stringify(tplRows[0]), id]);
+        }
+      }
 
       // Update selected templates if provided
       if (data.selected_templates !== undefined) {
@@ -685,7 +867,7 @@ export class QuotationRepository {
         await connection.query(`DELETE FROM quotation_wbs_material WHERE quotation_id = ?`, [id]);
         await connection.query(`DELETE FROM quotation_disciplines WHERE quotation_id = ?`, [id]);
         for (const disc of disciplines) {
-          const wbsType = disc.wbs_type === 'material' ? 'material' : (disc.wbs_type === 'both' ? 'both' : 'labour');
+          const wbsType = disc.wbs_type === 'material' ? 'material' : (disc.wbs_type === 'both' ? 'both' : (disc.wbs_type === 'discipline' ? 'discipline' : ((disc as any).module_type === 'discipline' ? 'discipline' : 'labour')));
           const defaultUnit = wbsType === 'material' ? 'Nos' : 'hours';
           const [discRes] = await connection.query(
             `
@@ -788,6 +970,14 @@ export class QuotationRepository {
               );
             }
           }
+        }
+      }
+
+      if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs)) {
+        try {
+          await PaymentTermService.saveQuotationSlabs(id, (data as any).payment_slabs, Number(data.total_amount || 0));
+        } catch (slabErr) {
+          console.error('Failed to save quotation payment slabs:', slabErr);
         }
       }
 
@@ -919,6 +1109,34 @@ export class QuotationRepository {
           `UPDATE quotations SET project_id = ? WHERE quotation_id = ?`,
           [projectId, quotationId]
         );
+
+        // Map quotation modules into project_modules
+        const qType = quotation.quotation_type || 'discipline';
+        const targetModules: string[] = [];
+        if (qType === 'discipline') targetModules.push('discipline');
+        else if (qType === 'labour') targetModules.push('labour');
+        else if (qType === 'materials') targetModules.push('materials');
+        else if (qType === 'combined') targetModules.push('labour', 'materials');
+
+        const [qmRows]: any = await connection.query(
+          `SELECT module_type FROM quotation_modules WHERE quotation_id = ?`,
+          [quotationId]
+        );
+        if (qmRows && qmRows.length > 0) {
+          for (const row of qmRows) {
+            if (!targetModules.includes(row.module_type)) {
+              targetModules.push(row.module_type);
+            }
+          }
+        }
+        if (targetModules.length === 0) targetModules.push('discipline');
+
+        for (const m of targetModules) {
+          await connection.query(
+            `INSERT IGNORE INTO project_modules (project_id, module_type) VALUES (?, ?)`,
+            [projectId, m]
+          );
+        }
       }
 
       await connection.commit();
@@ -934,6 +1152,18 @@ export class QuotationRepository {
       if (planRows.length > 0 && planRows[0].status !== 'approved') {
         const { PlanningRepository } = await import('./planning.repository');
         await PlanningRepository.approvePlanning(planRows[0].id, userId, ipAddress);
+      } else {
+        // Direct auto-generation of discipline milestone invoices if planning was already approved or omitted
+        try {
+          const { InvoiceService } = await import('../services/invoice.service');
+          const invoiceService = new InvoiceService();
+          await invoiceService.generateAdvancedInvoices({
+            type: 'slab',
+            project_id: projectId,
+            module_type: 'discipline',
+            user_id: userId,
+          });
+        } catch (_autoErr) {}
       }
 
       return { project_id: projectId };

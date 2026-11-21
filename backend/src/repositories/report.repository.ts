@@ -617,12 +617,18 @@ export class ReportRepository {
         t.task_name,
         t.status AS task_status,
         t.estimated_hours AS planned_hours,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id), 0) +
+        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
+        COALESCE((SELECT SUM(working_hours * COALESCE(rate_snapshot, 25.00)) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         t.required_worker_count,
         GROUP_CONCAT(DISTINCT e.name SEPARATOR ', ') AS assigned_employee_name,
-        GROUP_CONCAT(DISTINCT l.name SEPARATOR ', ') AS assigned_labour_name
+        GROUP_CONCAT(DISTINCT l.name SEPARATOR ', ') AS assigned_labour_name,
+        ss.survey_id,
+        ss.survey_code AS survey_number,
+        ss.survey_date,
+        ss.status AS survey_status,
+        emp_survey.name AS survey_inspector
       FROM tasks t
       JOIN projects p ON t.project_id = p.project_id AND (p.is_deleted = 0 OR p.is_deleted IS NULL)
       LEFT JOIN project_wbs pw ON t.wbs_id = pw.id
@@ -631,6 +637,8 @@ export class ReportRepository {
       LEFT JOIN employees e ON ta.employee_id = e.employee_id AND (e.is_deleted = 0 OR e.is_deleted IS NULL)
       LEFT JOIN labour_work_logs la ON t.task_id = la.task_id AND (la.is_deleted = 0 OR la.is_deleted IS NULL)
       LEFT JOIN labours l ON la.labour_id = l.labour_id
+      LEFT JOIN site_surveys ss ON (ss.task_id = t.task_id OR (ss.project_id = t.project_id AND ss.wbs_id = pw.id))
+      LEFT JOIN employees emp_survey ON ss.conducted_by = emp_survey.employee_id
       WHERE (t.is_deleted = 0 OR t.is_deleted IS NULL)
     `;
     const params: any[] = [];
@@ -816,16 +824,28 @@ export class ReportRepository {
         p.project_code,
         c.customer_name,
         COALESCE(p.budget_amount, 0) AS budget,
-        COALESCE((SELECT SUM(total_amount) FROM quotations WHERE (project_id = p.project_id OR quotation_id = p.source_quotation_id) AND status='approved'), p.budget_amount, 0) AS contract_value,
+        COALESCE(
+          (SELECT SUM(total_amount) FROM quotations WHERE (project_id = p.project_id OR quotation_id = p.source_quotation_id) AND status='approved'),
+          p.approved_quotation_value,
+          p.budget_amount,
+          0
+        ) AS contract_value,
         COALESCE((SELECT SUM(total_amount) FROM invoices WHERE project_id = p.project_id AND status != 'cancelled'), 0) AS invoice_value,
-        COALESCE((
-          SELECT SUM(ip.amount) 
-          FROM invoice_payments ip 
-          JOIN invoices inv ON ip.invoice_id = inv.invoice_id 
-          WHERE inv.project_id = p.project_id AND ip.status = 'completed'
-        ), 0) AS collected_value,
+        COALESCE(
+          (SELECT SUM(ip.amount) FROM invoice_payments ip JOIN invoices inv ON ip.invoice_id = inv.invoice_id WHERE inv.project_id = p.project_id AND ip.status = 'completed'),
+          0
+        ) + COALESCE(
+          (SELECT SUM(ra.allocated_amount) FROM receipt_allocations ra JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id WHERE crv.project_id = p.project_id AND COALESCE(crv.is_cancelled, 0) = 0),
+          0
+        ) AS collected_value,
         COALESCE(p.budget_amount, (SELECT SUM(budget_amount) FROM tasks WHERE project_id = p.project_id), 0) AS planned_cost,
-        COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_labour_cost,
+        COALESCE((
+          SELECT SUM(ts.working_hours * COALESCE(NULLIF(ts.rate_snapshot, 0), NULLIF(e.hourly_rate, 0), 25.00))
+          FROM timesheets ts
+          JOIN employees e ON ts.employee_id = e.employee_id
+          WHERE ts.project_id = p.project_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)
+        ), 0) AS actual_employee_cost,
+        COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_contractor_cost,
         COALESCE(
           (SELECT SUM(qty_out * rate) FROM stock_ledger WHERE project_id = p.project_id AND txn_type IN ('issue', 'consumption')),
           (SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id),
@@ -863,31 +883,219 @@ export class ReportRepository {
       const invoiceRev = Number(r.invoice_value || 0);
       const contractRev = Number(r.contract_value || 0);
       const budgetRev = Number(r.budget || 0);
-      const revenue = invoiceRev > 0 ? invoiceRev : (contractRev > 0 ? contractRev : budgetRev);
-      const labour = Number(r.actual_labour_cost || 0);
+      const collectedRev = Number(r.collected_value || 0);
+      const plannedCost = Number(r.planned_cost || 0);
+      
+      // Recognized Selling Value = Approved Quotation / Contract Value (Single Source of Truth)
+      const sellingAmount = contractRev > 0 ? contractRev : (budgetRev > 0 ? budgetRev : invoiceRev);
+      const revenue = sellingAmount;
+      
+      const empCost = Number(r.actual_employee_cost || 0);
+      const contractorCost = Number(r.actual_contractor_cost || 0);
+      const labour = empCost + contractorCost;
       const material = Number(r.actual_material_cost || 0);
       const equipment = Number(r.actual_equipment_cost || 0);
       const vendor = Number(r.actual_vendor_cost || 0);
-      const actualCost = labour + material + equipment + vendor;
-      const profitLoss = revenue - actualCost;
-      const profitMargin = revenue > 0 ? (profitLoss / revenue) * 100 : 0;
+      
+      const actualCost = empCost + contractorCost + material + equipment + vendor;
+      const profitLoss = sellingAmount - actualCost;
+      const profitMargin = sellingAmount > 0 ? (profitLoss / sellingAmount) * 100 : 0;
+      const outstanding = Math.max(0, invoiceRev - collectedRev);
+      const estimatedProfitLoss = sellingAmount - plannedCost;
 
       return {
         ...r,
-        contract_value: Number(r.contract_value),
+        selling_price: sellingAmount,
+        selling_value: sellingAmount,
+        contract_value: sellingAmount,
+        quoted_revenue: sellingAmount,
         invoice_value: invoiceRev,
-        collected_value: Number(r.collected_value),
-        planned_cost: Number(r.planned_cost),
+        invoiced_revenue: invoiceRev,
+        collected_value: collectedRev,
+        collected_revenue: collectedRev,
+        customer_outstanding: outstanding,
+        planned_cost: plannedCost,
+        estimated_cost: plannedCost,
+        actual_employee_cost: empCost,
+        actual_contractor_cost: contractorCost,
         actual_labour_cost: labour,
         actual_material_cost: material,
         actual_equipment_cost: equipment,
         actual_vendor_cost: vendor,
         other_cost: equipment + vendor,
         total_actual_cost: actualCost,
+        actual_cost: actualCost,
         profit_loss: profitLoss,
+        actual_profit_loss: profitLoss,
+        gross_profit: profitLoss,
+        estimated_profit_loss: estimatedProfitLoss,
         profit_margin_percentage: Math.round(profitMargin * 100) / 100,
+        gross_margin_percentage: Math.round(profitMargin * 100) / 100,
       };
     });
+  }
+
+  // 15B. Discipline Profit & Loss Drill-Down Report
+  async getDisciplineProfitLossReport(projectId: number): Promise<any> {
+    if (!projectId || isNaN(projectId)) {
+      throw new Error('Valid Project ID is required');
+    }
+
+    // Get project basic info
+    const [projectRows] = await dbPool.execute<RowDataPacket[]>(
+      `SELECT p.project_id, p.project_name, p.project_code, c.customer_name,
+              COALESCE((SELECT SUM(total_amount) FROM quotations WHERE (project_id = p.project_id OR quotation_id = p.source_quotation_id) AND status='approved'), p.approved_quotation_value, p.budget_amount, 0) AS contract_value
+       FROM projects p
+       LEFT JOIN customers c ON p.customer_id = c.customer_id
+       WHERE p.project_id = ?`,
+      [projectId]
+    );
+
+    if (projectRows.length === 0) {
+      throw new Error('Project not found');
+    }
+    const project = projectRows[0];
+
+    // Get disciplines (project_wbs) with actuals
+    const [wbsRows] = await dbPool.execute<RowDataPacket[]>(
+      `SELECT 
+         pw.id AS project_wbs_id,
+         pw.project_id,
+         pw.wbs_id,
+         COALESCE(w.wbs_name, pw.wbs_name, 'Discipline') AS discipline_name,
+         COALESCE(w.wbs_code, pw.wbs_code, 'WBS') AS discipline_code,
+         COALESCE(pw.note, '') AS scope_description,
+         COALESCE(pw.unit, 'Lot') AS unit_of_measure,
+         COALESCE(pw.planned_quantity, 1) AS quantity,
+         COALESCE(pw.rate, 0) AS unit_rate,
+         COALESCE(pw.budget_amount, 0) AS budget_amount,
+         COALESCE(pw.total_hours, 0) AS planned_hours,
+         COALESCE((
+           SELECT SUM(ts.working_hours) 
+           FROM timesheets ts 
+           WHERE (ts.wbs_id = pw.id OR ts.wbs_id = pw.wbs_id) AND ts.project_id = pw.project_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)
+         ), 0) AS actual_hours,
+         COALESCE((
+           SELECT SUM(ts.working_hours * COALESCE(NULLIF(ts.rate_snapshot, 0), NULLIF(e.hourly_rate, 0), 25.00))
+           FROM timesheets ts
+           JOIN employees e ON ts.employee_id = e.employee_id
+           WHERE (ts.wbs_id = pw.id OR ts.wbs_id = pw.wbs_id) AND ts.project_id = pw.project_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)
+         ), 0) AS actual_employee_cost,
+         COALESCE((
+           SELECT SUM(amount) 
+           FROM labour_work_logs 
+           WHERE (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND project_id = pw.project_id AND (is_deleted = 0 OR is_deleted IS NULL)
+         ), 0) AS actual_contractor_cost,
+         COALESCE((
+           SELECT SUM(sl.qty_out * sl.rate)
+           FROM stock_ledger sl
+           WHERE (sl.wbs_id = pw.id OR sl.wbs_id = pw.wbs_id) AND sl.project_id = pw.project_id AND sl.txn_type IN ('issue', 'consumption')
+         ), 0) AS actual_material_cost
+       FROM project_wbs pw
+       LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
+       WHERE pw.project_id = ? AND pw.deleted_at IS NULL
+       ORDER BY pw.id ASC`,
+      [projectId]
+    );
+
+    // Get tasks under this project
+    const [taskRows] = await dbPool.execute<RowDataPacket[]>(
+      `SELECT 
+         t.task_id,
+         t.wbs_id,
+         t.task_name,
+         t.status,
+         t.estimated_hours AS planned_hours,
+         COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
+         COALESCE((SELECT SUM(working_hours * COALESCE(NULLIF(rate_snapshot, 0), 25.00)) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
+         ss.survey_id,
+         ss.survey_code AS survey_number,
+         ss.status AS survey_status,
+         ss.survey_date
+       FROM tasks t
+       LEFT JOIN site_surveys ss ON ss.task_id = t.task_id
+       WHERE t.project_id = ? AND (t.is_deleted = 0 OR t.is_deleted IS NULL)
+       ORDER BY t.task_id ASC`,
+      [projectId]
+    );
+
+    // Map tasks to disciplines
+    const disciplines = wbsRows.map((dw: any) => {
+      const dwTasks = taskRows.filter((t: any) => t.wbs_id === dw.project_wbs_id || t.wbs_id === dw.wbs_id);
+      const budget = Number(dw.budget_amount || 0);
+      const empCost = Number(dw.actual_employee_cost || 0);
+      const contCost = Number(dw.actual_contractor_cost || 0);
+      const matCost = Number(dw.actual_material_cost || 0);
+      const totalCost = empCost + contCost + matCost;
+      const profit = budget - totalCost;
+      const margin = budget > 0 ? (profit / budget) * 100 : 0;
+
+      return {
+        ...dw,
+        selling_budget: budget,
+        actual_employee_cost: empCost,
+        actual_contractor_cost: contCost,
+        actual_material_cost: matCost,
+        total_actual_cost: totalCost,
+        gross_profit: profit,
+        gross_margin_percentage: Math.round(margin * 100) / 100,
+        tasks: dwTasks,
+      };
+    });
+
+    return {
+      project,
+      disciplines,
+    };
+  }
+
+  // 15C. HR Employee Attendance & Workforce Cost Report
+  async getEmployeeAttendanceCostReport(filters?: any): Promise<any[]> {
+    let sql = `
+      SELECT 
+        e.employee_id,
+        e.employee_code,
+        e.name AS employee_name,
+        e.department,
+        COALESCE(e.hourly_rate, 25.00) AS hourly_rate,
+        COUNT(DISTINCT al.attendance_date) AS total_attendance_days,
+        COALESCE(SUM(al.total_working_hours), 0) AS attendance_logged_hours,
+        COALESCE(SUM(ts.working_hours), 0) AS timesheet_working_hours,
+        COALESCE(SUM(ts.working_hours * COALESCE(NULLIF(ts.rate_snapshot, 0), NULLIF(e.hourly_rate, 0), 25.00)), 0) AS total_timesheet_cost,
+        COALESCE(SUM(al.total_working_hours * COALESCE(NULLIF(e.hourly_rate, 0), 25.00)), 0) AS total_attendance_cost
+      FROM employees e
+      LEFT JOIN attendance_logs al ON e.employee_id = al.employee_id AND (al.is_deleted = 0 OR al.is_deleted IS NULL)
+    `;
+    
+    const conditions: string[] = ['(e.is_deleted = 0 OR e.is_deleted IS NULL)'];
+    const params: any[] = [];
+
+    if (filters?.employee_id) {
+      conditions.push('e.employee_id = ?');
+      params.push(filters.employee_id);
+    }
+    if (filters?.department) {
+      conditions.push('e.department = ?');
+      params.push(filters.department);
+    }
+
+    sql += `
+      LEFT JOIN timesheets ts ON e.employee_id = ts.employee_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY e.employee_id
+      ORDER BY e.name ASC
+    `;
+
+    const [rows] = await dbPool.execute<RowDataPacket[]>(sql, params);
+    return rows.map((r: any) => ({
+      ...r,
+      hourly_rate: Number(r.hourly_rate || 25),
+      total_attendance_days: Number(r.total_attendance_days || 0),
+      attendance_logged_hours: Number(r.attendance_logged_hours || 0),
+      timesheet_working_hours: Number(r.timesheet_working_hours || 0),
+      total_timesheet_cost: Number(r.total_timesheet_cost || 0),
+      total_attendance_cost: Number(r.total_attendance_cost || 0),
+    }));
   }
 
   // 16. Planned vs Actual Report
@@ -950,5 +1158,168 @@ export class ReportRepository {
         total_variance: plannedTotal - actualTotal,
       };
     });
+  }
+
+  /**
+   * Quotation Analysis Report: type-wise (labour, materials, discipline, combined), status breakdown, conversion rates
+   */
+  async getQuotationAnalysisReport(filters?: { projectId?: number; customerId?: number; quotationType?: string; status?: string }): Promise<any> {
+    const conditions: string[] = ['1=1'];
+    const params: any[] = [];
+
+    if (filters?.projectId) {
+      conditions.push('q.project_id = ?');
+      params.push(filters.projectId);
+    }
+    if (filters?.customerId) {
+      conditions.push('q.customer_id = ?');
+      params.push(filters.customerId);
+    }
+    if (filters?.quotationType) {
+      conditions.push('q.quotation_type = ?');
+      params.push(filters.quotationType);
+    }
+    if (filters?.status) {
+      conditions.push('q.status = ?');
+      params.push(filters.status);
+    }
+
+    const where = conditions.join(' AND ');
+
+    const [rows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+        q.quotation_id, q.quotation_number, q.quotation_type, q.status, q.quotation_date,
+        q.subtotal_amount, q.discount_amount, q.tax_amount, q.total_amount,
+        p.project_name, p.project_code, c.customer_name,
+        COALESCE(GROUP_CONCAT(DISTINCT qm.module_type SEPARATOR ', '), q.quotation_type) AS module_breakdown
+       FROM quotations q
+       LEFT JOIN projects p ON q.project_id = p.project_id
+       LEFT JOIN customers c ON q.customer_id = c.customer_id
+       LEFT JOIN quotation_modules qm ON q.quotation_id = qm.quotation_id
+       WHERE ${where}
+       GROUP BY q.quotation_id
+       ORDER BY q.quotation_date DESC, q.quotation_id DESC`,
+      params
+    );
+
+    // Summary calculations
+    const totalQuotations = rows.length;
+    const approvedQuotations = rows.filter((r: any) => r.status === 'approved').length;
+    const totalValue = rows.reduce((s: number, r: any) => s + Number(r.total_amount || 0), 0);
+    const approvedValue = rows.filter((r: any) => r.status === 'approved').reduce((s: number, r: any) => s + Number(r.total_amount || 0), 0);
+    const conversionRate = totalQuotations > 0 ? (approvedQuotations / totalQuotations) * 100 : 0;
+
+    const typeBreakdown: Record<string, { count: number; value: number }> = {};
+    for (const r of rows as any[]) {
+      const t = r.quotation_type || 'discipline';
+      if (!typeBreakdown[t]) typeBreakdown[t] = { count: 0, value: 0 };
+      typeBreakdown[t].count += 1;
+      typeBreakdown[t].value += Number(r.total_amount || 0);
+    }
+
+    return {
+      summary: {
+        total_quotations: totalQuotations,
+        approved_quotations: approvedQuotations,
+        total_value: totalValue,
+        approved_value: approvedValue,
+        conversion_rate_percent: Number(conversionRate.toFixed(2)),
+        type_breakdown: typeBreakdown,
+      },
+      items: rows,
+    };
+  }
+
+  /**
+   * Tax Report: Component-wise breakdown (CGST, SGST, IGST, VAT), country breakdown
+   */
+  async getTaxReport(filters?: { countryId?: number; startDate?: string; endDate?: string }): Promise<any> {
+    const conditions: string[] = ["inv.status != 'cancelled'"];
+    const params: any[] = [];
+
+    if (filters?.countryId) {
+      conditions.push('inv.country_id = ?');
+      params.push(filters.countryId);
+    }
+    if (filters?.startDate) {
+      conditions.push('inv.invoice_date >= ?');
+      params.push(filters.startDate);
+    }
+    if (filters?.endDate) {
+      conditions.push('inv.invoice_date <= ?');
+      params.push(filters.endDate);
+    }
+
+    const where = conditions.join(' AND ');
+
+    const [rows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+        inv.invoice_id, inv.invoice_number, inv.invoice_date, inv.subtotal_amount,
+        inv.tax_amount, inv.total_amount, inv.cgst_amount, inv.sgst_amount, inv.igst_amount,
+        c.country_name, c.tax_system_name, p.project_name
+       FROM invoices inv
+       LEFT JOIN countries c ON inv.country_id = c.country_id
+       LEFT JOIN projects p ON inv.project_id = p.project_id
+       WHERE ${where}
+       ORDER BY inv.invoice_date DESC`,
+      params
+    );
+
+    let totalTaxable = 0;
+    let totalTax = 0;
+    let totalCgst = 0;
+    let totalSgst = 0;
+    let totalIgst = 0;
+
+    for (const r of rows as any[]) {
+      totalTaxable += Number(r.subtotal_amount || 0);
+      totalTax += Number(r.tax_amount || 0);
+      totalCgst += Number(r.cgst_amount || 0);
+      totalSgst += Number(r.sgst_amount || 0);
+      totalIgst += Number(r.igst_amount || 0);
+    }
+
+    return {
+      summary: {
+        total_taxable_amount: totalTaxable,
+        total_tax_collected: totalTax,
+        cgst_total: totalCgst,
+        sgst_total: totalSgst,
+        igst_total: totalIgst,
+      },
+      items: rows,
+    };
+  }
+
+  /**
+   * Module Billing Report: Module-wise + consolidated: contract, invoiced, received, balance
+   */
+  async getModuleBillingReport(filters?: { projectId?: number }): Promise<any> {
+    const conditions: string[] = ['1=1'];
+    const params: any[] = [];
+
+    if (filters?.projectId) {
+      conditions.push('bm.project_id = ?');
+      params.push(filters.projectId);
+    }
+
+    const [rows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+        bm.id, bm.project_id, bm.total_contract_amount, bm.total_invoiced_amount,
+        bm.total_received_amount, bm.total_outstanding_amount,
+        p.project_name, p.project_code, c.customer_name,
+        mbd.module_type, mbd.contract_amount as module_contract,
+        mbd.invoiced_amount as module_invoiced, mbd.received_amount as module_received,
+        mbd.outstanding_amount as module_outstanding
+       FROM billing_master bm
+       JOIN projects p ON bm.project_id = p.project_id
+       LEFT JOIN customers c ON bm.customer_id = c.customer_id
+       LEFT JOIN module_billing_details mbd ON bm.id = mbd.billing_master_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY bm.project_id DESC, mbd.module_type ASC`,
+      params
+    );
+
+    return rows;
   }
 }

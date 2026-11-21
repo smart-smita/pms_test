@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import { DataTable, Column } from '../components/common/DataTable';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
@@ -31,12 +32,26 @@ interface QuotationsProps {
 
 export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
   const { user } = useAuth();
+  const { moduleFilter } = useModuleFilter();
   const isAdminOrManager =
     user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || user?.role_name === 'Manager';
 
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  const filteredQuotations = useMemo(() => {
+    if (moduleFilter === 'discipline') {
+      return quotations.filter((q) => q.quotation_type === 'discipline' || (q as any).quotation_type === 'combined');
+    }
+    if (moduleFilter === 'labour') {
+      return quotations.filter((q) => q.quotation_type === 'labour' || (q as any).quotation_type === 'combined');
+    }
+    if (moduleFilter === 'materials') {
+      return quotations.filter((q) => q.quotation_type === 'materials' || (q as any).quotation_type === 'combined');
+    }
+    return quotations;
+  }, [quotations, moduleFilter]);
 
   // Filters
   const [filterCustomer, setFilterCustomer] = useState('');
@@ -56,6 +71,7 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
     const params = new URLSearchParams();
     if (filterCustomer) params.append('customer_id', filterCustomer);
     if (filterStatus) params.append('status', filterStatus);
+    if (moduleFilter && moduleFilter !== 'all') params.append('module_type', moduleFilter);
     if (params.toString()) url += `?${params.toString()}`;
 
     const res = await apiRequest<Quotation[]>(url);
@@ -76,7 +92,7 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
 
   useEffect(() => {
     fetchQuotations();
-  }, [filterCustomer, filterStatus]);
+  }, [filterCustomer, filterStatus, moduleFilter]);
 
   const handleCreateNew = () => {
     if (onNavigate) {
@@ -269,10 +285,13 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
       <div className="page-header" style={{ marginBottom: '1.5rem' }}>
         <div>
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={24} color="var(--accent-primary)" /> Quotations
+            <FileText size={24} color="var(--accent-primary)" />
+            {moduleFilter === 'discipline' ? 'Discipline Quotations' : (moduleFilter === 'labour' ? 'Labour Quotations' : (moduleFilter === 'materials' ? 'Materials Quotations' : 'Quotations'))}
           </h1>
           <p className="page-subtitle" style={{ color: 'var(--text-muted)' }}>
-            Manage commercial client proposals, combined WBS trees, terms, and approval workflows
+            {moduleFilter === 'discipline'
+              ? 'Manage discipline work proposals, scope items, milestone payment terms, and client approvals'
+              : 'Manage commercial client proposals, combined WBS trees, terms, and approval workflows'}
           </p>
         </div>
 
@@ -342,7 +361,7 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
       <div className="glass-card" style={{ padding: '1.25rem' }}>
         <DataTable
           columns={columns}
-          data={quotations}
+          data={filteredQuotations}
           searchPlaceholder="Search quotations by code, customer, or project..."
           exportFilename="quotations_list"
           isLoading={isLoading}

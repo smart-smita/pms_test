@@ -25,7 +25,9 @@ import {
   Printer,
   ChevronRight,
   Briefcase,
+  Mail,
 } from 'lucide-react';
+import { QuotationEmailModal } from '../components/quotations/QuotationEmailModal';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
 
@@ -47,6 +49,7 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
   // Reject Modal State
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
 
   const fetchQuotation = async () => {
     setIsLoading(true);
@@ -163,7 +166,7 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
       ['Created By', quotation.created_by_name || ''],
       ['Approved By', quotation.approved_by_name || ''],
       [''],
-      ['--- WBS Line Items ---'],
+      ['--- Discipline Line Items ---'],
       ['Discipline / Task', 'Type', 'Description', 'Quantity / Hours', 'Unit', 'Rate', 'Amount'],
     ];
 
@@ -316,6 +319,29 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
               >
                 {quotation.status?.replace('_', ' ').toUpperCase()}
               </Badge>
+              {quotation.quotation_type === 'labour' && (
+                <Badge variant="warning">👷 LABOUR QUOTATION</Badge>
+              )}
+              {quotation.quotation_type === 'materials' && (
+                <Badge variant="info">📦 MATERIALS QUOTATION</Badge>
+              )}
+              {quotation.quotation_type === 'discipline' && (
+                <>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '0.2rem 0.55rem', borderRadius: '4px', background: '#4338ca', color: '#ffffff' }}>
+                    📐 DISCIPLINE QUOTATION
+                  </span>
+                  {quotation.format_template_name && (
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.55rem', borderRadius: '4px', background: 'rgba(99, 102, 241, 0.12)', color: 'var(--accent-primary)', border: '1px solid rgba(99, 102, 241, 0.25)' }}>
+                      Format: {quotation.format_template_name}
+                    </span>
+                  )}
+                  {quotation.discipline_item_template_name && (
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '0.2rem 0.55rem', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.12)', color: '#059669', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                      Catalog: {quotation.discipline_item_template_name}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
             <p className="page-subtitle" style={{ color: 'var(--text-muted)', marginTop: '0.2rem' }}>
               Created for {quotation.customer_name} • {quotation.project_name || 'New Project'}
@@ -349,6 +375,15 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
             style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
           >
             <FileSpreadsheet size={15} /> Export
+          </Button>
+
+          <Button
+            variant="secondary"
+            onClick={() => setIsEmailModalOpen(true)}
+            title="Dispatch Quotation to Client via Email"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#2563eb', borderColor: 'rgba(37, 99, 235, 0.3)' }}
+          >
+            <Mail size={15} /> Send Email
           </Button>
 
           {quotation.status === 'approved' && onNavigate && (
@@ -516,13 +551,13 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}>
                 <HardHat size={18} color="var(--warning)" />
-                <span>WBS Tasks & Breakdown ({(quotation.disciplines || []).length} items)</span>
+                <span>Discipline Tasks & Breakdown ({(quotation.disciplines || []).length} items)</span>
               </div>
             </div>
 
             {(quotation.disciplines || []).length === 0 ? (
               <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                No WBS tasks recorded.
+                No Discipline tasks recorded.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -722,7 +757,8 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '1.5rem',
+                            flexWrap: 'wrap',
+                            gap: '1.25rem',
                             fontSize: '0.8rem',
                             color: 'var(--text-muted)',
                             marginTop: '0.5rem',
@@ -730,7 +766,15 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                             borderTop: '1px dashed var(--border-color)',
                           }}
                         >
-                          {d.wbs_type === 'material' ? (
+                          {quotation.quotation_type === 'discipline' || d.wbs_type === 'discipline' ? (
+                            <>
+                              <span>Item: <strong style={{ color: 'var(--text-primary)' }}>{d.item_name || d.discipline_name}</strong></span>
+                              {d.description && <span>Specs: <strong style={{ color: 'var(--text-secondary)' }}>{d.description}</strong></span>}
+                              <span>Quantity: <strong style={{ color: 'var(--text-primary)' }}>{d.quantity || 1} {d.unit || 'Nos'}</strong></span>
+                              <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.rate || 0).toFixed(2)}</strong></span>
+                              <span>Amount: <strong style={{ color: 'var(--accent-primary)' }}>{currencySymbol} {Number(d.amount || 0).toFixed(2)}</strong></span>
+                            </>
+                          ) : d.wbs_type === 'material' ? (
                             <>
                               <span>Item: <strong style={{ color: 'var(--text-primary)' }}>{d.material_name || d.discipline_name}</strong></span>
                               <span>Quantity: <strong style={{ color: 'var(--text-primary)' }}>{d.material_quantity || d.quantity || 1} {d.material_unit || d.unit || 'Nos'}</strong></span>
@@ -753,30 +797,83 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
             )}
           </div>
 
-          {/* Terms & Conditions */}
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '1rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                marginBottom: '1rem',
-                paddingBottom: '0.5rem',
-                borderBottom: '1px solid var(--border-color)',
-              }}
-            >
-              <FileText size={18} color="var(--accent-primary)" />
-              <span>Terms & Conditions ({(quotation.terms_snapshots || []).length} clauses)</span>
-            </div>
-
-            {(quotation.terms_snapshots || []).length === 0 ? (
-              <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                Standard project terms apply.
+          {/* Payment Slabs & Milestones Schedule */}
+          {(quotation.payment_slabs || []).length > 0 && (
+            <div className="glass-card" style={{ padding: '1.25rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '1rem',
+                  paddingBottom: '0.5rem',
+                  borderBottom: '1px solid var(--border-color)',
+                }}
+              >
+                <Calendar size={18} color="#4338ca" />
+                <span>Payment Slabs & Milestones Schedule ({quotation.payment_slabs.length} stages)</span>
               </div>
-            ) : (
+
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', fontSize: '0.82rem', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                      <th style={{ padding: '0.4rem 0.5rem', width: '30px' }}>#</th>
+                      <th style={{ padding: '0.4rem 0.5rem' }}>Slab Name</th>
+                      <th style={{ padding: '0.4rem 0.5rem' }}>Description</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Percentage</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Calculated Amount</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'center' }}>Billing Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {quotation.payment_slabs.map((s: any, idx: number) => (
+                      <tr key={s.id || idx} style={{ borderBottom: idx === quotation.payment_slabs.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
+                        <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                        <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{s.slab_name}</td>
+                        <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-secondary)' }}>{s.description || s.milestone_name || 'Stage milestone'}</td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#4338ca' }}>
+                          {s.percentage != null ? `${Number(s.percentage).toFixed(1)}%` : '-'}
+                        </td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {currencySymbol} {Number(s.calculated_amount || s.fixed_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
+                          <Badge variant={s.status === 'paid' ? 'success' : s.status === 'billed' ? 'info' : 'neutral'}>
+                            {(s.status || 'pending').toUpperCase()}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Terms & Conditions (Only shown if terms are available) */}
+          {(quotation.terms_snapshots || []).length > 0 && (
+            <div className="glass-card" style={{ padding: '1.25rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '1rem',
+                  paddingBottom: '0.5rem',
+                  borderBottom: '1px solid var(--border-color)',
+                }}
+              >
+                <FileText size={18} color="var(--accent-primary)" />
+                <span>Terms & Conditions ({quotation.terms_snapshots.length} clauses)</span>
+              </div>
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {quotation.terms_snapshots.map((term: any, idx: number) => (
                   <div
@@ -797,8 +894,8 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Supporting Documents */}
           <div className="glass-card" style={{ padding: '1.25rem' }}>
@@ -1000,6 +1097,14 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
           </div>
         </div>
       </Modal>
+
+      {/* Quotation Email Modal */}
+      <QuotationEmailModal
+        isOpen={isEmailModalOpen}
+        onClose={() => setIsEmailModalOpen(false)}
+        quotation={quotation}
+        onSuccess={() => fetchQuotation()}
+      />
     </div>
   );
 };

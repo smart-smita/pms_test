@@ -16,6 +16,7 @@ import { PlanningTasksTab } from '../components/planning/PlanningTasksTab';
 import { PlanningDependenciesTab } from '../components/planning/PlanningDependenciesTab';
 import { PlanningLabourTab } from '../components/planning/PlanningLabourTab';
 import { PlanningMaterialsTab } from '../components/planning/PlanningMaterialsTab';
+import { PlanningPaymentSlabsTab } from '../components/planning/PlanningPaymentSlabsTab';
 import { PlanningTermsTab } from '../components/planning/PlanningTermsTab';
 import { PlanningCalendarTab } from '../components/planning/PlanningCalendarTab';
 import { PlanningGanttTab } from '../components/planning/PlanningGanttTab';
@@ -275,10 +276,47 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
   };
 
   // Local State Update Handlers
-  const handleUpdateWbsList = (updatedWbs: any[]) => {
-    const updated = { ...planningData, wbs: updatedWbs };
+  const handleUpdateWbsList = (updatedWbs: any[], updatedTasks?: any[]) => {
+    const updated = {
+      ...planningData,
+      wbs: updatedWbs,
+      ...(updatedTasks ? { tasks: updatedTasks } : {})
+    };
     setPlanningData(updated);
     handleSaveDraft(updated);
+  };
+
+  const handleSyncSlabsToDisciplineBudget = () => {
+    if (!planningData) return;
+    const wbsList = planningData.wbs || [];
+    const slabsList = planningData.payment_slabs || [];
+    const totalDisciplineBudget = wbsList.reduce(
+      (sum: number, w: any) => sum + Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0),
+      0
+    );
+
+    if (totalDisciplineBudget <= 0) {
+      showError('Discipline budget must be greater than 0 to sync payment slabs.');
+      return;
+    }
+
+    const updatedSlabs = slabsList.map((s: any) => {
+      const pct = Number(s.percentage || 0);
+      const newAmt = Number(((pct * totalDisciplineBudget) / 100).toFixed(2));
+      return {
+        ...s,
+        calculated_amount: newAmt,
+      };
+    });
+
+    const updated = {
+      ...planningData,
+      total_budget: totalDisciplineBudget,
+      payment_slabs: updatedSlabs,
+    };
+    setPlanningData(updated);
+    handleSaveDraft(updated);
+    showSuccess(`Payment slabs synchronized to Discipline Budget: ₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
   };
 
   const handleUpdateTasksList = (updatedTasks: any[]) => {
@@ -311,6 +349,12 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
     handleSaveDraft(updated);
   };
 
+  const handleUpdatePaymentSlabs = (updatedSlabs: any[]) => {
+    const updated = { ...planningData, payment_slabs: updatedSlabs };
+    setPlanningData(updated);
+    handleSaveDraft(updated);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', paddingBottom: '3rem' }}>
       {selectedPlanningId ? (
@@ -334,6 +378,7 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
                 onApprove={handleApprovePlanning}
                 onReject={() => setIsRejectModalOpen(true)}
                 onOpenDiffModal={() => setIsDiffModalOpen(true)}
+                onSyncSlabs={handleSyncSlabsToDisciplineBudget}
                 isSaving={isSaving}
                 isAdminOrManager={isAdminOrManager}
               />
@@ -376,6 +421,13 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
                   <PlanningMaterialsTab
                     planning={planningData}
                     onUpdateMaterialsList={handleUpdateMaterialsList}
+                    isReadOnly={planningData.status === 'approved'}
+                  />
+                )}
+                {activeTab === 'slabs' && (
+                  <PlanningPaymentSlabsTab
+                    planning={planningData}
+                    onUpdatePaymentSlabs={handleUpdatePaymentSlabs}
                     isReadOnly={planningData.status === 'approved'}
                   />
                 )}

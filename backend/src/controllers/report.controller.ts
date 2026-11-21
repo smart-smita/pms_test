@@ -13,10 +13,18 @@ export class ReportController {
     let managerId = undefined;
     const userId = user?.employee_id || user?.userId || user?.id;
 
-    if (user && user.role_name === 'Employee') {
-      empId = userId;
-    } else if (user && user.role_name === 'Manager') {
-      managerId = userId;
+    if (user) {
+      const roleName = String(user.role_name || '');
+      const roleId = user.role_id;
+      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+
+      if (!isAdm) {
+        if (isMgr) managerId = userId;
+        if (isEmp) empId = userId;
+      }
     }
     return { empId, managerId };
   }
@@ -209,6 +217,44 @@ export class ReportController {
     }
   };
 
+  getDisciplineProfitLossReport = async (req: Request, res: Response) => {
+    try {
+      const projectId = parseInt(req.params.projectId || req.query.projectId as string, 10);
+      if (!projectId || isNaN(projectId)) {
+        return sendError(res, 'Valid projectId is required', [], 400);
+      }
+      const { managerId } = this.getRoleIds(req);
+      if (managerId) {
+        const [access]: any = await dbPool.query(
+          `SELECT 1 FROM projects p 
+           WHERE p.project_id = ? AND (
+             p.project_id IN (SELECT project_id FROM manager_projects WHERE manager_id = ?) 
+             OR p.project_manager_id = ?
+           )`,
+          [projectId, managerId, managerId]
+        );
+        if (access.length === 0) {
+          return sendError(res, 'Forbidden: You do not have access to reports for this project', [], 403);
+        }
+      }
+      const data = await this.reportService.getDisciplineProfitLossReport(projectId);
+      return sendSuccess(res, 'Discipline Profit/Loss drill-down retrieved successfully', data);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to generate discipline profit loss report', [], 500);
+    }
+  };
+
+  getEmployeeAttendanceCostReport = async (req: Request, res: Response) => {
+    try {
+      const { empId, managerId } = this.getRoleIds(req);
+      const filters = { ...req.query, employee_id: empId, manager_id: managerId };
+      const data = await this.reportService.getEmployeeAttendanceCostReport(filters);
+      return sendSuccess(res, 'Employee attendance cost report generated successfully', data);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to generate attendance cost report', [], 500);
+    }
+  };
+
   downloadProjectProfitLossPdf = async (req: Request, res: Response) => {
     try {
       const { empId, managerId } = this.getRoleIds(req);
@@ -271,6 +317,20 @@ export class ReportController {
   getWbsBudgetVsActual = async (req: Request, res: Response) => {
     try {
       const projectId = parseInt(req.params.projectId, 10);
+      const { managerId } = this.getRoleIds(req);
+      if (managerId) {
+        const [access]: any = await dbPool.query(
+          `SELECT 1 FROM projects p 
+           WHERE p.project_id = ? AND (
+             p.project_id IN (SELECT project_id FROM manager_projects WHERE manager_id = ?) 
+             OR p.project_manager_id = ?
+           )`,
+          [projectId, managerId, managerId]
+        );
+        if (access.length === 0) {
+          return sendError(res, 'Forbidden: You do not have access to reports for this project', [], 403);
+        }
+      }
       const { ProjectFinancialService } = await import('../services/projectFinancial.service');
       const finSvc = new ProjectFinancialService();
       const data = await finSvc.getWbsBudgetVsActual(projectId);
@@ -360,6 +420,43 @@ export class ReportController {
       return sendSuccess(res, 'Material stock valuation report retrieved successfully', data);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to retrieve material stock valuation', [], 500);
+    }
+  };
+
+  getQuotationAnalysis = async (req: Request, res: Response) => {
+    try {
+      const projectId = req.query.project_id ? parseInt(req.query.project_id as string, 10) : undefined;
+      const customerId = req.query.customer_id ? parseInt(req.query.customer_id as string, 10) : undefined;
+      const quotationType = req.query.quotation_type as string | undefined;
+      const status = req.query.status as string | undefined;
+
+      const report = await this.reportService.getQuotationAnalysisReport({ projectId, customerId, quotationType, status });
+      return sendSuccess(res, 'Quotation analysis report retrieved successfully', report);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to retrieve quotation analysis report', [], 500);
+    }
+  };
+
+  getTaxBreakdown = async (req: Request, res: Response) => {
+    try {
+      const countryId = req.query.country_id ? parseInt(req.query.country_id as string, 10) : undefined;
+      const startDate = req.query.start_date as string | undefined;
+      const endDate = req.query.end_date as string | undefined;
+
+      const report = await this.reportService.getTaxReport({ countryId, startDate, endDate });
+      return sendSuccess(res, 'Tax breakdown report retrieved successfully', report);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to retrieve tax report', [], 500);
+    }
+  };
+
+  getModuleBilling = async (req: Request, res: Response) => {
+    try {
+      const projectId = req.query.project_id ? parseInt(req.query.project_id as string, 10) : undefined;
+      const report = await this.reportService.getModuleBillingReport({ projectId });
+      return sendSuccess(res, 'Module billing report retrieved successfully', report);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to retrieve module billing report', [], 500);
     }
   };
 }

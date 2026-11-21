@@ -56,6 +56,10 @@ export interface InvoiceRow {
   quotation_id?: number | null;
   quotation_code?: string;
   schedule_id?: number | null;
+  slab_id?: number | null;
+  slab_name?: string;
+  milestone_name?: string;
+  module_type?: string;
   billing_month?: string;
   survey_id?: number | null;
   currency_id: number;
@@ -70,10 +74,22 @@ export interface InvoiceRow {
   igst_amount?: number;
   invoice_date: string;
   due_date: string;
+  gross_amount?: number;
+  discount_amount?: number;
+  discount_percentage?: number;
+  taxable_amount?: number;
   subtotal_amount: number;
   tax_amount: number;
   total_amount: number;
   paid_amount?: number;
+  outstanding_amount?: number;
+  billing_frequency?: 'one_time' | 'yearly' | 'monthly' | 'milestone';
+  billing_year?: number | null;
+  period_start_date?: string | null;
+  period_end_date?: string | null;
+  tax_snapshot?: string | any;
+  tax_rate?: number;
+  foreign_tax_amount?: number;
   status: 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_paid' | 'paid' | 'cancelled';
   original_invoice_id?: number | null;
   is_credit_note?: boolean | number;
@@ -221,7 +237,7 @@ export class InvoiceRepository {
   }
 
   // ── Invoices ─────────────────────────────────────────────────────────────
-  async getInvoices(projectId?: number): Promise<InvoiceRow[]> {
+  async getInvoices(projectId?: number, filters: { module_type?: string; customer_id?: number; status?: string } = {}): Promise<InvoiceRow[]> {
     let sql = `SELECT i.*, 
                       cust.customer_name, 
                       cust.email AS customer_email,
@@ -238,7 +254,10 @@ export class InvoiceRepository {
                       t.tax_name, 
                       s.survey_code, 
                       s.attached_report_path AS report_file_url,
-                      COALESCE(pmt.paid_amount, 0) AS paid_amount
+                      ps.slab_name,
+                      ps.percentage AS slab_percentage,
+                      COALESCE(pmt.paid_amount, 0) AS paid_amount,
+                      ROUND(i.total_amount - COALESCE(pmt.paid_amount, 0), 2) AS outstanding_amount
                FROM invoices i 
                LEFT JOIN customers cust ON i.customer_id = cust.customer_id
                LEFT JOIN projects p ON i.project_id = p.project_id
@@ -247,16 +266,37 @@ export class InvoiceRepository {
                LEFT JOIN currencies c ON i.currency_id = c.currency_id
                LEFT JOIN taxes t ON i.tax_id = t.tax_id
                LEFT JOIN site_surveys s ON i.survey_id = s.survey_id
+               LEFT JOIN payment_slabs ps ON i.slab_id = ps.id
                LEFT JOIN (
                  SELECT invoice_id, SUM(amount) AS paid_amount 
-                 FROM invoice_payments 
-                 WHERE status = 'completed' 
+                 FROM (
+                   SELECT invoice_id, amount FROM invoice_payments WHERE status = 'completed'
+                   UNION ALL
+                   SELECT ra.invoice_id, ra.allocated_amount AS amount FROM receipt_allocations ra JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id WHERE crv.is_cancelled = 0
+                 ) combined_pmt
                  GROUP BY invoice_id
-               ) pmt ON i.invoice_id = pmt.invoice_id`;
+               ) pmt ON i.invoice_id = pmt.invoice_id
+               WHERE 1=1`;
     const params: any[] = [];
     if (projectId) {
-      sql += ` WHERE i.project_id = ?`;
+      sql += ` AND i.project_id = ?`;
       params.push(projectId);
+    }
+    if (filters.module_type) {
+      if (filters.module_type === 'discipline') {
+        sql += ` AND (i.module_type = 'discipline' OR i.slab_id IS NOT NULL OR i.invoice_type = 'milestone' OR i.module_type IS NULL OR i.module_type = 'all')`;
+      } else {
+        sql += ` AND i.module_type = ?`;
+        params.push(filters.module_type);
+      }
+    }
+    if (filters.customer_id) {
+      sql += ` AND i.customer_id = ?`;
+      params.push(filters.customer_id);
+    }
+    if (filters.status) {
+      sql += ` AND i.status = ?`;
+      params.push(filters.status);
     }
     sql += ` ORDER BY i.invoice_date DESC, i.invoice_id DESC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
@@ -281,7 +321,11 @@ export class InvoiceRepository {
               t.tax_name, 
               s.survey_code, 
               s.attached_report_path AS report_file_url,
-              COALESCE(pmt.paid_amount, 0) AS paid_amount
+              ps.slab_name,
+              ps.percentage AS slab_percentage,
+              ps.milestone_name,
+              COALESCE(pmt.paid_amount, 0) AS paid_amount,
+              ROUND(i.total_amount - COALESCE(pmt.paid_amount, 0), 2) AS outstanding_amount
        FROM invoices i 
        LEFT JOIN customers cust ON i.customer_id = cust.customer_id
        LEFT JOIN projects p ON i.project_id = p.project_id
@@ -290,10 +334,14 @@ export class InvoiceRepository {
        LEFT JOIN currencies c ON i.currency_id = c.currency_id
        LEFT JOIN taxes t ON i.tax_id = t.tax_id 
        LEFT JOIN site_surveys s ON i.survey_id = s.survey_id
+       LEFT JOIN payment_slabs ps ON i.slab_id = ps.id
        LEFT JOIN (
          SELECT invoice_id, SUM(amount) AS paid_amount 
-         FROM invoice_payments 
-         WHERE status = 'completed' 
+         FROM (
+           SELECT invoice_id, amount FROM invoice_payments WHERE status = 'completed'
+           UNION ALL
+           SELECT ra.invoice_id, ra.allocated_amount AS amount FROM receipt_allocations ra JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id WHERE crv.is_cancelled = 0
+         ) combined_pmt
          GROUP BY invoice_id
        ) pmt ON i.invoice_id = pmt.invoice_id
        WHERE i.invoice_id = ?`,
@@ -337,16 +385,29 @@ export class InvoiceRepository {
   }
 
   async createInvoice(data: Omit<InvoiceRow, 'invoice_id' | 'created_at'>): Promise<number> {
+    const grossAmt = Number(data.gross_amount ?? data.subtotal_amount ?? 0);
+    const discAmt = Number(data.discount_amount ?? 0);
+    const discPct = Number(data.discount_percentage ?? 0);
+    const taxSubtotal = Number(data.taxable_amount ?? Math.max(0, grossAmt - discAmt));
+    const taxSnapshotStr = typeof data.tax_snapshot === 'object' ? JSON.stringify(data.tax_snapshot) : (data.tax_snapshot || null);
+
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO invoices (
         invoice_number, customer_id, project_id, quotation_id, schedule_id, survey_id,
-        currency_id, tax_id, tax_type, cgst_amount, sgst_amount, igst_amount,
-        invoice_date, due_date, subtotal_amount, tax_amount, total_amount, invoice_type, status, created_by, approved_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        currency_id, tax_id, tax_type, tax_name, tax_rate, foreign_tax_amount,
+        cgst_amount, sgst_amount, igst_amount,
+        invoice_date, due_date, subtotal_amount, gross_amount, discount_amount, discount_percentage, taxable_amount,
+        tax_amount, total_amount, invoice_type, billing_frequency, billing_year, period_start_date, period_end_date,
+        tax_snapshot, status, created_by, approved_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.invoice_number, data.customer_id, data.project_id, data.quotation_id || null, data.schedule_id || null, data.survey_id || null,
-        data.currency_id, data.tax_id || null, data.tax_type || null, data.cgst_amount || 0, data.sgst_amount || 0, data.igst_amount || 0,
-        data.invoice_date, data.due_date, data.subtotal_amount, data.tax_amount, data.total_amount, data.invoice_type || 'combined', data.status, data.created_by || null, data.approved_by || null
+        data.currency_id, data.tax_id || null, data.tax_type || null, data.tax_name || null, data.tax_rate || 0, data.foreign_tax_amount || 0,
+        data.cgst_amount || 0, data.sgst_amount || 0, data.igst_amount || 0,
+        data.invoice_date, data.due_date, taxSubtotal, grossAmt, discAmt, discPct, taxSubtotal,
+        data.tax_amount, data.total_amount, data.invoice_type || 'combined',
+        data.billing_frequency || 'milestone', data.billing_year || null, data.period_start_date || null, data.period_end_date || null,
+        taxSnapshotStr, data.status, data.created_by || null, data.approved_by || null
       ]
     );
     return result.insertId;
@@ -465,10 +526,15 @@ export class InvoiceRepository {
 
   // ── Project Costs (Labour & Materials) for Invoice Auto-Generation ────────
   async getProjectCosts(projectId: number): Promise<{
+    project_modules?: string[];
     labour_items: any[];
     material_items: any[];
+    discipline_items?: any[];
+    task_items?: any[];
+    slab_items?: any[];
     total_labour_amount: number;
     total_material_amount: number;
+    total_discipline_amount?: number;
     total_cost: number;
   }> {
     // Labour costs: direct FK link via pw.quotation_discipline_id
@@ -666,15 +732,88 @@ export class InvoiceRepository {
       }
     }
 
-    const totalLabour = allLabourRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
-    const totalMaterial = allMaterialRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    // 4. Discipline scope / WBS items from project_wbs
+    let [disciplineRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+         pw.id AS wbs_id,
+         pw.wbs_name,
+         pw.wbs_code,
+         pw.wbs_type,
+         COALESCE(pw.planned_quantity, 1.00) AS quantity,
+         COALESCE(pw.unit, 'Nos') AS unit,
+         COALESCE(pw.rate, 0.00) AS rate,
+         COALESCE(pw.budget_amount, 0.00) AS amount,
+         COALESCE(pw.description, pw.wbs_name) AS description
+       FROM project_wbs pw
+       WHERE pw.project_id = ? AND pw.deleted_at IS NULL
+       ORDER BY pw.display_order ASC, pw.id ASC`,
+      [projectId]
+    );
+
+    // 5. Discipline Tasks
+    let [taskRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+         t.task_id,
+         t.wbs_id,
+         COALESCE(pw.wbs_name, 'Discipline Scope') AS discipline_name,
+         t.task_name,
+         COALESCE(t.description, t.task_name) AS description,
+         COALESCE(t.estimated_hours, 0.00) AS hours,
+         COALESCE(t.budget_amount, t.planned_labour_cost, 0.00) AS amount,
+         t.status
+       FROM tasks t
+       LEFT JOIN project_wbs pw ON (t.wbs_id = pw.id OR (t.wbs_id = pw.wbs_id AND pw.project_id = t.project_id))
+       WHERE t.project_id = ? AND t.is_deleted = 0
+       ORDER BY t.task_id ASC`,
+      [projectId]
+    );
+
+    // 6. Payment Slabs
+    let [slabRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT 
+         id AS slab_id,
+         slab_name,
+         COALESCE(milestone_name, slab_name) AS milestone_name,
+         percentage,
+         COALESCE(calculated_amount, fixed_amount, 0.00) AS amount,
+         status,
+         is_invoiced
+       FROM payment_slabs
+       WHERE project_id = ? AND (is_invoiced = 0 OR is_invoiced IS NULL)
+       ORDER BY sort_order ASC, id ASC`,
+      [projectId]
+    );
+
+    // Fetch project's enabled modules from project_modules table
+    const [pMods]: any = await dbPool.execute(
+      `SELECT module_type FROM project_modules WHERE project_id = ?`,
+      [projectId]
+    );
+    const enabledModules: string[] = (pMods && pMods.length > 0)
+      ? pMods.map((m: any) => m.module_type)
+      : ['labour', 'materials'];
+
+    const filteredLabourRows = enabledModules.includes('labour') ? allLabourRows : [];
+    const filteredMaterialRows = enabledModules.includes('materials') ? allMaterialRows : [];
+    const filteredDisciplineRows = enabledModules.includes('discipline') ? (disciplineRows as any[]) : [];
+    const filteredTaskRows = enabledModules.includes('discipline') ? (taskRows as any[]) : [];
+    const filteredSlabRows = enabledModules.includes('discipline') ? (slabRows as any[]) : [];
+
+    const totalLabour = filteredLabourRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const totalMaterial = filteredMaterialRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const totalDiscipline = filteredDisciplineRows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
 
     return {
-      labour_items: allLabourRows,
-      material_items: allMaterialRows,
+      project_modules: enabledModules,
+      labour_items: filteredLabourRows,
+      material_items: filteredMaterialRows,
+      discipline_items: filteredDisciplineRows,
+      task_items: filteredTaskRows,
+      slab_items: filteredSlabRows,
       total_labour_amount: totalLabour,
       total_material_amount: totalMaterial,
-      total_cost: totalLabour + totalMaterial
+      total_discipline_amount: totalDiscipline,
+      total_cost: totalLabour + totalMaterial + totalDiscipline
     };
   }
 

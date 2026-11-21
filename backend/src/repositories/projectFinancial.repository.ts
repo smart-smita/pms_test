@@ -61,13 +61,20 @@ export class ProjectFinancialRepository {
       prjParams
     );
 
-    // Labour cost incurred
+    // Labour cost incurred (Employees via timesheets + external Labour work logs)
     const [labourRows] = await dbPool.query<RowDataPacket[]>(
-      `SELECT COALESCE(SUM(lw.amount), 0) AS total_labour_cost
-       FROM labour_work_logs lw
-       JOIN projects p ON lw.project_id = p.project_id
-       WHERE (lw.is_deleted = 0 OR lw.is_deleted IS NULL) AND ${prjWhere}`,
-      prjParams
+      `SELECT COALESCE(
+         (SELECT SUM(lw.amount) FROM labour_work_logs lw JOIN projects p ON lw.project_id = p.project_id WHERE (lw.is_deleted = 0 OR lw.is_deleted IS NULL) AND ${prjWhere}),
+         0
+       ) + COALESCE(
+         (SELECT SUM(ts.working_hours * COALESCE(NULLIF(ts.rate_snapshot, 0), NULLIF(e.hourly_rate, 0), 25.00)) 
+          FROM timesheets ts 
+          JOIN projects p ON ts.project_id = p.project_id 
+          JOIN employees e ON ts.employee_id = e.employee_id 
+          WHERE (ts.is_deleted = 0 OR ts.is_deleted IS NULL) AND ${prjWhere}),
+         0
+       ) AS total_labour_cost`,
+      [...prjParams, ...prjParams]
     );
 
     // Material cost incurred from authoritative stock_ledger (fallback to task_used_materials)
@@ -496,17 +503,28 @@ export class ProjectFinancialRepository {
       pParams.push(projectId);
     }
 
-    // Verified Customer Collections
-    let collSql = `
-      SELECT COALESCE(SUM(ip.amount), 0) AS total_collections
-      FROM invoice_payments ip
-      JOIN invoices i ON ip.invoice_id = i.invoice_id
-      WHERE ip.status = 'completed' AND ${pWhere.replace(/project_id/g, 'i.project_id')}
-    `;
-    const collParams = [...pParams];
-    if (startDate) { collSql += ` AND ip.payment_date >= ?`; collParams.push(startDate); }
-    if (endDate) { collSql += ` AND ip.payment_date <= ?`; collParams.push(endDate); }
-    const [collRows] = await dbPool.query<RowDataPacket[]>(collSql, collParams);
+    // Verified Customer Collections (Invoice Payments + Customer Receipt Voucher Allocations)
+    const [ipCollRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT COALESCE(SUM(ip.amount), 0) AS total_ip
+       FROM invoice_payments ip
+       JOIN invoices i ON ip.invoice_id = i.invoice_id
+       WHERE ip.status = 'completed' AND ${pWhere.replace(/project_id/g, 'i.project_id')}
+       ${startDate ? 'AND ip.payment_date >= ?' : ''}
+       ${endDate ? 'AND ip.payment_date <= ?' : ''}`,
+      [...pParams, ...(startDate ? [startDate] : []), ...(endDate ? [endDate] : [])]
+    );
+
+    const [crvCollRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT COALESCE(SUM(ra.allocated_amount), 0) AS total_crv
+       FROM receipt_allocations ra
+       JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+       WHERE COALESCE(crv.is_cancelled, 0) = 0 AND ${pWhere.replace(/project_id/g, 'crv.project_id')}
+       ${startDate ? 'AND crv.receipt_date >= ?' : ''}
+       ${endDate ? 'AND crv.receipt_date <= ?' : ''}`,
+      [...pParams, ...(startDate ? [startDate] : []), ...(endDate ? [endDate] : [])]
+    );
+
+    const collections = Number(ipCollRows[0]?.total_ip || 0) + Number(crvCollRows[0]?.total_crv || 0);
 
     // Verified Outflows (Vendor Payments + Labour Payments)
     let vpSql = `
@@ -546,7 +564,6 @@ export class ProjectFinancialRepository {
       pParams
     );
 
-    const collections = Number(collRows[0]?.total_collections || 0);
     const vendorPaid = Number(vpRows[0]?.vendor_paid || 0);
     const labourPaid = Number(lpRows[0]?.labour_paid || 0);
     const totalOutflows = vendorPaid + labourPaid;
@@ -682,10 +699,18 @@ export class ProjectFinancialRepository {
       JOIN customers c ON i.customer_id = c.customer_id
       LEFT JOIN projects p ON i.project_id = p.project_id
       LEFT JOIN (
-        SELECT invoice_id, SUM(amount) AS total_paid 
-        FROM invoice_payments 
-        WHERE status = 'completed'
-        GROUP BY invoice_id
+        SELECT invoice_id, SUM(amount) AS total_paid FROM (
+          SELECT invoice_id, SUM(amount) AS amount 
+          FROM invoice_payments 
+          WHERE status = 'completed'
+          GROUP BY invoice_id
+          UNION ALL
+          SELECT ra.invoice_id, SUM(ra.allocated_amount) AS amount
+          FROM receipt_allocations ra
+          JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+          WHERE COALESCE(crv.is_cancelled, 0) = 0
+          GROUP BY ra.invoice_id
+        ) comb_pmt GROUP BY invoice_id
       ) pmt ON i.invoice_id = pmt.invoice_id
       WHERE i.status != 'cancelled'
     `;

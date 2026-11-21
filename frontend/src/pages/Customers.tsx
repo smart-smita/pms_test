@@ -64,6 +64,9 @@ export const Customers: React.FC = () => {
     contact_number: '',
     phone_country_code: '+91',
     email: '',
+    billing_email: '',
+    additional_recipients: '',
+    cc_recipients: '',
     country_id: '1',
     country_code: 'IN',
     state: '',
@@ -223,6 +226,9 @@ export const Customers: React.FC = () => {
       contact_number: '',
       phone_country_code: initialConfig.phone_code,
       email: '',
+      billing_email: '',
+      additional_recipients: '',
+      cc_recipients: '',
       country_id: String(initialConfig.country_id),
       country_code: initialConfig.country_code,
       state: '',
@@ -261,6 +267,9 @@ export const Customers: React.FC = () => {
       contact_number: cust.contact_number || '',
       phone_country_code: cust.phone_country_code || config.phone_code,
       email: cust.email || '',
+      billing_email: cust.billing_email || '',
+      additional_recipients: cust.additional_recipients || '',
+      cc_recipients: cust.cc_recipients || '',
       country_id: cust.country_id ? String(cust.country_id) : String(config.country_id),
       country_code: cust.country_code || config.country_code,
       state: cust.state || '',
@@ -789,14 +798,54 @@ export const Customers: React.FC = () => {
 
                 <div>
                   <FormInput
-                    label="Email Address"
+                    label="Primary Email Address"
                     type="email"
-                    placeholder="e.g. procurement@company.com"
+                    placeholder="e.g. contact@company.com"
                     value={formData.email}
                     onChange={(e) => handleFieldChange('email', e.target.value)}
                     error={errors.email}
                     required
                   />
+                </div>
+
+                <div>
+                  <FormInput
+                    label="Billing / Accounts Email"
+                    type="email"
+                    placeholder="e.g. accounts@company.com"
+                    value={formData.billing_email}
+                    onChange={(e) => handleFieldChange('billing_email', e.target.value)}
+                    error={errors.billing_email}
+                  />
+                  <small style={{ color: 'var(--text-muted)', fontSize: '0.74rem', display: 'block', marginTop: '0.2rem' }}>
+                    Primary recipient for invoices, demands & quotations
+                  </small>
+                </div>
+
+                <div>
+                  <FormInput
+                    label="Additional Email Recipients"
+                    type="text"
+                    placeholder="mgr@client.com, pm@client.com"
+                    value={formData.additional_recipients}
+                    onChange={(e) => handleFieldChange('additional_recipients', e.target.value)}
+                  />
+                  <small style={{ color: 'var(--text-muted)', fontSize: '0.74rem', display: 'block', marginTop: '0.2rem' }}>
+                    Comma-separated emails for project copies
+                  </small>
+                </div>
+
+                <div>
+                  <FormInput
+                    label="Default CC Recipients"
+                    type="text"
+                    placeholder="cfo@client.com, audit@client.com"
+                    value={formData.cc_recipients}
+                    onChange={(e) => handleFieldChange('cc_recipients', e.target.value)}
+                  />
+                  <small style={{ color: 'var(--text-muted)', fontSize: '0.74rem', display: 'block', marginTop: '0.2rem' }}>
+                    Comma-separated emails automatically copied on dispatches
+                  </small>
                 </div>
 
                 <div style={{ gridColumn: '1 / -1' }}>
@@ -1076,21 +1125,46 @@ export const Customers: React.FC = () => {
                       <span style={{ color: 'var(--text-muted)' }}>Not specified</span>
                     )}
                   </div>
-                  <div>
-                    <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
-                      Email Address:
-                    </span>
-                    {viewingCustomer.email ? (
-                      <a
-                        href={`mailto:${viewingCustomer.email}`}
-                        style={{ color: 'var(--info)', textDecoration: 'none', fontWeight: 500 }}
-                      >
-                        {viewingCustomer.email}
-                      </a>
-                    ) : (
-                      <span style={{ color: 'var(--text-muted)' }}>Not specified</span>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                        Primary Email:
+                      </span>
+                      {viewingCustomer.email ? (
+                        <a
+                          href={`mailto:${viewingCustomer.email}`}
+                          style={{ color: 'var(--info)', textDecoration: 'none', fontWeight: 500 }}
+                        >
+                          {viewingCustomer.email}
+                        </a>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>Not specified</span>
+                      )}
+                    </div>
+
+                    {viewingCustomer.billing_email && (
+                      <div>
+                        <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                          Billing / Accounts Email:
+                        </span>
+                        <a
+                          href={`mailto:${viewingCustomer.billing_email}`}
+                          style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}
+                        >
+                          {viewingCustomer.billing_email}
+                        </a>
+                      </div>
                     )}
-                  </div>
+
+                    {viewingCustomer.cc_recipients && (
+                      <div>
+                        <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem' }}>
+                          Default CC Recipients:
+                        </span>
+                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.82rem' }}>
+                          {viewingCustomer.cc_recipients}
+                        </span>
+                      </div>
+                    )}
                 </div>
               </div>
 

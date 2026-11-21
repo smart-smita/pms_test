@@ -1,35 +1,45 @@
-import { useWorkCategory } from '../../context/WorkCategoryContext';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useWorkCategory } from '../../context/WorkCategoryContext';
+import { useModuleFilter } from '../../context/ModuleFilterContext';
 import {
   LayoutDashboard,
-  Building2,
   FileText,
+  CalendarCheck,
   FolderKanban,
+  Package,
+  Receipt,
   Sliders,
   FileBarChart,
-  Layers,
-  Package,
-  X,
-  ChevronDown,
-  ChevronUp,
   Settings,
   HelpCircle,
-  Users,
-  Rocket,
-  CalendarCheck,
-  TrendingUp,
-  Scale,
-  Calculator,
-  FileSpreadsheet,
+  Bell,
+  Mail,
+  ChevronDown,
+  ChevronUp,
+  Boxes,
+  Truck,
+  ArrowLeftRight,
+  Layers,
   Briefcase,
+  Users,
+  Ruler,
   Coins,
   Percent,
-  Ruler,
-  Truck,
+  Building2,
+  TrendingUp,
+  Scale,
   Wallet,
-  Receipt,
-  Wrench
+  Wrench,
+  FileSpreadsheet,
+  Rocket,
+  ShieldCheck,
+  Warehouse,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronRight,
+  Menu,
+  X
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -38,16 +48,33 @@ interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpen, onClose, isCollapsed = false }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  currentPage,
+  onNavigate,
+  isOpen,
+  onClose,
+  isCollapsed = false,
+  onToggleCollapse,
+}) => {
   const { user, hasPermission } = useAuth();
-  const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
-  const isEmployee = user?.role_name === 'Employee';
-  const isAdminOrManager =
-    user?.role_name === 'Admin' ||
-    user?.role_name === 'Super Admin' ||
-    user?.role_name === 'Manager';
+  const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled, clientModuleConfiguration } = useWorkCategory();
+  const { moduleFilter, setModuleFilter } = useModuleFilter();
+
+  const roleName = String(user?.role_name || '');
+  const isSuperAdmin = roleName === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
+  const isAdmin = roleName === 'Admin' || user?.role_id === 1;
+  const isManager = roleName === 'Manager' || roleName === 'Project Manager' || user?.role_id === 2 || user?.role_id === 2540;
+  const isEmployee = roleName === 'Employee' || user?.role_id === 3 || user?.role_id === 2541 || user?.role_id === 2542;
+  const isSuperOrAdmin = isSuperAdmin || isAdmin;
+  const isAdminOrManager = isSuperOrAdmin || isManager;
+
+  // Workspaces based on client installation and active moduleFilter
+  const isLabourWorkspace = clientModuleConfiguration === 'labour_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'labour');
+  const isMaterialsWorkspace = clientModuleConfiguration === 'materials_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'materials');
+  const isDisciplineWorkspace = clientModuleConfiguration === 'discipline_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'discipline');
 
   const handleNav = (page: string) => {
     onNavigate(page);
@@ -56,13 +83,27 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
     }
   };
 
-  const isMasterSubActive = (page: string) => page === 'masters' || page.startsWith('masters');
-  const isReportsSubActive = (page: string) => page.startsWith('reports');
+  // Route activity matchers
   const isProjectSubActive = (page: string) =>
     page.startsWith('project') ||
     page === 'projects' ||
-    page.startsWith('projects/') ||
-    page === 'invoices';
+    page.startsWith('projects/');
+
+  const isProcurementSubActive = (page: string) =>
+    page.startsWith('procurement') ||
+    page === 'procurement';
+
+  const isMasterSubActive = (page: string) =>
+    page === 'masters' ||
+    page.startsWith('masters');
+
+  const isReportsSubActive = (page: string) =>
+    page.startsWith('reports') ||
+    page === 'reports';
+
+  const isSettingsActive = (page: string) =>
+    page.startsWith('settings') ||
+    page === 'settings';
 
   const getActiveMasterTabSlug = (page: string): string => {
     if (!page.startsWith('masters')) return '';
@@ -79,105 +120,303 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
 
   const currentMasterTabSlug = getActiveMasterTabSlug(currentPage);
 
-  const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsSubActive(currentPage));
+  // Accordion state
+  const [isProcurementExpanded, setIsProcurementExpanded] = useState(() => isProcurementSubActive(currentPage));
   const [isMasterExpanded, setIsMasterExpanded] = useState(() => isMasterSubActive(currentPage));
+  const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsSubActive(currentPage));
 
   useEffect(() => {
-    if (isReportsSubActive(currentPage)) setIsReportsExpanded(true);
+    if (isProcurementSubActive(currentPage)) setIsProcurementExpanded(true);
     if (isMasterSubActive(currentPage)) setIsMasterExpanded(true);
+    if (isReportsSubActive(currentPage)) setIsReportsExpanded(true);
   }, [currentPage]);
 
-  // Master Submenu Items
-  const rawMasterSubmenu = [
+  // 1. Dynamic Dashboard Title
+  const getDashboardTitle = () => {
+    if (isLabourWorkspace) return 'Labour Dashboard';
+    if (isMaterialsWorkspace) return 'Materials Dashboard';
+    if (isDisciplineWorkspace) return 'Discipline Dashboard';
+    return 'Dashboard';
+  };
+
+  // 5. Procurement & Stock Submenu Items
+  const procurementSubmenu = [
     {
-      id: 'masters',
-      tabSlug: '',
-      label: 'Master Management',
-      icon: Sliders,
-    },
-    {
-      id: 'masters?tab=project-types',
-      tabSlug: 'project-types',
-      label: 'Project Types',
-      icon: FolderKanban,
-    },
-    {
-      id: 'masters?tab=wbs-templates',
-      tabSlug: 'wbs-templates',
-      label: 'WBS Templates',
-      icon: Layers,
-    },
-    {
-      id: 'masters?tab=terms',
-      tabSlug: 'terms',
-      label: 'Terms & Conditions',
-      icon: FileText,
-    },
-    {
-      id: 'masters?tab=materials',
-      tabSlug: 'materials',
-      label: 'Materials',
+      id: 'procurement/indents',
+      label: 'Materials Procurement',
       icon: Package,
     },
     {
-      id: 'masters?tab=employees',
-      tabSlug: 'employees',
-      label: 'Employees',
-      icon: Users,
+      id: 'procurement/po',
+      label: 'Purchase Orders',
+      icon: FileText,
     },
     {
-      id: 'masters?tab=labour',
-      tabSlug: 'labour',
-      label: 'Labour / Contractor',
-      icon: Briefcase,
+      id: 'procurement/grn',
+      label: 'Goods Receipt Note (GRN)',
+      icon: Truck,
     },
     {
-      id: 'masters?tab=units',
-      tabSlug: 'units',
-      label: 'Units & Disciplines',
-      icon: Ruler,
+      id: 'procurement/issues',
+      label: 'Material Issues',
+      icon: ArrowLeftRight,
     },
     {
-      id: 'masters?tab=communities',
-      tabSlug: 'communities',
-      label: 'Communities',
-      icon: Building2,
+      id: 'procurement/warehouse',
+      label: 'Warehouse & Stores',
+      icon: Warehouse,
     },
     {
-      id: 'masters?tab=currency',
-      tabSlug: 'currency',
-      label: 'Currency',
-      icon: Coins,
+      id: 'procurement/stock',
+      label: 'Stock Management',
+      icon: Boxes,
     },
     {
-      id: 'masters?tab=taxes',
-      tabSlug: 'taxes',
-      label: 'Taxes',
-      icon: Percent,
-    },
-    {
-      id: 'masters?tab=calendars',
-      tabSlug: 'calendars',
-      label: 'Calendars & Holidays',
-      icon: CalendarCheck,
+      id: 'reports/procurement',
+      label: 'Stock Reports',
+      icon: FileBarChart,
     },
   ];
 
+  // 7. Master Submenu Items (Dynamically Filtered per Module)
+  const masterSubmenu = isDisciplineWorkspace
+    ? [
+      {
+        id: 'masters/quotation-format-templates',
+        tabSlug: 'quotation-format-templates',
+        label: 'Discipline Quotation Templates',
+        icon: FileText,
+      },
+      {
+        id: 'masters?tab=wbs-templates',
+        tabSlug: 'wbs-templates',
+        label: 'Discipline Templates',
+        icon: Layers,
+      },
+      {
+        id: 'masters?tab=terms',
+        tabSlug: 'terms',
+        label: 'Discipline Terms & Slabs',
+        icon: FileText,
+      },
+      {
+        id: 'masters?tab=employees',
+        tabSlug: 'employees',
+        label: 'Employees',
+        icon: Users,
+      },
+      {
+        id: 'masters?tab=units',
+        tabSlug: 'units',
+        label: 'Units & Disciplines',
+        icon: Ruler,
+      },
+      {
+        id: 'masters?tab=project-types',
+        tabSlug: 'project-types',
+        label: 'Project Types',
+        icon: FolderKanban,
+      },
+      {
+        id: 'masters?tab=currency',
+        tabSlug: 'currency',
+        label: 'Currency',
+        icon: Coins,
+      },
+      {
+        id: 'masters?tab=taxes',
+        tabSlug: 'taxes',
+        label: 'Taxes',
+        icon: Percent,
+      },
+    ]
+    : isLabourWorkspace
+      ? [
+        {
+          id: 'masters?tab=employees',
+          tabSlug: 'employees',
+          label: 'Employees',
+          icon: Users,
+        },
+        {
+          id: 'masters?tab=labour',
+          tabSlug: 'labour',
+          label: 'Labour & Contractors',
+          icon: Briefcase,
+        },
+        {
+          id: 'masters?tab=project-types',
+          tabSlug: 'project-types',
+          label: 'Project Types',
+          icon: FolderKanban,
+        },
+        {
+          id: 'masters?tab=calendars',
+          tabSlug: 'calendars',
+          label: 'Calendars & Holidays',
+          icon: CalendarCheck,
+        },
+        {
+          id: 'masters?tab=currency',
+          tabSlug: 'currency',
+          label: 'Currency',
+          icon: Coins,
+        },
+        {
+          id: 'masters?tab=taxes',
+          tabSlug: 'taxes',
+          label: 'Taxes',
+          icon: Percent,
+        },
+      ]
+      : isMaterialsWorkspace
+        ? [
+          {
+            id: 'masters?tab=materials',
+            tabSlug: 'materials',
+            label: 'Materials Master',
+            icon: Package,
+          },
+          {
+            id: 'masters?tab=equipment',
+            tabSlug: 'equipment',
+            label: 'Equipment Master',
+            icon: Wrench,
+          },
+          {
+            id: 'masters?tab=stores',
+            tabSlug: 'stores',
+            label: 'Stores & Warehouses',
+            icon: Warehouse,
+          },
+          {
+            id: 'masters?tab=units',
+            tabSlug: 'units',
+            label: 'Units of Measure',
+            icon: Ruler,
+          },
+          {
+            id: 'masters?tab=project-types',
+            tabSlug: 'project-types',
+            label: 'Project Types',
+            icon: FolderKanban,
+          },
+          {
+            id: 'masters?tab=currency',
+            tabSlug: 'currency',
+            label: 'Currency',
+            icon: Coins,
+          },
+          {
+            id: 'masters?tab=taxes',
+            tabSlug: 'taxes',
+            label: 'Taxes',
+            icon: Percent,
+          },
+        ]
+        : [
+          // All Modules: unified without duplication
+          {
+            id: 'masters?tab=project-types',
+            tabSlug: 'project-types',
+            label: 'Project Types',
+            icon: FolderKanban,
+          },
+          ...(isDisciplineEnabled ? [
+            {
+              id: 'masters/quotation-format-templates',
+              tabSlug: 'quotation-format-templates',
+              label: 'Discipline Quotation Templates',
+              icon: FileText,
+            },
+            {
+              id: 'masters?tab=wbs-templates',
+              tabSlug: 'wbs-templates',
+              label: 'Discipline Templates',
+              icon: Layers,
+            },
+            {
+              id: 'masters?tab=terms',
+              tabSlug: 'terms',
+              label: 'Terms & Conditions',
+              icon: FileText,
+            },
+          ] : []),
+          ...(isMaterialEnabled ? [
+            {
+              id: 'masters?tab=materials',
+              tabSlug: 'materials',
+              label: 'Materials',
+              icon: Package,
+            },
+            {
+              id: 'masters?tab=equipment',
+              tabSlug: 'equipment',
+              label: 'Equipment & Plant',
+              icon: Wrench,
+            },
+            {
+              id: 'masters?tab=stores',
+              tabSlug: 'stores',
+              label: 'Stores & Warehouses',
+              icon: Warehouse,
+            },
+          ] : []),
+          ...(isLabourEnabled ? [
+            {
+              id: 'masters?tab=employees',
+              tabSlug: 'employees',
+              label: 'Employees',
+              icon: Users,
+            },
+            {
+              id: 'masters?tab=labour',
+              tabSlug: 'labour',
+              label: 'Labour & Contractors',
+              icon: Briefcase,
+            },
+          ] : []),
+          {
+            id: 'masters?tab=units',
+            tabSlug: 'units',
+            label: isDisciplineEnabled ? 'Units & Disciplines' : 'Units of Measure',
+            icon: Ruler,
+          },
+          {
+            id: 'masters?tab=communities',
+            tabSlug: 'communities',
+            label: 'Communities',
+            icon: Building2,
+          },
+          {
+            id: 'masters?tab=currency',
+            tabSlug: 'currency',
+            label: 'Currency',
+            icon: Coins,
+          },
+          {
+            id: 'masters?tab=taxes',
+            tabSlug: 'taxes',
+            label: 'Taxes',
+            icon: Percent,
+          },
+          ...(isLabourEnabled ? [
+            {
+              id: 'masters?tab=calendars',
+              tabSlug: 'calendars',
+              label: 'Calendars & Holidays',
+              icon: CalendarCheck,
+            },
+          ] : []),
+        ];
 
-
-  const masterSubmenu = rawMasterSubmenu.filter(item => {
-    if (item.tabSlug === "materials") return isMaterialEnabled;
-    if (item.tabSlug === "labour") return isLabourEnabled;
-    return true;
-  });
-
-  // Reports Submenu Items (Complete Reports List)
-  const reportsSubmenu = [
+  // 8. Reports Submenu Items (Dynamically Filtered per Module & Role)
+  const allReports = [
     {
       id: 'reports',
       label: 'All Reports Hub',
       icon: FileBarChart,
-      isAllowed: hasPermission('reports', 'view') || isAdminOrManager || isEmployee,
+      isAllowed: !isEmployee && (hasPermission('reports', 'view') || isAdminOrManager),
       isActive: currentPage === 'reports',
     },
     {
@@ -205,7 +444,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
       id: 'reports/attendance',
       label: 'Attendance Report',
       icon: CalendarCheck,
-      isAllowed: isLabourEnabled && (hasPermission('reports', 'view') || isAdminOrManager || isEmployee),
+      isAllowed: !isEmployee && isLabourEnabled && (hasPermission('reports', 'view') || isAdminOrManager),
       isActive: currentPage === 'reports/attendance',
     },
     {
@@ -240,7 +479,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
       id: 'reports/labour-employee',
       label: 'Labour & Employee Work',
       icon: Users,
-      isAllowed: isLabourEnabled && (!isEmployee && (hasPermission('reports', 'view') || isAdminOrManager)),
+      isAllowed: isLabourEnabled && !isEmployee && (hasPermission('reports', 'view') || isAdminOrManager),
       isActive: currentPage === 'reports/labour-employee',
     },
     {
@@ -252,12 +491,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
     },
     {
       id: 'reports/wbs',
-      label: 'WBS & Discipline Report',
+      label: 'Discipline Report',
       icon: Layers,
       isAllowed: !isEmployee && (hasPermission('reports', 'view') || isAdminOrManager),
       isActive: currentPage === 'reports/wbs',
     },
-
     {
       id: 'reports/invoice',
       label: 'Monthly Invoices Report',
@@ -267,9 +505,45 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
     },
   ];
 
-  const filteredReportsSubmenu = reportsSubmenu.filter(i => i.isAllowed);
+  const filteredReportsSubmenu = isEmployee ? [] : allReports.filter((item) => {
+    if (!item.isAllowed) return false;
+    if (isDisciplineWorkspace) {
+      const allowedDisciplineReports = [
+        'reports',
+        'reports/project-work',
+        'reports/quotation',
+        'reports/wbs',
+        'reports/invoice-aging',
+        'reports/invoice',
+      ];
+      return allowedDisciplineReports.includes(item.id);
+    }
+    if (isLabourWorkspace) {
+      const allowedLabourReports = [
+        'reports',
+        'reports/attendance',
+        'reports/labour-employee',
+        'reports/project-work',
+        'reports/project-profit-loss',
+        'reports/invoice',
+      ];
+      return allowedLabourReports.includes(item.id);
+    }
+    if (isMaterialsWorkspace) {
+      const allowedMaterialReports = [
+        'reports',
+        'reports/procurement',
+        'reports/project-work',
+        'reports/project-profit-loss',
+        'reports/collections-spending',
+        'reports/invoice',
+      ];
+      return allowedMaterialReports.includes(item.id);
+    }
+    return true;
+  });
 
-  const renderButton = (
+  const renderNavButton = (
     id: string,
     label: string,
     Icon: any,
@@ -334,83 +608,372 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
         zIndex: 50,
       }}
     >
-      {/* Brand Logo & Header */}
+      {/* Brand Logo, Company Name & Show/Hide Toggle Button */}
       <div
         style={{
-          padding: isCollapsed ? '1rem 0.5rem' : '1.25rem 1.25rem 1rem 1.25rem',
+          padding: isCollapsed ? '0.85rem 0.5rem' : '1.15rem 1rem 0.95rem 1.15rem',
           display: 'flex',
           alignItems: 'center',
           justifyContent: isCollapsed ? 'center' : 'space-between',
           borderBottom: '1px solid var(--border-color)',
+          minHeight: '68px',
+          gap: '0.5rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', justifyContent: 'center', minWidth: 0 }}>
-          <div
+        {isCollapsed ? (
+          /* Collapsed View: Centered logo with quick expand button */
+          <button
+            type="button"
+            className="sidebar-collapse-toggle-btn"
+            onClick={onToggleCollapse}
+            title="Expand sidebar"
+            aria-label="Expand sidebar"
             style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '10px',
-              background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
               display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              boxShadow: '0 4px 12px rgba(79, 70, 229, 0.35)',
-              flexShrink: 0,
+              gap: '0.35rem',
             }}
           >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
-            </svg>
-          </div>
-          {!isCollapsed && (
-            <div style={{ minWidth: 0, textAlign: 'left' }}>
-              <div style={{ fontWeight: 800, fontSize: '1.15rem', color: 'var(--text-primary)', letterSpacing: '-0.02em', lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                PMS ERP
+            <div
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: '10px',
+                background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#ffffff',
+                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.35)',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
+              </svg>
+            </div>
+            <div
+              style={{
+                width: '26px',
+                height: '24px',
+                borderRadius: '6px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <PanelLeftOpen size={15} />
+            </div>
+          </button>
+        ) : (
+          /* Expanded View: Logo + Company Name & Toggle Button on the Right Side */
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', minWidth: 0, gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  width: '38px',
+                  height: '38px',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#ffffff',
+                  boxShadow: '0 4px 12px rgba(79, 70, 229, 0.35)',
+                  flexShrink: 0,
+                }}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                  <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
+                </svg>
               </div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.2rem', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                GPS & Workforce
+              <div style={{ minWidth: 0, textAlign: 'left', flex: 1 }}>
+                <div style={{ fontWeight: 800, fontSize: '1.12rem', color: 'var(--text-primary)', letterSpacing: '-0.02em', lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  PMS ERP
+                </div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '0.2rem', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  GPS & Workforce
+                </div>
               </div>
             </div>
-          )}
-        </div>
+
+            {/* Toggle show/hide button placed near logo right side */}
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              onClick={onToggleCollapse}
+              title="Hide sidebar"
+              aria-label="Hide sidebar"
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                background: 'transparent',
+                border: '1px solid var(--border-color)',
+                color: 'var(--text-secondary)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'var(--bg-secondary)';
+                e.currentTarget.style.color = 'var(--text-primary)';
+                e.currentTarget.style.borderColor = 'var(--primary-color)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'transparent';
+                e.currentTarget.style.color = 'var(--text-secondary)';
+                e.currentTarget.style.borderColor = 'var(--border-color)';
+              }}
+            >
+              <Menu size={18} />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Nav List */}
+      {/* Nav List Container */}
       <div style={{ flex: 1, overflowY: 'auto', padding: isCollapsed ? '0.75rem 0' : '0.75rem 0.85rem' }}>
-        
+
+        {/* Workspace Mode Switcher / Installation Badge */}
         {!isCollapsed && (
-          <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', color: 'var(--text-muted)', padding: '0.5rem 0.5rem 0.4rem 0.5rem', fontWeight: 700, textAlign: 'left' }}>
-            MAIN MENU
+          <div style={{ padding: '0.2rem 0.2rem 0.65rem 0.2rem', borderBottom: '1px solid var(--border-color)', marginBottom: '0.65rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+              <span style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700 }}>
+                {clientModuleConfiguration === 'all_modules' ? 'Active Module' : 'Installation'}
+              </span>
+              <span style={{
+                fontSize: '0.65rem',
+                fontWeight: 700,
+                padding: '0.1rem 0.4rem',
+                borderRadius: '4px',
+                background: isDisciplineWorkspace ? 'rgba(99, 102, 241, 0.18)' : (isLabourWorkspace ? 'rgba(16, 185, 129, 0.18)' : (isMaterialsWorkspace ? 'rgba(245, 158, 11, 0.18)' : 'rgba(255, 255, 255, 0.1)')),
+                color: isDisciplineWorkspace ? '#818cf8' : (isLabourWorkspace ? '#10b981' : (isMaterialsWorkspace ? '#f59e0b' : 'var(--text-secondary)')),
+              }}>
+                {isDisciplineWorkspace ? 'DISCIPLINE' : (isLabourWorkspace ? 'LABOUR' : (isMaterialsWorkspace ? 'MATERIALS' : 'ALL MODULES'))}
+              </span>
+            </div>
+
+            {/* When client installation is all_modules, user can switch workspaces */}
+            {clientModuleConfiguration === 'all_modules' && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.2rem', background: 'var(--bg-secondary)', padding: '0.2rem', borderRadius: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setModuleFilter('all')}
+                  style={{
+                    padding: '0.3rem 0.1rem',
+                    fontSize: '0.68rem',
+                    fontWeight: moduleFilter === 'all' ? 700 : 500,
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: moduleFilter === 'all' ? 'var(--accent-primary)' : 'transparent',
+                    color: moduleFilter === 'all' ? '#fff' : 'var(--text-secondary)',
+                  }}
+                  title="All Modules Unified View"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModuleFilter('discipline')}
+                  style={{
+                    padding: '0.3rem 0.1rem',
+                    fontSize: '0.68rem',
+                    fontWeight: moduleFilter === 'discipline' ? 700 : 500,
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: moduleFilter === 'discipline' ? '#6366f1' : 'transparent',
+                    color: moduleFilter === 'discipline' ? '#fff' : 'var(--text-secondary)',
+                  }}
+                  title="Discipline Workspace Only"
+                >
+                  📐 Disc
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModuleFilter('labour')}
+                  style={{
+                    padding: '0.3rem 0.1rem',
+                    fontSize: '0.68rem',
+                    fontWeight: moduleFilter === 'labour' ? 700 : 500,
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: moduleFilter === 'labour' ? '#10b981' : 'transparent',
+                    color: moduleFilter === 'labour' ? '#fff' : 'var(--text-secondary)',
+                  }}
+                  title="Labour Workspace Only"
+                >
+                  👷 Lab
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModuleFilter('materials')}
+                  style={{
+                    padding: '0.3rem 0.1rem',
+                    fontSize: '0.68rem',
+                    fontWeight: moduleFilter === 'materials' ? 700 : 500,
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: moduleFilter === 'materials' ? '#f59e0b' : 'transparent',
+                    color: moduleFilter === 'materials' ? '#fff' : 'var(--text-secondary)',
+                  }}
+                  title="Materials Workspace Only"
+                >
+                  📦 Mat
+                </button>
+              </div>
+            )}
           </div>
         )}
 
+        {/* ── Main Navigation List (Exact Ordered Requirements) ── */}
         <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-          {renderButton('dashboard', 'Dashboard', LayoutDashboard, currentPage === 'dashboard')}
-          {renderButton('customers', 'Customer', Building2, currentPage === 'customers', !isEmployee)}
-          {renderButton('vendors', 'Suppliers & Contractors', Truck, currentPage === 'vendors', !isEmployee && (hasPermission('vendors', 'view') || isAdminOrManager))}
-          {renderButton('quotations', 'Quotation', FileText, currentPage === 'quotations' || currentPage.startsWith('quotations/'), !isEmployee && (hasPermission('quotations', 'view') || isAdminOrManager))}
-          {renderButton('planning/workspace', 'Planning', CalendarCheck, currentPage.startsWith('planning'), !isEmployee && (hasPermission('projects', 'view') || isAdminOrManager))}
-          
-          {/* Project Workspace */}
-          {renderButton('project/workspace', 'Project Workspace', FolderKanban, isProjectSubActive(currentPage), !isEmployee && (hasPermission('projects', 'view') || isAdminOrManager))}
 
-          {/* Procurement & Stock Hub (Strictly gated by permissions) */}
-          {renderButton(
-            'procurement',
-            'Procurement & Stock',
-            Package,
-            currentPage === 'procurement',
-            isMaterialEnabled && (
-              hasPermission('stock', 'view') ||
-              hasPermission('grn', 'view') ||
-              hasPermission('purchase_orders', 'view') ||
-              hasPermission('material_issue', 'view')
-            )
+          {/* 1. Dashboard */}
+          {renderNavButton('dashboard', getDashboardTitle(), LayoutDashboard, currentPage === 'dashboard')}
+
+          {/* 2. Quotation (Super Admin & Admin Only) */}
+          {renderNavButton(
+            'quotations',
+            isDisciplineWorkspace ? 'Discipline Quotations' : (isLabourWorkspace ? 'Labour Quotations' : (isMaterialsWorkspace ? 'Materials Quotations' : 'Quotation')),
+            FileText,
+            currentPage === 'quotations' || currentPage.startsWith('quotations/'),
+            isSuperOrAdmin
           )}
 
-          {/* Master Menu (Accordion) */}
-          {!isEmployee && (hasPermission('masters', 'manage') || isAdminOrManager) && (
+          {/* 3. Planning (Super Admin, Admin & Manager) */}
+          {renderNavButton(
+            'planning/workspace',
+            'Planning',
+            CalendarCheck,
+            currentPage.startsWith('planning'),
+            isSuperOrAdmin || isManager
+          )}
+
+          {/* 4. Project Workspace (All Roles with respective scoped projects) */}
+          {renderNavButton(
+            'project/workspace',
+            'Project Workspace',
+            FolderKanban,
+            isProjectSubActive(currentPage),
+            true
+          )}
+
+          {/* 5. Procurement & Stock (Accordion) 
+              Visible strictly when Materials is enabled and active */}
+          {isMaterialEnabled && !isLabourWorkspace && !isDisciplineWorkspace && (
+            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+              <button
+                onClick={() => {
+                  if (isCollapsed) handleNav('procurement');
+                  else setIsProcurementExpanded(!isProcurementExpanded);
+                }}
+                style={{
+                  width: isCollapsed ? 'auto' : '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: isCollapsed ? 'center' : 'space-between',
+                  padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: isProcurementSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                  color: isProcurementSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
+                  fontWeight: isProcurementSubActive(currentPage) ? 600 : 500,
+                  fontSize: '0.9rem',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  minWidth: 0,
+                  transition: 'all 0.15s ease',
+                }}
+                title={isCollapsed ? 'Procurement & Stock' : undefined}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
+                  <Package size={19} color={isProcurementSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
+                  {!isCollapsed && (
+                    <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
+                      Procurement & Stock
+                    </span>
+                  )}
+                </div>
+                {!isCollapsed && (isProcurementExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
+              </button>
+
+              {!isCollapsed && isProcurementExpanded && (
+                <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                  {procurementSubmenu.map((subItem) => {
+                    const isSubActive = currentPage === subItem.id;
+                    const SubIcon = subItem.icon;
+                    return (
+                      <button
+                        key={subItem.id}
+                        onClick={() => handleNav(subItem.id)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.65rem',
+                          padding: '0.45rem 0.65rem',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: isSubActive ? '#4f46e5' : 'transparent',
+                          color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
+                          fontWeight: isSubActive ? 600 : 500,
+                          fontSize: '0.84rem',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          minWidth: 0,
+                          boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
+                          transition: 'all 0.15s ease',
+                        }}
+                        title={subItem.label}
+                      >
+                        <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                        <span
+                          style={{
+                            flex: 1,
+                            textAlign: 'left',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          {subItem.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. Invoices */}
+          {renderNavButton(
+            'invoices',
+            'Invoices',
+            Receipt,
+            currentPage === 'invoices' || currentPage === 'project/monthly-invoice' || currentPage === 'discipline-invoices' || currentPage === 'receipts',
+            isSuperOrAdmin || isManager
+          )}
+
+          {/* 7. Master Menu (Super Admin & Admin Only) */}
+          {isSuperOrAdmin && (
             <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
               <button
                 onClick={() => {
@@ -501,8 +1064,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
             </div>
           )}
 
-          {/* Reports Menu (Accordion) */}
-          {filteredReportsSubmenu.length > 0 && (
+          {/* 8. Reports Menu (Accordion) */}
+          {!isEmployee && filteredReportsSubmenu.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
               <button
                 onClick={() => {
@@ -585,8 +1148,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
           )}
         </nav>
 
+        {/* ── Section Divider ── */}
         <div style={{ height: '1px', background: 'var(--border-color)', margin: '1.25rem 0.5rem 1rem 0.5rem' }}></div>
 
+        {/* ── OTHER SECTION ── */}
         {!isCollapsed && (
           <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', color: 'var(--text-muted)', padding: '0 0.5rem 0.4rem 0.5rem', fontWeight: 700, textAlign: 'left' }}>
             OTHER
@@ -594,8 +1159,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate, isOpe
         )}
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-          {renderButton('settings', 'Settings', Settings, currentPage === 'settings')}
-          {renderButton('support', 'Support', HelpCircle, currentPage === 'support')}
+          {isSuperAdmin && renderNavButton('settings', 'Settings', Settings, isSettingsActive(currentPage))}
+          {renderNavButton('support', 'Support', HelpCircle, currentPage === 'support')}
         </nav>
       </div>
 

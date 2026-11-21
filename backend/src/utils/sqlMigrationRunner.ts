@@ -27,11 +27,25 @@ export async function runSqlMigrations(): Promise<void> {
     const colNames = cols.map((c: any) => c.Field);
     const versionCol = colNames.includes('version') ? 'version' : 'migration';
 
-    const migrationsDir = path.join(__dirname, '../../../database/migrations');
-    if (!fs.existsSync(migrationsDir)) {
-      console.log('No migrations directory found at:', migrationsDir);
+    const possibleDirs = [
+      path.resolve(__dirname, '../../../database/migrations'),
+      path.resolve(process.cwd(), 'database/migrations'),
+      path.resolve(process.cwd(), '../database/migrations'),
+      path.resolve(__dirname, '../../database/migrations'),
+    ];
+    let migrationsDir = '';
+    for (const d of possibleDirs) {
+      if (fs.existsSync(d) && fs.statSync(d).isDirectory()) {
+        migrationsDir = d;
+        break;
+      }
+    }
+
+    if (!migrationsDir) {
+      console.warn('⚠️ No migrations directory found in search paths:', possibleDirs);
       return;
     }
+    console.log(`📁 Using migrations directory: ${migrationsDir}`);
 
     const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
 

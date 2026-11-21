@@ -11,35 +11,35 @@ const vendorCtrl = new VendorController();
 // All master routes require JWT authentication
 router.use(authenticateJwt);
 
-// Read endpoints
-router.get('/countries', ctrl.getCountries);
-router.get('/states', ctrl.getStates);
-router.get('/nationalities', ctrl.getNationalities);
-router.get('/communities', ctrl.getCommunities);
-router.get('/project-types', ctrl.getProjectTypes);
-router.get('/document-types', ctrl.getDocumentTypes);
-router.get('/disciplines', ctrl.getDisciplines);
-router.get('/currencies', ctrl.getCurrencies);
-router.get('/taxes', ctrl.getTaxes);
+// Read endpoints (Protected by masters view permission)
+router.get('/countries', requirePermission('masters', 'view'), ctrl.getCountries);
+router.get('/states', requirePermission('masters', 'view'), ctrl.getStates);
+router.get('/nationalities', requirePermission('masters', 'view'), ctrl.getNationalities);
+router.get('/communities', requirePermission('masters', 'view'), ctrl.getCommunities);
+router.get('/project-types', requirePermission('masters', 'view'), ctrl.getProjectTypes);
+router.get('/document-types', requirePermission('masters', 'view'), ctrl.getDocumentTypes);
+router.get('/disciplines', requirePermission('masters', 'view'), ctrl.getDisciplines);
+router.get('/currencies', requirePermission('masters', 'view'), ctrl.getCurrencies);
+router.get('/taxes', requirePermission('masters', 'view'), ctrl.getTaxes);
 
-// Write / Manage endpoints (Requires master / project_types / document_types / disciplines permission)
-router.post('/communities', requirePermission('masters', 'view'), ctrl.createCommunity);
-router.put('/communities/:id', requirePermission('masters', 'view'), ctrl.updateCommunity);
+// Write / Manage endpoints (Requires masters manage permission)
+router.post('/communities', requirePermission('masters', 'manage'), ctrl.createCommunity);
+router.put('/communities/:id', requirePermission('masters', 'manage'), ctrl.updateCommunity);
 
-router.post('/project-types', requirePermission('project_types', 'manage'), ctrl.createProjectType);
-router.put('/project-types/:id', requirePermission('project_types', 'manage'), ctrl.updateProjectType);
+router.post('/project-types', requirePermission('masters', 'manage'), ctrl.createProjectType);
+router.put('/project-types/:id', requirePermission('masters', 'manage'), ctrl.updateProjectType);
 
-router.post('/document-types', requirePermission('document_types', 'manage'), ctrl.createDocumentType);
-router.put('/document-types/:id', requirePermission('document_types', 'manage'), ctrl.updateDocumentType);
+router.post('/document-types', requirePermission('masters', 'manage'), ctrl.createDocumentType);
+router.put('/document-types/:id', requirePermission('masters', 'manage'), ctrl.updateDocumentType);
 
-router.post('/disciplines', requirePermission('disciplines', 'manage'), ctrl.createDiscipline);
-router.put('/disciplines/:id', requirePermission('disciplines', 'manage'), ctrl.updateDiscipline);
+router.post('/disciplines', requirePermission('masters', 'manage'), ctrl.createDiscipline);
+router.put('/disciplines/:id', requirePermission('masters', 'manage'), ctrl.updateDiscipline);
 
-router.post('/currencies', requirePermission('currencies', 'manage'), ctrl.createCurrency);
-router.put('/currencies/:id', requirePermission('currencies', 'manage'), ctrl.updateCurrency);
+router.post('/currencies', requirePermission('masters', 'manage'), ctrl.createCurrency);
+router.put('/currencies/:id', requirePermission('masters', 'manage'), ctrl.updateCurrency);
 
-router.post('/taxes', requirePermission('taxes', 'manage'), ctrl.createTax);
-router.put('/taxes/:id', requirePermission('taxes', 'manage'), ctrl.updateTax);
+router.post('/taxes', requirePermission('masters', 'manage'), ctrl.createTax);
+router.put('/taxes/:id', requirePermission('masters', 'manage'), ctrl.updateTax);
 
 // Calendars
 router.get('/calendars', ctrl.getCalendars);
@@ -65,5 +65,11 @@ router.put('/units/:id', requirePermission('units', 'manage'), ctrl.updateUnit);
 router.get('/contractors', requirePermission('contractors', 'view'), ctrl.getContractors);
 router.post('/contractors', requirePermission('contractors', 'create'), ctrl.createContractor);
 router.get('/vendors', (req, res) => vendorCtrl.getAll(req, res));
+
+// Payment Modes, Time Zones & Exchange Rates
+router.get('/payment-modes', ctrl.getPaymentModes);
+router.get('/time-zones', ctrl.getTimeZones);
+router.get('/exchange-rates', ctrl.getExchangeRates);
+router.post('/exchange-rates', requirePermission('currencies', 'manage'), ctrl.createExchangeRate);
 
 export default router;

@@ -46,13 +46,17 @@ export class CustomerReceiptVoucherRepository {
       SELECT 
         crv.*,
         pc.unit_number,
-        c.customer_name,
+        COALESCE(c.customer_name, c_direct.customer_name) AS customer_name,
+        COALESCE(c.email, c_direct.email) AS customer_email,
+        COALESCE(c.contact_number, c_direct.contact_number) AS customer_contact,
+        COALESCE(c.address, c_direct.address) AS customer_address,
         inv.invoice_number,
         e.name AS authorised_signatory_name
       FROM customer_receipt_vouchers crv
-      JOIN project_customers pc ON crv.project_customer_id = pc.id
-      JOIN customers c ON pc.customer_id = c.customer_id
-      JOIN invoices inv ON crv.invoice_id = inv.invoice_id
+      LEFT JOIN project_customers pc ON crv.project_customer_id = pc.id
+      LEFT JOIN customers c ON pc.customer_id = c.customer_id
+      LEFT JOIN customers c_direct ON crv.customer_id = c_direct.customer_id
+      LEFT JOIN invoices inv ON crv.invoice_id = inv.invoice_id
       LEFT JOIN employees e ON crv.authorised_signatory_id = e.employee_id
       WHERE crv.receipt_id = ?
     `;
