@@ -63,4 +63,16 @@ export class CustomerController {
       return sendError(res, e.message || 'Failed to delete customer', [], 400);
     }
   };
+
+  upsertPortalAccount = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const userId = req.user?.employee_id;
+      const ip = req.ip || req.socket?.remoteAddress;
+      const data = await this.svc.upsertPortalAccount(id, req.body, userId, ip);
+      return sendSuccess(res, 'Customer portal credentials saved successfully', data);
+    } catch (e: any) {
+      return sendError(res, e.message || 'Failed to configure portal account', [], 400);
+    }
+  };
 }

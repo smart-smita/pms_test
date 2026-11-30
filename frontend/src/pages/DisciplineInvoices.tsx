@@ -23,11 +23,14 @@ import {
   FileSpreadsheet,
   ArrowUpRight,
   ShieldAlert,
+  Send,
 } from 'lucide-react';
 import { apiRequest } from '../services/api';
+import { downloadWithAuth } from '../utils/authenticatedDownload';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
 import { SearchableSelect } from '../components/common/SearchableSelect';
+import { MultiCustomerCompletedWorkModal } from '../components/invoices/MultiCustomerCompletedWorkModal';
 
 interface DisciplineInvoice {
   invoice_id: number;
@@ -119,6 +122,7 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isBatchInvoicingOpen, setIsBatchInvoicingOpen] = useState(false);
 
   // Payment Form State
   const [paymentForm, setPaymentForm] = useState({
@@ -188,6 +192,62 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
   const [yearlyTaxId, setYearlyTaxId] = useState<string>('');
   const [yearlyDiscountMode, setYearlyDiscountMode] = useState<'fixed' | 'percentage'>('fixed');
   const [yearlyDiscountVal, setYearlyDiscountVal] = useState<string>('0');
+
+  const activeProject = useMemo(
+    () => projects.find((p) => String(p.project_id) === String(selectedProjectId)),
+    [projects, selectedProjectId]
+  );
+  const invoiceCurrency = (activeProject?.currency_code || 'AED').toUpperCase();
+
+  const displayedTaxes = useMemo(() => {
+    const code = invoiceCurrency;
+    const seen = new Set<string>();
+    const uniqueTaxes = taxesList.filter((t) => {
+      const key = `${(t.tax_name || '').trim().toLowerCase()}_${t.tax_percentage}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    const filtered = uniqueTaxes.filter((t) => {
+      const tCountry = (t.country_code || '').toUpperCase();
+      const tName = (t.tax_name || '').toUpperCase();
+      const tType = (t.tax_type || '').toUpperCase();
+
+      if (code === 'AED') {
+        if (tCountry && tCountry !== 'AE') return false;
+        if (tType.includes('GST') || tName.includes('GST') || tName.includes('CGST') || tName.includes('SGST') || tName.includes('IGST')) return false;
+        return tCountry === 'AE' || tType === 'VAT' || tName.includes('VAT') || tName.includes('UAE');
+      }
+      if (code === 'INR') {
+        if (tCountry && tCountry !== 'IN') return false;
+        if (tType === 'VAT' && !tName.includes('GST')) return false;
+        return tCountry === 'IN' || ['GST', 'CGST_SGST', 'IGST'].includes(tType) || tName.includes('GST');
+      }
+      if (code === 'SAR' || code === 'SA') {
+        if (tCountry && tCountry !== 'SA') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'SA' || tName.includes('SAUDI');
+      }
+      if (code === 'GBP') {
+        if (tCountry && tCountry !== 'GB') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'GB' || (tType === 'VAT' && (Number(t.tax_percentage) === 20 || Number(t.tax_percentage) === 5));
+      }
+      if (code === 'USD') {
+        if (tCountry && tCountry !== 'US') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'US' || tType === 'SALES_TAX' || tName.includes('SALES');
+      }
+      if (code === 'EUR') {
+        if (tType.includes('GST')) return false;
+        return tType === 'VAT' || tName.includes('VAT');
+      }
+      return true;
+    });
+
+    return filtered.length > 0 ? filtered : uniqueTaxes;
+  }, [taxesList, invoiceCurrency]);
 
   // Load initial data
   useEffect(() => {
@@ -851,6 +911,27 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
           >
             <Plus size={15} /> + Generate Slab Invoice
           </button>
+
+          <button
+            onClick={() => setIsBatchInvoicingOpen(true)}
+            className="btn btn-primary"
+            style={{
+              padding: '0.5rem 0.85rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              borderRadius: '6px',
+              background: '#059669',
+              color: '#ffffff',
+              border: 'none',
+              fontWeight: 600,
+              fontSize: '0.82rem',
+              cursor: 'pointer',
+            }}
+            title="Bill completed scope across all customers (BHK / equal split)"
+          >
+            <Send size={15} /> ⚡ Multi-Customer Invoicing
+          </button>
         </div>
       </div>
 
@@ -858,11 +939,11 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           gap: '0.35rem',
           borderBottom: '1px solid var(--border-color)',
           marginBottom: '1.25rem',
-          overflowX: 'auto',
-          paddingBottom: '2px',
+          paddingBottom: '0.5rem',
         }}
       >
         {[
@@ -1317,16 +1398,15 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                             </button>
 
                             {/* Download PDF */}
-                            <a
-                              href={`/api/v1/invoices/${inv.invoice_id}/pdf`}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={() => downloadWithAuth(`/invoices/${inv.invoice_id}/pdf`, { filename: `Invoice-${inv.invoice_number || inv.invoice_id}.pdf` })}
                               className="btn"
-                              style={{ padding: '4px 6px', color: '#2563eb', display: 'inline-flex', alignItems: 'center' }}
+                              style={{ padding: '4px 6px', color: '#2563eb', display: 'inline-flex', alignItems: 'center', background: 'transparent', border: 'none', cursor: 'pointer' }}
                               title="Download PDF"
                             >
                               <Download size={15} />
-                            </a>
+                            </button>
 
                             {/* Approve Button (if draft/pending) */}
                             {(inv.status === 'draft' || inv.status === 'pending_approval') && (
@@ -1566,9 +1646,13 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                         </td>
                         <td style={{ padding: '0.65rem 0.5rem', fontWeight: 600, color: '#2563eb' }}>
                           {slab.invoice_number ? (
-                            <a href={`/api/v1/invoices/${slab.invoice_id}/pdf`} target="_blank" rel="noreferrer" style={{ color: '#2563eb', textDecoration: 'none' }}>
+                            <button
+                              type="button"
+                              onClick={() => downloadWithAuth(`/invoices/${slab.invoice_id}/pdf`, { filename: `Invoice-${slab.invoice_number}.pdf` })}
+                              style={{ color: '#2563eb', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600, padding: 0 }}
+                            >
                               {slab.invoice_number} ↗
-                            </a>
+                            </button>
                           ) : (
                             '-'
                           )}
@@ -1826,14 +1910,14 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                 return (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', background: 'var(--bg-primary)', padding: '1.25rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                     <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem' }}>Applicable Taxes (Master)</label>
+                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem' }}>Applicable Taxes ({invoiceCurrency})</label>
                       <select
                         value={monthlyTaxId}
                         onChange={(e) => setMonthlyTaxId(e.target.value)}
                         style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.82rem', marginBottom: '0.75rem' }}
                       >
                         <option value="">-- No Tax / Exempt (0%) --</option>
-                        {taxesList.map((t) => (
+                        {displayedTaxes.map((t) => (
                           <option key={t.tax_id} value={String(t.tax_id)}>
                             {t.tax_name} ({Number(t.tax_percentage)}%) - {t.tax_type}
                           </option>
@@ -2136,14 +2220,14 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                 return (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', background: 'var(--bg-primary)', padding: '1.25rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                     <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem' }}>Applicable Taxes (Master)</label>
+                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.35rem' }}>Applicable Taxes ({invoiceCurrency})</label>
                       <select
                         value={yearlyTaxId}
                         onChange={(e) => setYearlyTaxId(e.target.value)}
                         style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '0.82rem', marginBottom: '0.75rem' }}
                       >
                         <option value="">-- No Tax / Exempt (0%) --</option>
-                        {taxesList.map((t) => (
+                        {displayedTaxes.map((t) => (
                           <option key={t.tax_id} value={String(t.tax_id)}>
                             {t.tax_name} ({Number(t.tax_percentage)}%) - {t.tax_type}
                           </option>
@@ -2304,25 +2388,25 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                         </span>
                       </td>
                       <td style={{ padding: '0.65rem 0.5rem', textAlign: 'center' }}>
-                        <a
-                          href={`/api/v1/invoices/receipt-vouchers/${rcp.receipt_id}/pdf`}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => downloadWithAuth(`/invoices/receipt-vouchers/${rcp.receipt_id}/pdf`, { filename: `Receipt-${rcp.receipt_number || rcp.receipt_id}.pdf` })}
                           style={{
                             padding: '4px 8px',
                             background: 'rgba(5, 150, 105, 0.1)',
                             color: '#059669',
+                            border: 'none',
                             borderRadius: '4px',
                             fontSize: '0.75rem',
                             fontWeight: 600,
-                            textDecoration: 'none',
+                            cursor: 'pointer',
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '4px',
                           }}
                         >
                           <Download size={12} /> Voucher PDF
-                        </a>
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -2720,16 +2804,16 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-              <a
-                href={`/api/v1/invoices/${selectedInvoice.invoice_id}/pdf`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => downloadWithAuth(`/invoices/${selectedInvoice.invoice_id}/pdf`, { filename: `Invoice-${selectedInvoice.invoice_number || selectedInvoice.invoice_id}.pdf` })}
                 style={{
                   padding: '0.5rem 1rem',
+                  border: 'none',
                   borderRadius: '6px',
                   background: '#2563eb',
                   color: '#ffffff',
-                  textDecoration: 'none',
+                  cursor: 'pointer',
                   fontWeight: 600,
                   fontSize: '0.82rem',
                   display: 'inline-flex',
@@ -2738,7 +2822,7 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
                 }}
               >
                 <Download size={14} /> Download PDF
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => setIsViewModalOpen(false)}
@@ -3018,6 +3102,20 @@ export const DisciplineInvoices: React.FC<Props> = ({ initialTab = 'dashboard', 
             </form>
           </div>
         </div>
+      )}
+
+      {/* Multi-Customer Completed Work Batch Invoicing Modal */}
+      {selectedProjectId && (
+        <MultiCustomerCompletedWorkModal
+          isOpen={isBatchInvoicingOpen}
+          onClose={() => setIsBatchInvoicingOpen(false)}
+          projectId={Number(selectedProjectId)}
+          projectName={activeProject?.project_name}
+          currency={invoiceCurrency}
+          onSuccess={() => {
+            fetchInitialData();
+          }}
+        />
       )}
     </div>
   );

@@ -126,6 +126,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   const terminology = getModuleTerminology(isDisciplineOnly ? 'discipline' : (hasDiscipline ? 'discipline' : moduleFilter), selectedModules);
   const [projectCode, setProjectCode] = useState(`PRJ-${new Date().getFullYear()}-${Math.floor(10 + Math.random() * 90)}`);
   const [projectName, setProjectName] = useState('');
+  const [customerManagementType, setCustomerManagementType] = useState<'single_customer' | 'multiple_customers'>('single_customer');
   const [customerId, setCustomerId] = useState('');
   const [sourceQuotationId, setSourceQuotationId] = useState('');
   const [quotationReference, setQuotationReference] = useState('');
@@ -208,6 +209,57 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       symbol: '₹',
     };
   }, [currencies, currencyId]);
+
+  // Displayed taxes filtered by project currency
+  const displayedTaxes = useMemo(() => {
+    const code = (selectedCurrency?.currency_code || 'INR').toUpperCase();
+    const seen = new Set<string>();
+    const uniqueTaxes = taxesList.filter((t) => {
+      const key = `${(t.tax_name || '').trim().toLowerCase()}_${t.tax_percentage}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    const filtered = uniqueTaxes.filter((t) => {
+      const tCountry = (t.country_code || '').toUpperCase();
+      const tName = (t.tax_name || '').toUpperCase();
+      const tType = (t.tax_type || '').toUpperCase();
+
+      if (code === 'AED') {
+        if (tCountry && tCountry !== 'AE') return false;
+        if (tType.includes('GST') || tName.includes('GST') || tName.includes('CGST') || tName.includes('SGST') || tName.includes('IGST')) return false;
+        return tCountry === 'AE' || tType === 'VAT' || tName.includes('VAT') || tName.includes('UAE');
+      }
+      if (code === 'INR') {
+        if (tCountry && tCountry !== 'IN') return false;
+        if (tType === 'VAT' && !tName.includes('GST')) return false;
+        return tCountry === 'IN' || ['GST', 'CGST_SGST', 'IGST'].includes(tType) || tName.includes('GST');
+      }
+      if (code === 'SAR' || code === 'SA') {
+        if (tCountry && tCountry !== 'SA') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'SA' || tName.includes('SAUDI');
+      }
+      if (code === 'GBP') {
+        if (tCountry && tCountry !== 'GB') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'GB' || (tType === 'VAT' && (Number(t.tax_percentage) === 20 || Number(t.tax_percentage) === 5));
+      }
+      if (code === 'USD') {
+        if (tCountry && tCountry !== 'US') return false;
+        if (tType.includes('GST')) return false;
+        return tCountry === 'US' || tType === 'SALES_TAX' || tName.includes('SALES');
+      }
+      if (code === 'EUR') {
+        if (tType.includes('GST')) return false;
+        return tType === 'VAT' || tName.includes('VAT');
+      }
+      return true;
+    });
+
+    return filtered.length > 0 ? filtered : uniqueTaxes;
+  }, [taxesList, selectedCurrency]);
 
   // Selected Taxes
   const selectedTaxes = useMemo(() => {
@@ -313,6 +365,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           setProject(p);
           setProjectCode(p.project_code || '');
           setProjectName(p.project_name || '');
+          setCustomerManagementType(p.customer_management_type === 'multiple_customers' ? 'multiple_customers' : 'single_customer');
           setCustomerId(p.customer_id ? String(p.customer_id) : '');
           if (p.source_quotation_id) setSourceQuotationId(String(p.source_quotation_id));
           if (p.quotation_reference) setQuotationReference(p.quotation_reference);
@@ -1105,8 +1158,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       showError('Project Name is required');
       return;
     }
-    if (!customerId) {
-      showError('Customer is required');
+    if (customerManagementType === 'single_customer' && !customerId) {
+      showError('Customer is required for Single Customer projects');
       return;
     }
     if (startDate && endDate && new Date(startDate) > new Date(endDate)) {
@@ -1164,7 +1217,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     const payload = {
       project_code: projectCode,
       project_name: projectName.trim(),
-      customer_id: Number(customerId),
+      customer_management_type: customerManagementType,
+      customer_id: customerManagementType === 'multiple_customers' ? null : Number(customerId),
       source_quotation_id: sourceQuotationId ? Number(sourceQuotationId) : null,
       quotation_reference: quotationReference || null,
       project_type_id: projectTypeId ? Number(projectTypeId) : null,
@@ -1409,6 +1463,64 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               </div>
             </div>
 
+            <div
+              style={{
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '10px',
+                padding: '0.85rem 1rem',
+                marginBottom: '1.25rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    Customer Management Type *
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
+                    Choose whether this project bills a single client or manages multiple independent customer allocations, quotations, and milestones.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setCustomerManagementType('single_customer')}
+                    style={{
+                      padding: '0.5rem 0.9rem',
+                      borderRadius: '8px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: customerManagementType === 'single_customer' ? '1.5px solid #4f46e5' : '1px solid var(--border-color)',
+                      background: customerManagementType === 'single_customer' ? 'rgba(79, 70, 229, 0.14)' : 'var(--bg-card)',
+                      color: customerManagementType === 'single_customer' ? '#818cf8' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Single Customer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomerManagementType('multiple_customers');
+                      setCustomerId('');
+                    }}
+                    style={{
+                      padding: '0.5rem 0.9rem',
+                      borderRadius: '8px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: customerManagementType === 'multiple_customers' ? '1.5px solid #4f46e5' : '1px solid var(--border-color)',
+                      background: customerManagementType === 'multiple_customers' ? 'rgba(79, 70, 229, 0.14)' : 'var(--bg-card)',
+                      color: customerManagementType === 'multiple_customers' ? '#818cf8' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Multiple Customers
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
               {/* Project Code */}
               <FormInput
@@ -1425,21 +1537,42 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                 type="text"
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-                placeholder="e.g. Marina View Luxury Villa Fitout"
+                placeholder="e.g. Green Valley Residency or Commercial Campus"
                 required
               />
 
-              {/* Customer Searchable Select */}
-              <SearchableSelect
-                label="Customer"
-                placeholder="Search customer..."
-                options={customerOptions}
-                value={customerId}
-                onChange={(val) => setCustomerId(String(val))}
-                onAddNew={() => setIsCustomerModalOpen(true)}
-                addNewLabel="+ Add New Customer"
-                required
-              />
+              {/* Customer Searchable Select (Single Customer) OR Multi-Customer Info Box */}
+              {customerManagementType === 'single_customer' ? (
+                <SearchableSelect
+                  label="Customer"
+                  placeholder="Search customer..."
+                  options={customerOptions}
+                  value={customerId}
+                  onChange={(val) => setCustomerId(String(val))}
+                  onAddNew={() => setIsCustomerModalOpen(true)}
+                  addNewLabel="+ Add New Customer"
+                  required
+                />
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Customer Allocation Mode
+                  </label>
+                  <div
+                    style={{
+                      padding: '0.6rem 0.85rem',
+                      borderRadius: '8px',
+                      border: '1px dashed rgba(99, 102, 241, 0.45)',
+                      background: 'rgba(99, 102, 241, 0.08)',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.8rem',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    Customers, deliverable units/lots, individual quotations, and milestones are managed inside <strong>Project Workspace → Allocations & Customers</strong>.
+                  </div>
+                </div>
+              )}
 
               {/* Project Type */}
               <FormSelect
@@ -1686,9 +1819,9 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', flex: 1, minWidth: '280px', maxWidth: '600px' }}>
                   <MultiSelectDropdown
-                    label="Applicable Taxes (Master)"
-                    placeholder="Select Applicable Taxes..."
-                    options={taxesList.map((tax) => ({
+                    label={`Applicable Taxes (${selectedCurrency.currency_code})`}
+                    placeholder={`Select ${selectedCurrency.currency_code} Taxes...`}
+                    options={displayedTaxes.map((tax) => ({
                       value: tax.tax_id,
                       label: `${tax.tax_name} (${tax.tax_percentage}%)`,
                     }))}

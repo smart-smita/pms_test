@@ -300,12 +300,24 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
       return;
     }
 
+    const curSym = planningData.currency_symbol || planningData.currency_code || 'AED';
+    const subtotal = Number(planningData.quotation_subtotal || planningData.subtotal_amount || totalDisciplineBudget);
+    const taxAmt = Number(planningData.quotation_tax_amount || planningData.total_tax_amount || planningData.tax_amount || 0);
+    const discAmt = Number(planningData.quotation_discount || planningData.discount_amount || 0);
+    const grandTotal = Number(planningData.quotation_total || planningData.total_budget || (subtotal - discAmt + taxAmt));
+
     const updatedSlabs = slabsList.map((s: any) => {
       const pct = Number(s.percentage || 0);
-      const newAmt = Number(((pct * totalDisciplineBudget) / 100).toFixed(2));
+      const baseAmt = Number(((pct * totalDisciplineBudget) / 100).toFixed(2));
+      const slabTax = Number(((pct * taxAmt) / 100).toFixed(2));
+      const slabDisc = Number(((pct * discAmt) / 100).toFixed(2));
+      const billedAmt = Number(((pct * grandTotal) / 100).toFixed(2));
       return {
         ...s,
-        calculated_amount: newAmt,
+        base_amount: baseAmt,
+        calculated_amount: billedAmt > 0 ? billedAmt : baseAmt,
+        tax_amount: slabTax,
+        discount_amount: slabDisc,
       };
     });
 
@@ -316,7 +328,87 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
     };
     setPlanningData(updated);
     handleSaveDraft(updated);
-    showSuccess(`Payment slabs synchronized to Discipline Budget: ₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+    showSuccess(`Payment slabs synchronized to Discipline Base Budget: ${curSym} ${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+  };
+
+  // Sync execution tasks to match parent discipline budgets exactly
+  const handleSyncTasksToDisciplineBudget = () => {
+    if (!planningData) return;
+    const wbsList = planningData.wbs || [];
+    const currentTasks = planningData.tasks || [];
+    const updatedTasks: any[] = [];
+
+    for (const w of wbsList) {
+      const wbsBudget = Number(w.budget_amount || (Number(w.planned_quantity || 1) * Number(w.rate || 0)) || 0);
+      const childTasks = currentTasks.filter((t: any) => t.planning_wbs_id === w.id);
+      const dur = Number(w.duration || 5);
+
+      if (childTasks.length === 0) {
+        // Automatically add execution task
+        updatedTasks.push({
+          id: undefined,
+          planning_wbs_id: w.id,
+          wbs_name: w.wbs_name || 'Discipline',
+          task_name: `Execute ${w.wbs_name || 'Discipline Work'}`,
+          task_code: `TSK-${w.wbs_code || w.id}-01`,
+          priority: 'medium',
+          status: 'pending',
+          start_date: w.start_date || null,
+          end_date: w.end_date || null,
+          duration: dur,
+          planned_hours: dur * 8,
+          budget_amount: wbsBudget,
+          planned_labour_cost: wbsBudget,
+          planned_material_cost: 0,
+          planned_other_cost: 0,
+        });
+      } else if (childTasks.length === 1) {
+        const t = childTasks[0];
+        updatedTasks.push({
+          ...t,
+          budget_amount: wbsBudget,
+          planned_labour_cost: wbsBudget,
+          duration: Number(t.duration || dur),
+          planned_hours: Number(t.duration || dur) * 8,
+          start_date: t.start_date || w.start_date,
+          end_date: t.end_date || w.end_date,
+        });
+      } else {
+        const existingSum = childTasks.reduce((sum: number, t: any) => sum + Number(t.budget_amount || t.planned_labour_cost || 0), 0);
+        childTasks.forEach((t: any) => {
+          let allocated: number;
+          if (existingSum > 0) {
+            const currentCost = Number(t.budget_amount || t.planned_labour_cost || 0);
+            allocated = Number(((currentCost / existingSum) * wbsBudget).toFixed(2));
+          } else {
+            allocated = Number((wbsBudget / childTasks.length).toFixed(2));
+          }
+          updatedTasks.push({
+            ...t,
+            budget_amount: allocated,
+            planned_labour_cost: allocated,
+            duration: Number(t.duration || 1),
+            planned_hours: Number(t.duration || 1) * 8,
+          });
+        });
+      }
+    }
+
+    const unlinkedTasks = currentTasks.filter((t: any) => !wbsList.some((w: any) => w.id === t.planning_wbs_id));
+    const allTasks = [...updatedTasks, ...unlinkedTasks];
+
+    const updated = {
+      ...planningData,
+      tasks: allTasks,
+    };
+    setPlanningData(updated);
+    handleSaveDraft(updated);
+    showSuccess(`Task execution budgets matched 100% to Discipline Budget!`);
+  };
+
+  const handleSyncAllBudgets = () => {
+    handleSyncTasksToDisciplineBudget();
+    handleSyncSlabsToDisciplineBudget();
   };
 
   const handleUpdateTasksList = (updatedTasks: any[]) => {
@@ -379,6 +471,8 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
                 onReject={() => setIsRejectModalOpen(true)}
                 onOpenDiffModal={() => setIsDiffModalOpen(true)}
                 onSyncSlabs={handleSyncSlabsToDisciplineBudget}
+                onSyncTasks={handleSyncTasksToDisciplineBudget}
+                onSyncAllBudgets={handleSyncAllBudgets}
                 isSaving={isSaving}
                 isAdminOrManager={isAdminOrManager}
               />

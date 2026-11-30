@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useModuleFilter, ModuleFilterType } from '../../context/ModuleFilterContext';
 import { useWorkCategory } from '../../context/WorkCategoryContext';
-import { LogOut, Menu, Sun, Moon, Search, Bell, Maximize, Minimize, ChevronDown, User as UserIcon, Check, Layers } from 'lucide-react';
+import { LogOut, Menu, Sun, Moon, Search, Bell, Maximize, Minimize, ChevronDown, User as UserIcon, Check, Layers, Key, Settings as SettingsIcon } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 
 interface NavbarProps {
@@ -86,7 +86,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
   const isSuperOrAdmin = isSuperAdmin || isAdmin;
 
   const accessibleSearchPages = searchablePages.filter((p) => {
-    if (p.page === 'settings' || p.page.startsWith('settings/')) return isSuperAdmin;
+    if (p.page === 'settings') return isSuperOrAdmin;
+    if (p.page.startsWith('settings/')) return isSuperAdmin;
     if (p.page.startsWith('masters')) return isSuperOrAdmin;
     if (p.page.startsWith('quotations')) return isSuperOrAdmin;
     if (p.page.startsWith('reports')) return !isEmployee;
@@ -638,14 +639,29 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
                 zIndex: 50
               }}>
                 <button 
-                  onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate(isSuperAdmin ? 'settings' : 'profile'); }}
-                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left' }}
+                  onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate('profile'); }}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', fontSize: '0.86rem' }}
                 >
                   <UserIcon size={16} /> My Profile
                 </button>
                 <button 
+                  onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate('change-password'); }}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', fontSize: '0.86rem' }}
+                >
+                  <Key size={16} /> Change Password
+                </button>
+                {isSuperAdmin && (
+                  <button 
+                    onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate('settings'); }}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: 'var(--text-primary)', cursor: 'pointer', textAlign: 'left', fontSize: '0.86rem' }}
+                  >
+                    <SettingsIcon size={16} /> System Settings
+                  </button>
+                )}
+                <div style={{ height: '1px', background: 'var(--border-color)', margin: '0.35rem 0' }} />
+                <button 
                   onClick={() => { setShowProfileMenu(false); logout(); }}
-                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', textAlign: 'left' }}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 0.75rem', borderRadius: '8px', border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', textAlign: 'left', fontSize: '0.86rem' }}
                 >
                   <LogOut size={16} /> Logout
                 </button>

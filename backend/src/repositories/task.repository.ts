@@ -37,7 +37,7 @@ export class TaskRepository {
         p.latitude AS project_latitude,
         p.longitude AS project_longitude,
         p.radius_meters AS project_radius_meters,
-        COALESCE(pw.discipline_id, w.discipline_id, pw.wbs_id, pw.id) AS discipline_id,
+        COALESCE(t.discipline_id, pw.quotation_discipline_id, pw.wbs_id, pw.id) AS discipline_id,
         pw.wbs_code,
         COALESCE(w.wbs_name, w_direct.wbs_name) AS wbs_name,
         COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
@@ -262,7 +262,7 @@ export class TaskRepository {
       [
         data.project_id,
         data.wbs_id || null,
-        data.task_code || null,
+        data.task_code && data.task_code.trim() ? data.task_code.trim() : null,
         data.task_name,
         data.description || null,
         data.required_worker_count ?? 1,
@@ -278,6 +278,10 @@ export class TaskRepository {
         data.longitude || null,
       ]
     );
+    if (!data.task_code || !data.task_code.trim()) {
+      const autoCode = `TSK-${String(result.insertId).padStart(4, '0')}`;
+      await dbPool.execute(`UPDATE tasks SET task_code = ? WHERE task_id = ?`, [autoCode, result.insertId]);
+    }
     return result.insertId;
   }
 

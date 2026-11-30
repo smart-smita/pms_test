@@ -27,6 +27,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
   onUpdateMaterialsList,
   isReadOnly = false,
 }) => {
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
   const materialsList = planning.materials || [];
   const wbsList = planning.wbs || [];
 
@@ -142,7 +143,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
             </h3>
             <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
               Total Planned Material Cost:{' '}
-              <strong style={{ color: 'var(--success)' }}>₹{totalMaterialAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+              <strong style={{ color: 'var(--success)' }}>{curSym} {totalMaterialAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
             </p>
           </div>
 
@@ -190,8 +191,8 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
               <th style={{ padding: '0.85rem 1rem' }}>Parent WBS</th>
               <th style={{ padding: '0.85rem 1rem' }}>Planned Quantity</th>
               <th style={{ padding: '0.85rem 1rem' }}>Unit</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Unit Rate (₹)</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Total Cost (₹)</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Unit Rate ({curSym})</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Total Cost ({curSym})</th>
               <th style={{ padding: '0.85rem 1rem' }}>Supply / Staging Dates</th>
               {!isReadOnly && <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>}
             </tr>
@@ -288,13 +289,13 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
                         style={{ width: '75px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
                       />
                     ) : (
-                      <span>₹{Number(m.rate || 0).toLocaleString()}</span>
+                      <span>{curSym} {Number(m.rate || 0).toLocaleString()}</span>
                     )}
                   </td>
 
                   {/* Total Cost */}
                   <td style={{ padding: '0.85rem 1rem', fontWeight: 700, color: 'var(--success)' }}>
-                    ₹{Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {Number(m.amount || (Number(m.quantity || 0) * Number(m.rate || 0))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
 
                   {/* Dates */}
@@ -422,7 +423,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
               </select>
             </div>
             <div>
-              <label className="form-label">Unit Rate (₹)</label>
+              <label className="form-label">Unit Rate ({curSym})</label>
               <input
                 type="number"
                 className="form-input"

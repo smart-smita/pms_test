@@ -88,7 +88,7 @@ export class SiteSurveyRepository {
     return rows;
   }
 
-  static async getMatchingSurveyForProject(projectId: number, directSurveyId?: number | null) {
+  static async getMatchingSurveyForProject(projectId: number, directSurveyId?: number | null, directDemandId?: number | null) {
     if (!projectId || isNaN(projectId) || projectId <= 0) {
       return null;
     }
@@ -98,6 +98,26 @@ export class SiteSurveyRepository {
       const direct = await SiteSurveyRepository.getById(Number(directSurveyId));
       if (direct && Number(direct.project_id) === Number(projectId)) {
         return direct;
+      }
+    }
+
+    // 1b. Direct demand_id link check
+    if (directDemandId) {
+      const [byDemand]: any = await dbPool.query(
+        `SELECT survey_id FROM site_surveys WHERE demand_id = ? AND project_id = ? LIMIT 1`,
+        [directDemandId, projectId]
+      );
+      if (byDemand && byDemand.length > 0) {
+        return await SiteSurveyRepository.getById(Number(byDemand[0].survey_id));
+      }
+
+      // Check if discipline_demands has a survey_id linked
+      const [demRows]: any = await dbPool.query(
+        `SELECT survey_id FROM discipline_demands WHERE demand_id = ? AND project_id = ? LIMIT 1`,
+        [directDemandId, projectId]
+      );
+      if (demRows && demRows.length > 0 && demRows[0].survey_id) {
+        return await SiteSurveyRepository.getById(Number(demRows[0].survey_id));
       }
     }
 

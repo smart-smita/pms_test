@@ -50,22 +50,57 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
   const [editForm, setEditForm] = useState<any>({});
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
-  // Helper date & working days functions
-  const calculateDays = (start: string, end: string) => {
+  // Helper 6-day work week date & working days functions (Mon-Sat, Sunday excluded)
+  const calculateWorkingDays6 = (start: string, end: string): number => {
     if (!start || !end) return 1;
-    const s = new Date(start);
-    const e = new Date(end);
+    const sParts = String(start).split('T')[0].split('-').map(Number);
+    const eParts = String(end).split('T')[0].split('-').map(Number);
+    if (sParts.length !== 3 || eParts.length !== 3) return 1;
+
+    const s = new Date(sParts[0], sParts[1] - 1, sParts[2]);
+    const e = new Date(eParts[0], eParts[1] - 1, eParts[2]);
     if (isNaN(s.getTime()) || isNaN(e.getTime()) || s > e) return 1;
-    const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    return Math.max(1, diff);
+
+    let count = 0;
+    const curr = new Date(s);
+    let safety = 0;
+    while (curr <= e && safety < 4000) {
+      if (curr.getDay() !== 0) { // Exclude Sunday (Mon-Sat = 6 working days)
+        count++;
+      }
+      curr.setDate(curr.getDate() + 1);
+      safety++;
+    }
+    return Math.max(1, count);
   };
 
-  const calculateEndDate = (start: string, duration: number) => {
+  const calculateEndDate6 = (start: string, duration: number): string => {
     if (!start) return '';
-    const d = new Date(start);
-    if (isNaN(d.getTime())) return '';
-    d.setDate(d.getDate() + Math.max(0, duration - 1));
-    return d.toISOString().split('T')[0];
+    const sParts = String(start).split('T')[0].split('-').map(Number);
+    if (sParts.length !== 3) return '';
+
+    const curr = new Date(sParts[0], sParts[1] - 1, sParts[2]);
+    if (isNaN(curr.getTime())) return '';
+
+    let remaining = Math.max(1, Number(duration || 1));
+    if (curr.getDay() === 0) {
+      curr.setDate(curr.getDate() + 1); // skip initial Sunday
+    }
+
+    remaining--;
+    let safety = 0;
+    while (remaining > 0 && safety < 4000) {
+      curr.setDate(curr.getDate() + 1);
+      if (curr.getDay() !== 0) {
+        remaining--;
+      }
+      safety++;
+    }
+
+    const y = curr.getFullYear();
+    const m = String(curr.getMonth() + 1).padStart(2, '0');
+    const d = String(curr.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   };
 
   // Auto-fetch remaining budget for a discipline
@@ -98,7 +133,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     const initialWbsId = initialWbs?.id || 0;
     const start = initialWbs?.start_date ? String(initialWbs.start_date).split('T')[0] : (planning.start_date || '');
     const end = initialWbs?.end_date ? String(initialWbs.end_date).split('T')[0] : (planning.end_date || '');
-    const dur = initialWbs?.duration || calculateDays(start, end);
+    const dur = initialWbs?.duration || calculateWorkingDays6(start, end);
     const autoBudget = autoFetchBudgetForDiscipline(initialWbsId);
 
     setNewTaskWbsId(initialWbsId);
@@ -119,7 +154,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     if (parent) {
       const start = parent.start_date ? String(parent.start_date).split('T')[0] : newTaskStartDate;
       const end = parent.end_date ? String(parent.end_date).split('T')[0] : newTaskEndDate;
-      const dur = parent.duration || calculateDays(start, end);
+      const dur = parent.duration || calculateWorkingDays6(start, end);
       const autoBudget = autoFetchBudgetForDiscipline(wbsId);
       setNewTaskStartDate(start);
       setNewTaskEndDate(end);
@@ -139,7 +174,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     setEditingTaskId(task.id);
     const start = task.start_date ? String(task.start_date).split('T')[0] : '';
     const end = task.end_date ? String(task.end_date).split('T')[0] : '';
-    const dur = task.duration || calculateDays(start, end);
+    const dur = task.duration || calculateWorkingDays6(start, end);
     const hours = task.planned_hours || (dur * 8);
     const cost = Number(task.budget_amount ?? (task.planned_labour_cost || 0));
 
@@ -748,7 +783,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 onChange={(e) => {
                   const s = e.target.value;
                   setNewTaskStartDate(s);
-                  const dur = calculateDays(s, newTaskEndDate);
+                  const dur = calculateWorkingDays6(s, newTaskEndDate);
                   setNewTaskDuration(dur);
                   setNewTaskHours(dur * 8);
                 }}
@@ -763,14 +798,14 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 onChange={(e) => {
                   const end = e.target.value;
                   setNewTaskEndDate(end);
-                  const dur = calculateDays(newTaskStartDate, end);
+                  const dur = calculateWorkingDays6(newTaskStartDate, end);
                   setNewTaskDuration(dur);
                   setNewTaskHours(dur * 8);
                 }}
               />
             </div>
             <div>
-              <label className="form-label">Working Days</label>
+              <label className="form-label">Working Days (6-Day Week)</label>
               <input
                 type="number"
                 min="1"
@@ -779,7 +814,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 onChange={(e) => {
                   const dur = Math.max(1, Number(e.target.value));
                   setNewTaskDuration(dur);
-                  const newEnd = calculateEndDate(newTaskStartDate, dur);
+                  const newEnd = calculateEndDate6(newTaskStartDate, dur);
                   if (newEnd) setNewTaskEndDate(newEnd);
                   setNewTaskHours(dur * 8);
                 }}
@@ -928,7 +963,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const s = e.target.value;
-                  const dur = calculateDays(s, editForm.end_date);
+                  const dur = calculateWorkingDays6(s, editForm.end_date);
                   setEditForm({ ...editForm, start_date: s, duration: dur, planned_hours: dur * 8 });
                 }}
               />
@@ -941,13 +976,13 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const end = e.target.value;
-                  const dur = calculateDays(editForm.start_date, end);
+                  const dur = calculateWorkingDays6(editForm.start_date, end);
                   setEditForm({ ...editForm, end_date: end, duration: dur, planned_hours: dur * 8 });
                 }}
               />
             </div>
             <div>
-              <label className="form-label">Working Days</label>
+              <label className="form-label">Working Days (6-Day Week)</label>
               <input
                 type="number"
                 min="1"
@@ -955,7 +990,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 value={editForm.duration || 1}
                 onChange={(e) => {
                   const dur = Math.max(1, Number(e.target.value));
-                  const newEnd = calculateEndDate(editForm.start_date, dur);
+                  const newEnd = calculateEndDate6(editForm.start_date, dur);
                   setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date, planned_hours: dur * 8 });
                 }}
               />

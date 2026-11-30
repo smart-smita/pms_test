@@ -44,6 +44,11 @@ export interface InvoiceRow {
   invoice_number: string;
   invoice_type?: 'combined' | 'labour' | 'material' | 'credit_note';
   customer_id: number;
+  project_customer_id?: number | null;
+  allocation_id?: number | null;
+  allocation_snapshot?: string | any;
+  allocation_code?: string | null;
+  allocation_name?: string | null;
   customer_name?: string;
   customer_email?: string;
   customer_phone?: string;
@@ -62,6 +67,7 @@ export interface InvoiceRow {
   module_type?: string;
   billing_month?: string;
   survey_id?: number | null;
+  demand_id?: number | null;
   currency_id: number;
   currency_code?: string;
   currency_symbol?: string;
@@ -87,6 +93,8 @@ export interface InvoiceRow {
   billing_year?: number | null;
   period_start_date?: string | null;
   period_end_date?: string | null;
+  template_id?: number | null;
+  template_snapshot?: string | any;
   tax_snapshot?: string | any;
   tax_rate?: number;
   foreign_tax_amount?: number;
@@ -237,7 +245,7 @@ export class InvoiceRepository {
   }
 
   // ── Invoices ─────────────────────────────────────────────────────────────
-  async getInvoices(projectId?: number, filters: { module_type?: string; customer_id?: number; status?: string } = {}): Promise<InvoiceRow[]> {
+  async getInvoices(projectId?: number, filters: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string } = {}): Promise<InvoiceRow[]> {
     let sql = `SELECT i.*, 
                       cust.customer_name, 
                       cust.email AS customer_email,
@@ -246,6 +254,8 @@ export class InvoiceRepository {
                       p.project_name, 
                       p.project_code,
                       p.project_address,
+                      pa.allocation_code,
+                      pa.allocation_name,
                       q.quotation_code, 
                       bs.billing_month, 
                       COALESCE(c.currency_code, cur_p.currency_code, cur_q.currency_code, 'AED') AS currency_code, 
@@ -261,6 +271,7 @@ export class InvoiceRepository {
                FROM invoices i 
                LEFT JOIN customers cust ON i.customer_id = cust.customer_id
                LEFT JOIN projects p ON i.project_id = p.project_id
+               LEFT JOIN project_allocations pa ON i.allocation_id = pa.id
                LEFT JOIN quotations q ON i.quotation_id = q.quotation_id
                LEFT JOIN billing_schedules bs ON i.schedule_id = bs.schedule_id
                LEFT JOIN currencies c ON i.currency_id = c.currency_id
@@ -296,6 +307,14 @@ export class InvoiceRepository {
       sql += ` AND i.customer_id = ?`;
       params.push(filters.customer_id);
     }
+    if (filters.project_customer_id) {
+      sql += ` AND i.project_customer_id = ?`;
+      params.push(filters.project_customer_id);
+    }
+    if (filters.allocation_id) {
+      sql += ` AND i.allocation_id = ?`;
+      params.push(filters.allocation_id);
+    }
     if (filters.status) {
       sql += ` AND i.status = ?`;
       params.push(filters.status);
@@ -315,6 +334,8 @@ export class InvoiceRepository {
               p.project_name, 
               p.project_code,
               p.project_address,
+              pa.allocation_code,
+              pa.allocation_name,
               q.quotation_code, 
               bs.billing_month, 
               COALESCE(c.currency_code, cur_p.currency_code, cur_q.currency_code, 'AED') AS currency_code, 
@@ -331,6 +352,7 @@ export class InvoiceRepository {
        FROM invoices i 
        LEFT JOIN customers cust ON i.customer_id = cust.customer_id
        LEFT JOIN projects p ON i.project_id = p.project_id
+       LEFT JOIN project_allocations pa ON i.allocation_id = pa.id
        LEFT JOIN quotations q ON i.quotation_id = q.quotation_id
        LEFT JOIN billing_schedules bs ON i.schedule_id = bs.schedule_id
        LEFT JOIN currencies c ON i.currency_id = c.currency_id
@@ -394,24 +416,32 @@ export class InvoiceRepository {
     const discPct = Number(data.discount_percentage ?? 0);
     const taxSubtotal = Number(data.taxable_amount ?? Math.max(0, grossAmt - discAmt));
     const taxSnapshotStr = typeof data.tax_snapshot === 'object' ? JSON.stringify(data.tax_snapshot) : (data.tax_snapshot || null);
+    const allocSnapshotStr = typeof data.allocation_snapshot === 'object' && data.allocation_snapshot !== null
+      ? JSON.stringify(data.allocation_snapshot)
+      : (data.allocation_snapshot || null);
+    const tmplSnapshotStr = typeof data.template_snapshot === 'object' && data.template_snapshot !== null
+      ? JSON.stringify(data.template_snapshot)
+      : (data.template_snapshot || null);
 
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO invoices (
-        invoice_number, customer_id, project_id, quotation_id, schedule_id, survey_id,
+        invoice_number, customer_id, project_id, project_customer_id, allocation_id, allocation_snapshot,
+        quotation_id, schedule_id, survey_id,
         currency_id, tax_id, tax_type, tax_name, tax_rate, foreign_tax_amount,
         cgst_amount, sgst_amount, igst_amount,
         invoice_date, due_date, subtotal_amount, gross_amount, discount_amount, discount_percentage, taxable_amount,
         tax_amount, total_amount, invoice_type, billing_frequency, billing_year, period_start_date, period_end_date,
-        tax_snapshot, status, created_by, approved_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        template_id, template_snapshot, tax_snapshot, status, created_by, approved_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        data.invoice_number, data.customer_id, data.project_id, data.quotation_id || null, data.schedule_id || null, data.survey_id || null,
+        data.invoice_number, data.customer_id, data.project_id, data.project_customer_id || null, data.allocation_id || null, allocSnapshotStr,
+        data.quotation_id || null, data.schedule_id || null, data.survey_id || null,
         data.currency_id, data.tax_id || null, data.tax_type || null, data.tax_name || null, data.tax_rate || 0, data.foreign_tax_amount || 0,
         data.cgst_amount || 0, data.sgst_amount || 0, data.igst_amount || 0,
         data.invoice_date, data.due_date, taxSubtotal, grossAmt, discAmt, discPct, taxSubtotal,
         data.tax_amount, data.total_amount, data.invoice_type || 'combined',
         data.billing_frequency || 'milestone', data.billing_year || null, data.period_start_date || null, data.period_end_date || null,
-        taxSnapshotStr, data.status, data.created_by || null, data.approved_by || null
+        data.template_id || null, tmplSnapshotStr, taxSnapshotStr, data.status, data.created_by || null, data.approved_by || null
       ]
     );
     return result.insertId;

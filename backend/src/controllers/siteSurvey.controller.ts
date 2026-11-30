@@ -72,6 +72,34 @@ export class SiteSurveyController {
     }
   }
 
+  static async getLivePreview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const survey = await SiteSurveyService.getById(id);
+      if (!survey) {
+        return res.status(404).json({ success: false, message: 'Site Survey not found' });
+      }
+      const { SiteSurveyTemplateRepository } = await import('../repositories/siteSurveyTemplate.repository');
+      const templateId = req.query.template_id ? Number(req.query.template_id) : (survey as any).template_id;
+      let template = templateId ? await SiteSurveyTemplateRepository.getById(templateId) : null;
+      if (!template) {
+        template = await SiteSurveyTemplateRepository.getDefault();
+      }
+      const { dbPool } = await import('../config/db');
+      const [compRows]: any = await dbPool.query(`SELECT * FROM company_settings LIMIT 1`).catch(() => [[]]);
+      res.json({
+        success: true,
+        data: {
+          survey,
+          template,
+          company: compRows?.[0] || null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async downloadPDF(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
@@ -79,7 +107,32 @@ export class SiteSurveyController {
       if (!survey) {
         return res.status(404).json({ success: false, message: 'Site Survey not found' });
       }
-      const { generatePhotographicReportPDF } = await import('../utils/pdfGenerator');
+      const { SiteSurveyTemplateRepository } = await import('../repositories/siteSurveyTemplate.repository');
+      const templateId = req.query.template_id ? Number(req.query.template_id) : (survey as any).template_id;
+      let template = templateId ? await SiteSurveyTemplateRepository.getById(templateId) : null;
+      if (!template && !(survey as any).template_snapshot) {
+        template = await SiteSurveyTemplateRepository.getDefault();
+      }
+      if (template) {
+        (survey as any).template_snapshot = template;
+      }
+      const { generatePhotographicReportPDF, generateInvoiceWithSurveyPDF } = await import('../utils/pdfGenerator');
+      const { dbPool } = await import('../config/db');
+      const [invLinkRows]: any = await dbPool.query(
+        `SELECT COALESCE(
+           (SELECT invoice_id FROM discipline_demands WHERE survey_id = ? AND invoice_id IS NOT NULL AND is_deleted = 0 ORDER BY demand_id DESC LIMIT 1),
+           (SELECT invoice_id FROM invoices WHERE survey_id = ? AND status != 'cancelled' ORDER BY invoice_id DESC LIMIT 1)
+         ) AS invoice_id`,
+        [id, id]
+      );
+      const linkedInvoiceId = invLinkRows?.[0]?.invoice_id;
+      if (linkedInvoiceId) {
+        const { InvoiceService } = await import('../services/invoice.service');
+        const invoice = await new InvoiceService().getInvoiceById(Number(linkedInvoiceId));
+        if (invoice) {
+          return generateInvoiceWithSurveyPDF(invoice, survey, res);
+        }
+      }
       generatePhotographicReportPDF(survey, res);
     } catch (err) {
       next(err);

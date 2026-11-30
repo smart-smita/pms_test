@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { apiRequest } from '../../services/api';
@@ -25,24 +25,70 @@ export const DemandReceiptModal: React.FC<DemandReceiptModalProps> = ({
   quotationId = 1,
   projectName = 'Project',
   customerName = 'Customer',
-  currencySymbol = 'AED',
+  currencySymbol = 'INR',
   onSuccess,
 }) => {
-  const [unitNumber, setUnitNumber] = useState('Unit 902');
-  const [floorNumber, setFloorNumber] = useState('9');
-  const [unitType, setUnitType] = useState('Office');
-  const [carpetArea, setCarpetArea] = useState('1065');
+  const [isMultiCustomer, setIsMultiCustomer] = useState(false);
+  const [projectAllocations, setProjectAllocations] = useState<any[]>([]);
+  const [selectedAllocationId, setSelectedAllocationId] = useState('');
+  const [selectedProjectCustomerId, setSelectedProjectCustomerId] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number>(customerId);
+  const [selectedQuotationId, setSelectedQuotationId] = useState<number>(quotationId);
+  const [activeCustomerName, setActiveCustomerName] = useState<string>(customerName);
 
-  // Commercial amounts (Pre-filled with 24 Wallstreet commercial reference)
-  const [basicValue, setBasicValue] = useState('15442500');
-  const [otherCharges, setOtherCharges] = useState('1258850'); // 308850 (Common dev) + 700000 (MSEB) + 250000 (Infra)
-  const [stampDuty, setStampDuty] = useState('1169094.50');
-  const [registrationFee, setRegistrationFee] = useState('30000');
-  const [gstTax, setGstTax] = useState('2004162');
-  const [previouslyPaid, setPreviouslyPaid] = useState('5000000');
-  const [nowPayAmount, setNowPayAmount] = useState('3340270');
-  const [remarks, setRemarks] = useState('Milestone Demand Note for Agreement & Structural Work Stage');
+  const [unitNumber, setUnitNumber] = useState('');
+  const [floorNumber, setFloorNumber] = useState('');
+  const [unitType, setUnitType] = useState('');
+  const [carpetArea, setCarpetArea] = useState('');
+
+  // Commercial amounts
+  const [basicValue, setBasicValue] = useState('0');
+  const [otherCharges, setOtherCharges] = useState('0');
+  const [stampDuty, setStampDuty] = useState('0');
+  const [registrationFee, setRegistrationFee] = useState('0');
+  const [gstTax, setGstTax] = useState('0');
+  const [previouslyPaid, setPreviouslyPaid] = useState('0');
+  const [nowPayAmount, setNowPayAmount] = useState('0');
+  const [remarks, setRemarks] = useState('Milestone Demand Note');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !projectId) return;
+    setSelectedCustomerId(customerId);
+    setSelectedQuotationId(quotationId);
+    setActiveCustomerName(customerName);
+
+    apiRequest<any>(`/projects/${projectId}`)
+      .then((res) => {
+        if (res.success && res.data && res.data.customer_management_type === 'multiple_customers') {
+          setIsMultiCustomer(true);
+          apiRequest<any[]>(`/projects/${projectId}/allocations`).then((aRes) => {
+            if (aRes.success && Array.isArray(aRes.data)) {
+              const assigned = aRes.data.filter((a: any) => a.project_customer_id && a.customer_id);
+              setProjectAllocations(assigned);
+              if (assigned.length > 0) {
+                const first = assigned[0];
+                setSelectedAllocationId(String(first.id));
+                setSelectedProjectCustomerId(String(first.project_customer_id));
+                setSelectedCustomerId(Number(first.customer_id));
+                if (first.quotation_id) setSelectedQuotationId(Number(first.quotation_id));
+                setActiveCustomerName(first.customer_name || customerName);
+                setUnitNumber(first.allocation_code || '');
+                setUnitType(first.category_label || '');
+                setCarpetArea(first.quantity_or_size ? String(first.quantity_or_size) : '');
+                if (first.agreed_amount) setBasicValue(String(first.agreed_amount));
+              }
+            }
+          }).catch(() => setProjectAllocations([]));
+        } else {
+          setIsMultiCustomer(false);
+          setProjectAllocations([]);
+          setSelectedAllocationId('');
+          setSelectedProjectCustomerId('');
+        }
+      })
+      .catch(() => {});
+  }, [isOpen, projectId, customerId, quotationId, customerName]);
 
   // Derived calculations
   const numBasic = parseFloat(basicValue) || 0;
@@ -74,12 +120,14 @@ export const DemandReceiptModal: React.FC<DemandReceiptModalProps> = ({
         method: 'POST',
         body: JSON.stringify({
           project_id: projectId,
-          customer_id: customerId,
-          quotation_id: quotationId,
+          customer_id: isMultiCustomer && selectedCustomerId ? selectedCustomerId : customerId,
+          quotation_id: isMultiCustomer && selectedQuotationId ? selectedQuotationId : quotationId,
+          project_customer_id: isMultiCustomer && selectedProjectCustomerId ? Number(selectedProjectCustomerId) : undefined,
+          allocation_id: isMultiCustomer && selectedAllocationId ? Number(selectedAllocationId) : undefined,
           unit_number: unitNumber,
           floor_number: floorNumber,
           unit_type: unitType,
-          carpet_area_sqft: parseFloat(carpetArea) || 1065,
+          carpet_area_sqft: parseFloat(carpetArea) || 0,
           basic_value: numBasic,
           other_charges: numOther,
           agreement_value: agreementValue,
@@ -121,45 +169,79 @@ export const DemandReceiptModal: React.FC<DemandReceiptModalProps> = ({
               {projectName}
             </div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-              Customer: <strong>{customerName}</strong>
+              Customer: <strong>{activeCustomerName}</strong>
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
             <span style={{ fontSize: '0.75rem', color: '#2563eb', fontWeight: 600, background: '#eff6ff', padding: '0.25rem 0.6rem', borderRadius: '6px' }}>
-              Format: Unit Commercial & Milestone Note
+              Format: Commercial & Milestone Demand Note
             </span>
           </div>
+          {isMultiCustomer && (
+            <div style={{ width: '100%', paddingTop: '0.65rem', borderTop: '1px dashed rgba(59, 130, 246, 0.25)' }}>
+              <label style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-primary)', display: 'block', marginBottom: '0.3rem' }}>
+                Select Customer / Allocation Agreement *
+              </label>
+              <select
+                className="form-input"
+                style={{ width: '100%', fontSize: '0.84rem' }}
+                value={selectedAllocationId}
+                onChange={(e) => {
+                  const aid = e.target.value;
+                  setSelectedAllocationId(aid);
+                  const found = projectAllocations.find((a) => String(a.id) === aid);
+                  if (found) {
+                    setSelectedProjectCustomerId(String(found.project_customer_id || ''));
+                    setSelectedCustomerId(Number(found.customer_id));
+                    setSelectedQuotationId(Number(found.quotation_id || quotationId || 1));
+                    setActiveCustomerName(found.customer_name || customerName);
+                    setUnitNumber(found.allocation_code || '');
+                    setUnitType(found.category_label || '');
+                    setCarpetArea(found.quantity_or_size ? String(found.quantity_or_size) : '');
+                    if (found.agreed_amount) setBasicValue(String(found.agreed_amount));
+                  }
+                }}
+              >
+                <option value="">-- Select Allocation --</option>
+                {projectAllocations.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.allocation_code} — {a.allocation_name} ({a.customer_name})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* 1. Unit & Property Details */}
+        {/* 1. Deliverable / Allocation Specifications */}
         <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', background: 'var(--bg-secondary)' }}>
           <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-primary)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Building2 size={16} /> Unit & Property Specifications
+            <Building2 size={16} /> Deliverable / Unit Specifications (Optional)
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.85rem' }}>
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Unit No.</label>
-              <input type="text" value={unitNumber} onChange={(e) => setUnitNumber(e.target.value)} required className="form-input" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Allocation / Ref Code</label>
+              <input type="text" value={unitNumber} onChange={(e) => setUnitNumber(e.target.value)} className="form-input" placeholder="e.g. A-101 / PKG-1" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
             </div>
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Floor No.</label>
-              <input type="text" value={floorNumber} onChange={(e) => setFloorNumber(e.target.value)} required className="form-input" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Level / Phase</label>
+              <input type="text" value={floorNumber} onChange={(e) => setFloorNumber(e.target.value)} className="form-input" placeholder="Optional" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
             </div>
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Type</label>
-              <input type="text" value={unitType} onChange={(e) => setUnitType(e.target.value)} required className="form-input" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Category / Type</label>
+              <input type="text" value={unitType} onChange={(e) => setUnitType(e.target.value)} className="form-input" placeholder="Optional" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
             </div>
             <div>
-              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Carpet Area (Sq.ft)</label>
-              <input type="number" step="0.01" value={carpetArea} onChange={(e) => setCarpetArea(e.target.value)} required className="form-input" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>Size / Quantity</label>
+              <input type="number" step="0.01" value={carpetArea} onChange={(e) => setCarpetArea(e.target.value)} className="form-input" placeholder="Optional" style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.82rem', borderRadius: '6px', border: '1px solid var(--border-color)' }} />
             </div>
           </div>
         </div>
 
-        {/* 2. Commercial Pricing & Tax Breakdown Table (24 Wallstreet Excel Format) */}
+        {/* 2. Commercial Pricing & Tax Breakdown Table */}
         <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden' }}>
           <div style={{ background: '#2563eb', padding: '0.6rem 0.85rem', color: '#fff', fontWeight: 700, fontSize: '0.88rem' }}>
-            Unit Commercial Breakdown (INR)
+            Commercial Breakdown ({currencySymbol})
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
             <tbody>

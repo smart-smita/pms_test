@@ -210,6 +210,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           activeTab={activeTab === 'list' ? 'manage-work' : activeTab}
           onSelectTab={handleTabChange}
           hasSelectedProject={true}
+          customerManagementType={(projectData?.project as any)?.customer_management_type}
         />
       )}
 
@@ -282,7 +283,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             {activeTab === 'allotments' && (
               <CustomerAllotmentTab
                 projectId={selectedProjectId || 0}
+                project={projectData?.project as any}
+                project360Data={projectData as any}
                 onNavigate={onNavigate}
+                onRefreshProject={() => selectedProjectId && fetchProject360(selectedProjectId)}
               />
             )}
 

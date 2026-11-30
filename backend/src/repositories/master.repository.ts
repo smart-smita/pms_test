@@ -528,6 +528,91 @@ export class MasterRepository {
   async deleteHoliday(id: number): Promise<void> {
     await dbPool.query(`DELETE FROM holidays WHERE id = ?`, [id]);
   }
+
+  // ── Allocation Categories Master ───────────────────────────────────────────
+  async findAllAllocationCategories(activeOnly = false): Promise<any[]> {
+    let sql = `
+      SELECT ac.*, pt.type_name AS project_type_name, mu.unit_name, mu.unit_code, mu.symbol AS unit_symbol
+      FROM allocation_categories ac
+      LEFT JOIN project_types pt ON ac.project_type_id = pt.type_id
+      LEFT JOIN measurement_units mu ON ac.default_unit_id = mu.unit_id
+      WHERE ac.is_deleted = 0
+    `;
+    if (activeOnly) sql += ` AND ac.status = 'active'`;
+    sql += ` ORDER BY ac.category_name ASC`;
+    const [rows] = await dbPool.query<RowDataPacket[]>(sql);
+    return rows;
+  }
+
+  async createAllocationCategory(data: {
+    category_code: string;
+    category_name: string;
+    project_type_id?: number | null;
+    default_unit_id?: number | null;
+    description?: string | null;
+    attributes_schema?: string | null;
+    status?: 'active' | 'inactive';
+    created_by?: number | null;
+  }): Promise<number> {
+    const [res] = await dbPool.query<ResultSetHeader>(
+      `INSERT INTO allocation_categories
+       (category_code, category_name, project_type_id, default_unit_id, description, attributes_schema, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        data.category_code,
+        data.category_name,
+        data.project_type_id || null,
+        data.default_unit_id || null,
+        data.description || null,
+        data.attributes_schema || null,
+        data.status || 'active',
+        data.created_by || null,
+      ]
+    );
+    return res.insertId;
+  }
+
+  async updateAllocationCategory(id: number, data: Partial<{
+    category_code: string;
+    category_name: string;
+    project_type_id: number | null;
+    default_unit_id: number | null;
+    description: string | null;
+    attributes_schema: string | null;
+    status: 'active' | 'inactive';
+  }>): Promise<boolean> {
+    const fields: string[] = [];
+    const params: any[] = [];
+    if (data.category_code !== undefined) { fields.push('category_code = ?'); params.push(data.category_code); }
+    if (data.category_name !== undefined) { fields.push('category_name = ?'); params.push(data.category_name); }
+    if (data.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(data.project_type_id || null); }
+    if (data.default_unit_id !== undefined) { fields.push('default_unit_id = ?'); params.push(data.default_unit_id || null); }
+    if (data.description !== undefined) { fields.push('description = ?'); params.push(data.description || null); }
+    if (data.attributes_schema !== undefined) { fields.push('attributes_schema = ?'); params.push(data.attributes_schema || null); }
+    if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }
+    if (fields.length === 0) return false;
+    params.push(id);
+    const [res] = await dbPool.query<ResultSetHeader>(
+      `UPDATE allocation_categories SET ${fields.join(', ')} WHERE id = ? AND is_deleted = 0`,
+      params
+    );
+    return res.affectedRows > 0;
+  }
+
+  async softDeleteAllocationCategory(id: number): Promise<boolean> {
+    const [usedRows]: any = await dbPool.query(
+      `SELECT COUNT(*) AS cnt FROM project_allocations WHERE category_id = ? AND is_deleted = 0`,
+      [id]
+    );
+    if (Number(usedRows[0]?.cnt || 0) > 0) {
+      throw new Error('Cannot delete category because it is linked to active project allocations');
+    }
+    const [res] = await dbPool.query<ResultSetHeader>(
+      `UPDATE allocation_categories SET is_deleted = 1, deleted_at = NOW(), status = 'inactive' WHERE id = ?`,
+      [id]
+    );
+    return res.affectedRows > 0;
+  }
 }
 
 

@@ -13,7 +13,7 @@ import {
   LucideIcon, Plus, Edit, Eye, Trash2, Power, Sparkles, Loader2, FileText,
   CheckCircle, AlertCircle, FolderKanban, Layers, Package, Users,
   Briefcase, Ruler, Building2, Coins, Percent, CalendarCheck, Sliders,
-  Wrench, Warehouse
+  Wrench, Warehouse, Receipt, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { showSuccess, showError, showWarning } from '../utils/toast';
 import { useConfirm } from '../context/ConfirmationContext';
@@ -22,10 +22,13 @@ import { Employees } from './Employees';
 import { Labours } from './Labours';
 import { Materials } from './Materials';
 import { QuotationFormatTemplates } from './QuotationFormatTemplates';
+import { InvoiceManagement } from './InvoiceManagement';
+import { LabourDisciplineTemplates } from './LabourDisciplineTemplates';
 import { LayoutTemplate } from 'lucide-react';
 
 export type MasterTab =
   | 'project_types'
+  | 'allocation_categories'
   | 'wbs_templates'
   | 'terms_templates'
   | 'materials'
@@ -33,11 +36,13 @@ export type MasterTab =
   | 'stores'
   | 'employees'
   | 'labour_types'
+  | 'labour_discipline_templates'
   | 'units'
   | 'communities'
   | 'currencies'
   | 'taxes'
   | 'calendars'
+  | 'invoice_templates'
   | 'quotation_format_templates';
 
 export interface MasterTabDef {
@@ -50,7 +55,9 @@ export interface MasterTabDef {
 
 export const masterTabDefinitions: MasterTabDef[] = [
   { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'allocation_categories', label: 'Allocation Categories', icon: Layers, slug: 'allocation-categories', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline'] },
+  { key: 'invoice_templates', label: 'Invoice Management', icon: Receipt, slug: 'invoice-management', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', modules: ['discipline'] },
   { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', modules: ['discipline', 'shared'] },
   { key: 'materials', label: 'Materials', icon: Package, slug: 'materials', modules: ['materials'] },
@@ -69,6 +76,7 @@ export function parseMasterTab(tabStr?: string): MasterTab {
   if (!tabStr) return 'project_types';
   const clean = tabStr.toLowerCase().replace(/_/g, '-');
   if (clean === 'quotation-formats' || clean === 'quotation-format-templates' || clean === 'quotation_format_templates' || clean === 'discipline-items' || clean === 'discipline-item-templates' || clean === 'discipline_item_templates') return 'quotation_format_templates';
+  if (clean === 'invoice-management' || clean === 'invoice-management-templates' || clean === 'invoice-templates' || clean === 'invoice-template' || clean === 'invoice_templates' || clean === 'invoice_management' || clean === 'invoice-formats') return 'invoice_templates';
   if (clean === 'wbs-templates' || clean === 'wbs' || clean === 'wbs-template') return 'wbs_templates';
   if (clean === 'terms' || clean === 'terms-templates' || clean === 'terms_templates' || clean === 'terms-and-conditions') return 'terms_templates';
   if (clean === 'materials' || clean === 'material') return 'materials';
@@ -81,6 +89,7 @@ export function parseMasterTab(tabStr?: string): MasterTab {
   if (clean === 'currency' || clean === 'currencies') return 'currencies';
   if (clean === 'taxes' || clean === 'tax') return 'taxes';
   if (clean === 'calendars' || clean === 'calendar' || clean === 'holidays') return 'calendars';
+  if (clean === 'allocation-categories' || clean === 'allocation_categories' || clean === 'allocation-category') return 'allocation_categories';
   if (clean === 'project-types' || clean === 'project_types') return 'project_types';
   return 'project_types';
 }
@@ -138,6 +147,8 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
   const [data, setData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+
+
   // Sync initialTab when provided or changed
   useEffect(() => {
     if (initialTab) {
@@ -190,6 +201,8 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
 
   // State for dropdown options
   const [vendorsList, setVendorsList] = useState<{ vendor_id: number; vendor_name: string; vendor_type: string }[]>([]);
+  const [formProjectTypesList, setFormProjectTypesList] = useState<any[]>([]);
+  const [formUnitsList, setFormUnitsList] = useState<any[]>([]);
   const [projectsList, setProjectsList] = useState<{ project_id: number; project_name: string; project_code: string }[]>([]);
 
   useEffect(() => {
@@ -197,13 +210,22 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
   }, [activeTab]);
 
   const fetchData = async () => {
-    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'materials' || activeTab === 'quotation_format_templates') {
+    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'materials' || activeTab === 'quotation_format_templates' || activeTab === 'invoice_templates') {
       setIsLoading(false);
       return;
     }
     setIsLoading(true);
     let endpoint = '';
     if (activeTab === 'project_types') endpoint = '/masters/project-types?all=true';
+    if (activeTab === 'allocation_categories') {
+      endpoint = '/masters/allocation-categories';
+      apiRequest<any[]>('/masters/project-types').then((r) => {
+        if (r.success && r.data) setFormProjectTypesList(r.data);
+      });
+      apiRequest<any[]>('/masters/units').then((r) => {
+        if (r.success && r.data) setFormUnitsList(r.data);
+      });
+    }
     if (activeTab === 'communities') endpoint = '/masters/communities';
     if (activeTab === 'terms_templates') endpoint = '/terms-templates?all=true';
     if (activeTab === 'currencies') endpoint = '/masters/currencies?all=true';
@@ -253,6 +275,8 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       }
     } else if (activeTab === 'project_types') {
       setFormData(item ? { ...item } : { type_code: '', type_name: '', description: '', status: 1 });
+    } else if (activeTab === 'allocation_categories') {
+      setFormData(item ? { ...item } : { category_code: '', category_name: '', project_type_id: '', default_unit_id: '', description: '', status: 'active' });
     } else if (activeTab === 'units') {
       setFormData(item ? { ...item } : { discipline_code: '', discipline_name: '', description: '', status: 1 });
     } else if (activeTab === 'currencies') {
@@ -373,6 +397,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
 
     let endpoint = '';
     if (activeTab === 'terms_templates') endpoint = `/terms-templates/${item.template_id}`;
+    if (activeTab === 'allocation_categories') endpoint = `/masters/allocation-categories/${item.id}`;
 
     if (endpoint) {
       const res = await apiRequest(endpoint, { method: 'DELETE' });
@@ -391,6 +416,12 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       const updated: any = { ...formData, type_name: val };
       if (!isManualCode) {
         updated.type_code = generateShortCode(val, 'PRJ');
+      }
+      setFormData(updated);
+    } else if (activeTab === 'allocation_categories') {
+      const updated: any = { ...formData, category_name: val };
+      if (!isManualCode) {
+        updated.category_code = generateShortCode(val, 'CAT');
       }
       setFormData(updated);
     } else if (activeTab === 'units') {
@@ -424,7 +455,18 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
     e.preventDefault();
 
     // Client-side Duplicate Name & Code Validation
-    if (activeTab === 'terms_templates') {
+    if (activeTab === 'allocation_categories') {
+      const trimmedName = (formData.category_name || '').trim().toLowerCase();
+      if (!trimmedName) {
+        showWarning('Category name cannot be empty');
+        return;
+      }
+      const duplicate = data.find((c) => c.category_name?.trim().toLowerCase() === trimmedName && c.id !== formData.id);
+      if (duplicate) {
+        showError(`Category "${formData.category_name.trim()}" already exists.`);
+        return;
+      }
+    } else if (activeTab === 'terms_templates') {
       const trimmedName = (formData.template_name || '').trim().toLowerCase();
       if (!trimmedName) {
         showWarning('Template name cannot be empty');
@@ -496,6 +538,10 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       endpoint = '/masters/project-types';
       isEdit = !!formData.type_id;
       itemId = formData.type_id;
+    } else if (activeTab === 'allocation_categories') {
+      endpoint = '/masters/allocation-categories';
+      isEdit = !!formData.id;
+      itemId = formData.id;
     } else if (activeTab === 'communities') {
       endpoint = '/masters/communities';
       isEdit = !!formData.community_id;
@@ -577,6 +623,31 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
           accessor: (r) => (
             <Badge variant={r.status === 1 ? 'success' : 'secondary'}>
               {r.status === 1 ? 'Active' : 'Inactive'}
+            </Badge>
+          ),
+        },
+      ];
+    }
+    if (activeTab === 'allocation_categories') {
+      return [
+        { header: 'Category Name', accessor: 'category_name', sortKey: 'category_name' },
+        {
+          header: 'Code',
+          accessor: (r) => (
+            <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#818cf8', background: 'rgba(99,102,241,0.12)', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
+              {r.category_code}
+            </span>
+          ),
+          sortKey: 'category_code',
+        },
+        { header: 'Project Type', accessor: (r) => r.project_type_name || 'All Project Types' },
+        { header: 'Default Unit', accessor: (r) => (r.unit_symbol ? `${r.unit_name || ''} (${r.unit_symbol})` : '—') },
+        { header: 'Description', accessor: (r) => r.description || '—' },
+        {
+          header: 'Status',
+          accessor: (r) => (
+            <Badge variant={r.status === 'active' ? 'success' : 'secondary'}>
+              {r.status === 'active' ? 'Active' : 'Inactive'}
             </Badge>
           ),
         },
@@ -669,13 +740,15 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
     if (activeTab === 'calendars') {
       return [
         { header: 'Calendar Name', accessor: 'calendar_name', sortKey: 'calendar_name' },
-        { header: 'Working Days', accessor: (r) => {
+        {
+          header: 'Working Days', accessor: (r) => {
             try {
               const days = JSON.parse(r.working_days_json);
               const map = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
               return days.map((d: number) => map[d]).join(', ');
             } catch { return '—'; }
-        } },
+          }
+        },
         { header: 'Hrs / Day', accessor: 'working_hours_per_day' },
         {
           header: 'Status',
@@ -809,28 +882,27 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
             Centralized master repository for project types, Discipline hierarchies, terms & conditions, workforce masters, materials, and enterprise reference configurations.
           </p>
         </div>
-        {(activeTab === 'project_types' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
+        {(activeTab === 'project_types' || activeTab === 'allocation_categories' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
           <Button variant="primary" onClick={() => handleOpenModal()}>
             <Plus size={16} /> Add New
           </Button>
         )}
       </div>
 
-      {/* Master Tabs Navigation Bar */}
+      {/* Master Tabs Navigation Bar - Clean Responsive Wrap Without Scrolling */}
       <div
         role="tablist"
         aria-label="Master Modules Navigation"
+        className="master-tab-bar"
         style={{
           display: 'flex',
-          gap: '0.35rem',
-          marginBottom: '1.5rem',
+          flexWrap: 'wrap',
+          gap: '0.45rem',
+          alignItems: 'center',
+          marginBottom: '1rem',
+          paddingBottom: '0.5rem',
           borderBottom: '1px solid var(--border-color)',
-          overflowX: 'auto',
-          WebkitOverflowScrolling: 'touch',
-          paddingBottom: '0.35rem',
-          scrollbarWidth: 'thin',
         }}
-        className="master-tab-bar"
       >
         {visibleTabs.map((tab) => {
           const isActive = activeTab === tab.key;
@@ -844,15 +916,15 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.65rem 1rem',
-                background: isActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                border: 'none',
-                borderBottom: isActive ? '2.5px solid var(--accent-primary, #6366f1)' : '2.5px solid transparent',
-                borderRadius: '8px 8px 0 0',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontWeight: isActive ? 700 : 500,
-                fontSize: '0.88rem',
+                gap: '0.45rem',
+                padding: '0.45rem 0.8rem',
+                background: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--bg-secondary, #f8fafc)',
+                border: '1px solid',
+                borderColor: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--border-color, #e2e8f0)',
+                borderRadius: '8px',
+                color: isActive ? '#ffffff' : 'var(--text-secondary, #64748b)',
+                fontWeight: isActive ? 600 : 500,
+                fontSize: '0.82rem',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
                 transition: 'all 0.15s ease-in-out',
@@ -861,7 +933,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
               title={tab.label}
               className={`master-tab-btn ${isActive ? 'active' : ''}`}
             >
-              <Icon size={16} color={isActive ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
+              <Icon size={14} color={isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
               <span>{tab.label}</span>
             </button>
           );
@@ -871,6 +943,10 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       {/* Embedded Master Modules */}
       {activeTab === 'quotation_format_templates' && (
         <QuotationFormatTemplates isEmbedded={true} />
+      )}
+
+      {activeTab === 'invoice_templates' && (
+        <InvoiceManagement initialTab="templates" isEmbedded={true} />
       )}
 
       {activeTab === 'wbs_templates' && (
@@ -885,12 +961,16 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
         <Labours isEmbedded={true} defaultTab="registry" initialAction={initialAction as any} onNavigate={onNavigate} />
       )}
 
+      {activeTab === 'labour_discipline_templates' && (
+        <LabourDisciplineTemplates isEmbedded={true} />
+      )}
+
       {activeTab === 'materials' && (
         <Materials isMasterOnly={true} onNavigate={onNavigate} />
       )}
 
       {/* Native Master Modules DataTable */}
-      {(activeTab === 'project_types' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
+      {(activeTab === 'project_types' || activeTab === 'allocation_categories' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
         <div className="glass-card">
           {isLoading ? (
             <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
@@ -947,13 +1027,13 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
                       </Button>
                     )}
 
-                    {/* Delete Button (Terms templates) */}
-                    {activeTab === 'terms_templates' && isAdminOrSuperAdmin && (
+                    {/* Delete Button (Terms templates & Allocation Categories) */}
+                    {(activeTab === 'terms_templates' || activeTab === 'allocation_categories') && isAdminOrSuperAdmin && (
                       <Button
                         variant="secondary"
                         onClick={() => handleDelete(row)}
                         style={{ padding: '0.3rem 0.55rem', fontSize: '0.78rem', color: '#ef4444' }}
-                        title="Delete Template"
+                        title="Delete Record"
                       >
                         <Trash2 size={13} />
                       </Button>
@@ -1038,6 +1118,17 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
               </div>
             )}
 
+            {activeTab === 'allocation_categories' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Category Name:</span> <div style={{ fontWeight: 600 }}>{viewingItem.category_name}</div></div>
+                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Category Code:</span> <div><span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#818cf8' }}>{viewingItem.category_code}</span></div></div>
+                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Project Type:</span> <div>{viewingItem.project_type_name || 'All Project Types'}</div></div>
+                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Default Unit:</span> <div>{viewingItem.unit_symbol ? `${viewingItem.unit_name || ''} (${viewingItem.unit_symbol})` : '—'}</div></div>
+                <div style={{ gridColumn: '1 / -1' }}><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Description:</span> <div>{viewingItem.description || '—'}</div></div>
+                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Status:</span> <div><Badge variant={viewingItem.status === 'active' ? 'success' : 'secondary'}>{viewingItem.status}</Badge></div></div>
+              </div>
+            )}
+
             {activeTab === 'units' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Discipline / Unit Name:</span> <div style={{ fontWeight: 600 }}>{viewingItem.discipline_name}</div></div>
@@ -1067,6 +1158,90 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
               </div>
             )}
 
+            {activeTab === 'allocation_categories' && (
+              <>
+                <FormInput
+                  label="Category Name (e.g. 2 BHK Suite, Plot, Phase, Software Module)"
+                  type="text"
+                  value={formData.category_name || ''}
+                  onChange={(e) => handleNameChange(e.target.value)}
+                  placeholder="e.g. Residential Unit, Commercial Retail, Consulting Package"
+                  required
+                />
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      Category Code <span style={{ color: '#ef4444' }}>*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsManualCode(false);
+                        setFormData({ ...formData, category_code: generateShortCode(formData.category_name, 'CAT') });
+                      }}
+                      style={{ background: 'none', border: 'none', color: '#6366f1', fontSize: '0.75rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                    >
+                      <Sparkles size={12} /> Auto Generate
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={formData.category_code || ''}
+                    onChange={(e) => {
+                      setIsManualCode(true);
+                      setFormData({ ...formData, category_code: e.target.value.toUpperCase() });
+                    }}
+                    placeholder="e.g. UNIT, PLOT, PKG"
+                    required
+                    style={{
+                      width: '100%',
+                      padding: '0.6rem 0.8rem',
+                      borderRadius: '6px',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--input-bg)',
+                      color: 'var(--text-primary)',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      fontSize: '0.9rem',
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <FormSelect
+                    label="Applicable Project Type"
+                    value={formData.project_type_id ? String(formData.project_type_id) : ''}
+                    onChange={(e) => setFormData({ ...formData, project_type_id: e.target.value ? Number(e.target.value) : null })}
+                    options={[
+                      { value: '', label: 'All Project Types (Universal)' },
+                      ...formProjectTypesList.map((pt: any) => ({ value: String(pt.type_id), label: pt.type_name })),
+                    ]}
+                  />
+                  <FormSelect
+                    label="Default Measurement Unit"
+                    value={formData.default_unit_id ? String(formData.default_unit_id) : ''}
+                    onChange={(e) => setFormData({ ...formData, default_unit_id: e.target.value ? Number(e.target.value) : null })}
+                    options={[
+                      { value: '', label: 'Select Default Unit (Optional)...' },
+                      ...formUnitsList.map((u: any) => ({ value: String(u.unit_id), label: `${u.unit_name} (${u.symbol || u.unit_code})` })),
+                    ]}
+                  />
+                </div>
+                <FormInput
+                  label="Description"
+                  type="text"
+                  value={formData.description || ''}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  placeholder="Describe this allocation category"
+                />
+                <FormSelect
+                  label="Status"
+                  value={formData.status || 'active'}
+                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                  options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]}
+                />
+              </>
+            )}
+
             {activeTab === 'communities' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Community Name:</span> <div style={{ fontWeight: 600 }}>{viewingItem.community_name}</div></div>
@@ -1088,15 +1263,15 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
                   })()
                 }</div></div>
                 <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Status:</span> <div><Badge variant={viewingItem.status === 1 ? 'success' : 'secondary'}>{viewingItem.status === 1 ? 'Active' : 'Inactive'}</Badge></div></div>
-                
+
                 {viewingItem.holidays && viewingItem.holidays.length > 0 && (
                   <div style={{ gridColumn: '1 / -1', marginTop: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                     <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: '0.5rem' }}>Holidays ({viewingItem.holidays.length})</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       {viewingItem.holidays.map((h: any, idx: number) => (
                         <div key={idx} style={{ padding: '0.5rem', background: 'var(--border-color)', borderRadius: '6px', fontSize: '0.85rem' }}>
-                          <span style={{ fontWeight: 600, color: '#f87171' }}>{h.holiday_date ? h.holiday_date.split('T')[0] : ''}</span> 
-                          {' - '} {h.description || 'No description'} 
+                          <span style={{ fontWeight: 600, color: '#f87171' }}>{h.holiday_date ? h.holiday_date.split('T')[0] : ''}</span>
+                          {' - '} {h.description || 'No description'}
                           <span style={{ color: 'var(--text-secondary)', marginLeft: '0.5rem' }}>({h.type.replace('_', ' ')})</span>
                         </div>
                       ))}
@@ -1250,6 +1425,90 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
                 value={formData.status !== undefined ? String(formData.status) : '1'}
                 onChange={(e) => setFormData({ ...formData, status: Number(e.target.value) })}
                 options={[{ value: '1', label: 'Active' }, { value: '0', label: 'Inactive' }]}
+              />
+            </>
+          )}
+
+          {activeTab === 'allocation_categories' && (
+            <>
+              <FormInput
+                label="Category Name (e.g. 2 BHK Suite, Plot, Phase, Software Module)"
+                type="text"
+                value={formData.category_name || ''}
+                onChange={(e) => handleNameChange(e.target.value)}
+                placeholder="e.g. Residential Unit, Commercial Retail, Consulting Package"
+                required
+              />
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                  <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                    Category Code <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsManualCode(false);
+                      setFormData({ ...formData, category_code: generateShortCode(formData.category_name, 'CAT') });
+                    }}
+                    style={{ background: 'none', border: 'none', color: '#6366f1', fontSize: '0.75rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                  >
+                    <Sparkles size={12} /> Auto Generate
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={formData.category_code || ''}
+                  onChange={(e) => {
+                    setIsManualCode(true);
+                    setFormData({ ...formData, category_code: e.target.value.toUpperCase() });
+                  }}
+                  placeholder="e.g. UNIT, PLOT, PKG"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--input-bg)',
+                    color: 'var(--text-primary)',
+                    fontFamily: 'monospace',
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                  }}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <FormSelect
+                  label="Applicable Project Type"
+                  value={formData.project_type_id ? String(formData.project_type_id) : ''}
+                  onChange={(e) => setFormData({ ...formData, project_type_id: e.target.value ? Number(e.target.value) : null })}
+                  options={[
+                    { value: '', label: 'All Project Types (Universal)' },
+                    ...formProjectTypesList.map((pt: any) => ({ value: String(pt.type_id), label: pt.type_name })),
+                  ]}
+                />
+                <FormSelect
+                  label="Default Measurement Unit"
+                  value={formData.default_unit_id ? String(formData.default_unit_id) : ''}
+                  onChange={(e) => setFormData({ ...formData, default_unit_id: e.target.value ? Number(e.target.value) : null })}
+                  options={[
+                    { value: '', label: 'Select Default Unit (Optional)...' },
+                    ...formUnitsList.map((u: any) => ({ value: String(u.unit_id), label: `${u.unit_name} (${u.symbol || u.unit_code})` })),
+                  ]}
+                />
+              </div>
+              <FormInput
+                label="Description"
+                type="text"
+                value={formData.description || ''}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                placeholder="Describe this allocation category"
+              />
+              <FormSelect
+                label="Status"
+                value={formData.status || 'active'}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]}
               />
             </>
           )}

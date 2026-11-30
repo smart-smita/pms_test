@@ -3,66 +3,170 @@ import { Response } from 'express';
 import { InvoiceRow, InvoiceItemRow } from '../repositories/invoice.repository';
 import fs from 'fs';
 import path from 'path';
-import { numberToIndianWords } from './numberToWords';
+import { numberToWords } from './numberToWords';
 
 export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
+  let templateConfig: any = null;
+  if (invoice.template_snapshot) {
+    try {
+      templateConfig = typeof invoice.template_snapshot === 'string'
+        ? JSON.parse(invoice.template_snapshot)
+        : invoice.template_snapshot;
+    } catch (e) {
+      templateConfig = null;
+    }
+  }
+
+  const headerCfg = templateConfig?.header_config || templateConfig?.header || {};
+  const customerCfg = templateConfig?.customer_config || templateConfig?.customer || {};
+  const paymentCfg = templateConfig?.payment_config || templateConfig?.payment || {};
+  const footerCfg = templateConfig?.footer_config || templateConfig?.footer || {};
+  const columnsCfg = templateConfig?.item_columns_config || templateConfig?.item_columns || [];
+
+  const primaryColor = templateConfig?.primary_color || '#1e3a8a';
+  const secondaryColor = templateConfig?.secondary_color || '#3b82f6';
+  const accentColor = templateConfig?.accent_color || '#eff6ff';
+  const headerBg = templateConfig?.header_bg || primaryColor;
+  const tableHeaderBg = templateConfig?.table_header_bg || primaryColor;
+  const highlightColor = templateConfig?.highlight_color || accentColor;
+  const textColor = templateConfig?.text_color || '#0f172a';
+  const borderColor = templateConfig?.border_color || '#cbd5e1';
+  const designStyle = templateConfig?.design_style || 'classic';
+
   const rawSymbol = (invoice as any).currency_symbol || (invoice as any).symbol || (invoice as any).currency_code || 'INR';
   const currencySymbol = rawSymbol === '₹' ? 'Rs.' : rawSymbol;
-  const invoiceTypeTitle = 'CUSTOMER TAX INVOICE';
+  const curCode = ((invoice as any).currency_code || (invoice as any).currency || (currencySymbol === 'AED' ? 'AED' : (currencySymbol === 'Rs.' ? 'INR' : currencySymbol))).toUpperCase();
+  const isAedOrVat = curCode === 'AED' || currencySymbol === 'AED' || invoice.tax_type === 'VAT' || ((invoice as any).tax_name || '').toUpperCase().includes('VAT');
 
-  // ── Top Header Band ────────────────────────────────────────────────────────
-  doc.rect(40, 35, 515, 5).fill('#1e3a8a');
+  const invoiceTypeTitle = headerCfg.invoice_title || (isAedOrVat ? 'TAX INVOICE (VAT)' : 'CUSTOMER TAX INVOICE');
+  const showHeader = headerCfg.show_header !== false;
+  const showFooter = footerCfg.show_footer !== false;
+  const topMarginMm = Number(headerCfg.letterhead_top_margin_mm || headerCfg.top_space_mm || 45);
+  const topMarginPt = topMarginMm * 2.83465;
 
-  // Title & Invoice Meta (Right Aligned)
-  doc
-    .fontSize(16)
-    .font('Helvetica-Bold')
-    .fillColor('#1e3a8a')
-    .text(invoiceTypeTitle, 40, 48, { align: 'right' })
-    .moveDown(0.1);
+  const compName = headerCfg.company_name || (invoice as any).company_name || 'PMS Construction & Infrastructure Ltd.';
+  const compAddress = headerCfg.address || (invoice as any).company_address || 'Plot 42, Sector 18, Commercial Hub, Kharadi';
+  const compCityState = headerCfg.city_state || (invoice as any).company_city_state || 'Pune, Maharashtra - 411014';
+  const taxIdLabel = headerCfg.tax_id_label || (isAedOrVat ? 'TRN' : 'GSTIN');
+  const taxIdVal = headerCfg.tax_id_value || (invoice as any).company_gstin || (invoice as any).company_trn || '27AABCP1234F1Z9';
+  const compPan = headerCfg.pan_number || (invoice as any).company_pan || '';
+  const compTaxLine = compPan ? `${taxIdLabel}: ${taxIdVal} | PAN: ${compPan}` : `${taxIdLabel}: ${taxIdVal}`;
 
   const invDateStr = invoice.invoice_date ? new Date(invoice.invoice_date).toLocaleDateString('en-IN') : new Date().toLocaleDateString('en-IN');
   const dueDateStr = invoice.due_date ? new Date(invoice.due_date).toLocaleDateString('en-IN') : 'Net 30 Days';
 
-  doc
-    .fontSize(8.5)
-    .font('Helvetica')
-    .fillColor('#64748b')
-    .text(`Invoice No: ${invoice.invoice_number}`, 40, 68, { align: 'right' })
-    .text(`Invoice Date: ${invDateStr} | Due: ${dueDateStr}`, 40, 80, { align: 'right' })
-    .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 40, 92, { align: 'right' });
+  let metaTop = 120;
 
-  // Company Information (Left Aligned)
-  const compName = (invoice as any).company_name || 'PMS Construction & Infrastructure Ltd.';
-  const compAddress = (invoice as any).company_address || 'Plot 42, Sector 18, Commercial Hub, Kharadi';
-  const compCityState = (invoice as any).company_city_state || 'Pune, Maharashtra - 411014';
-  const compGst = (invoice as any).company_gstin || (invoice as any).company_gst || '27AABCP1234F1Z9';
-  const compPan = (invoice as any).company_pan || 'AABCP1234F';
+  if (showHeader) {
+    if (designStyle === 'modern' || designStyle === 'modern_professional' || designStyle === 'premium_business') {
+      // Full-width colored / dark executive header banner
+      doc.rect(40, 32, 515, 76).fill(headerBg);
+      if (designStyle === 'premium_business') {
+        doc.rect(40, 105, 515, 3).fill(secondaryColor);
+      }
+      doc.fillColor('#ffffff').fontSize(12).font('Helvetica-Bold').text(compName, 52, 42, { width: 290 });
+      doc.fontSize(7.8).font('Helvetica').fillColor('#e2e8f0')
+        .text(compAddress, 52, 57, { width: 290 })
+        .text(compCityState, 52, 68, { width: 290 })
+        .text(compTaxLine, 52, 79, { width: 290 });
+      doc.fontSize(15).font('Helvetica-Bold').fillColor('#ffffff').text(invoiceTypeTitle, 345, 42, { width: 198, align: 'right' });
+      doc.fontSize(8).font('Helvetica').fillColor('#f8fafc')
+        .text(`Invoice No: ${invoice.invoice_number}`, 345, 62, { width: 198, align: 'right' })
+        .text(`Date: ${invDateStr} | Due: ${dueDateStr}`, 345, 74, { width: 198, align: 'right' })
+        .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 345, 86, { width: 198, align: 'right' });
+      metaTop = 118;
+    } else if (designStyle === 'minimalist' || designStyle === 'minimal_clean') {
+      // Clean editorial whitespace header with hairline rule
+      doc.fillColor(textColor).fontSize(18).font('Helvetica-Bold').text(invoiceTypeTitle, 40, 38, { width: 280 });
+      doc.fontSize(8).font('Helvetica').fillColor('#64748b')
+        .text(compName, 40, 62, { width: 280 })
+        .text(`${compAddress}, ${compCityState}`, 40, 73, { width: 280 })
+        .text(compTaxLine, 40, 84, { width: 280 });
+      doc.fontSize(8.5).font('Helvetica-Bold').fillColor(primaryColor).text(`#${invoice.invoice_number}`, 345, 42, { width: 210, align: 'right' });
+      doc.fontSize(8).font('Helvetica').fillColor('#64748b')
+        .text(`Issued: ${invDateStr}`, 345, 56, { width: 210, align: 'right' })
+        .text(`Due: ${dueDateStr}`, 345, 68, { width: 210, align: 'right' })
+        .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 345, 80, { width: 210, align: 'right' });
+      doc.moveTo(40, 102).lineTo(555, 102).strokeColor(borderColor).lineWidth(0.6).stroke();
+      metaTop = 112;
+    } else if (designStyle === 'construction' || designStyle === 'tax_gst' || designStyle === 'elegant_colored') {
+      // Boxed / tinted architectural header with left accent stripe
+      doc.rect(40, 35, 515, 74).fillAndStroke(highlightColor, borderColor);
+      doc.rect(40, 35, 6, 74).fill(primaryColor);
+      doc.fillColor(textColor).fontSize(11).font('Helvetica-Bold').text(compName, 54, 43, { width: 280 });
+      doc.fontSize(8).font('Helvetica').fillColor('#475569')
+        .text(compAddress, 54, 57, { width: 280 })
+        .text(compCityState, 54, 68, { width: 280 })
+        .text(compTaxLine, 54, 79, { width: 280 });
+      doc.fontSize(14).font('Helvetica-Bold').fillColor(primaryColor).text(invoiceTypeTitle, 340, 43, { width: 205, align: 'right' });
+      doc.fontSize(8).font('Helvetica').fillColor('#334155')
+        .text(`Invoice No: ${invoice.invoice_number}`, 340, 62, { width: 205, align: 'right' })
+        .text(`Date: ${invDateStr} | Due: ${dueDateStr}`, 340, 74, { width: 205, align: 'right' })
+        .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 340, 86, { width: 205, align: 'right' });
+      metaTop = 118;
+    } else {
+      // Classic Corporate / Detailed Service / Compact
+      doc.rect(40, 35, 515, 5).fill(primaryColor);
+      doc
+        .fontSize(16)
+        .font('Helvetica-Bold')
+        .fillColor(primaryColor)
+        .text(invoiceTypeTitle, 40, 48, { align: 'right' })
+        .moveDown(0.1);
 
-  doc
-    .fillColor('#0f172a')
-    .fontSize(11)
-    .font('Helvetica-Bold')
-    .text(compName, 40, 48, { width: 300 })
-    .fontSize(8)
-    .font('Helvetica')
-    .fillColor('#475569')
-    .text(compAddress, 40, 62, { width: 300 })
-    .text(compCityState, 40, 73, { width: 300 })
-    .text(`GSTIN: ${compGst} | PAN: ${compPan}`, 40, 84, { width: 300 })
-    .text(`Billing Period: ${(invoice as any).billing_month || 'Current Schedule'}`, 40, 95, { width: 300 });
+      doc
+        .fontSize(8.5)
+        .font('Helvetica')
+        .fillColor('#64748b')
+        .text(`Invoice No: ${invoice.invoice_number}`, 40, 68, { align: 'right' })
+        .text(`Invoice Date: ${invDateStr} | Due: ${dueDateStr}`, 40, 80, { align: 'right' })
+        .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 40, 92, { align: 'right' });
 
-  doc.moveTo(40, 112).lineTo(555, 112).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
+      doc
+        .fillColor(textColor)
+        .fontSize(11)
+        .font('Helvetica-Bold')
+        .text(compName, 40, 48, { width: 300 })
+        .fontSize(8)
+        .font('Helvetica')
+        .fillColor('#475569')
+        .text(compAddress, 40, 62, { width: 300 })
+        .text(compCityState, 40, 73, { width: 300 })
+        .text(compTaxLine, 40, 84, { width: 300 })
+        .text(`Billing Period: ${(invoice as any).billing_month || 'Current Schedule'}`, 40, 95, { width: 300 });
+
+      doc.moveTo(40, 112).lineTo(555, 112).strokeColor(borderColor).lineWidth(0.8).stroke();
+      metaTop = 120;
+    }
+  } else {
+    // ── Pre-Printed Letterhead Stationery Mode (Empty Top Margin Reserved) ─────
+    const startY = Math.max(35, topMarginPt);
+    doc
+      .fontSize(14)
+      .font('Helvetica-Bold')
+      .fillColor(primaryColor)
+      .text(invoiceTypeTitle, 40, startY, { align: 'right' });
+
+    doc
+      .fontSize(8)
+      .font('Helvetica')
+      .fillColor('#64748b')
+      .text(`Invoice No: ${invoice.invoice_number}`, 40, startY + 18, { align: 'right' })
+      .text(`Date: ${invDateStr} | Due: ${dueDateStr}`, 40, startY + 28, { align: 'right' })
+      .text(`Status: ${(invoice.status || 'draft').toUpperCase()}`, 40, startY + 38, { align: 'right' });
+
+    metaTop = startY + 52;
+  }
 
   // ── Two Column Meta Boxes (Billed To Customer & Project Details) ───────────
-  const metaTop = 120;
 
   // Box 1: Customer Details
   doc.rect(40, metaTop, 250, 75).fillAndStroke('#f8fafc', '#e2e8f0');
-  doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e3a8a').text('BILLED TO (CUSTOMER DETAILS)', 48, metaTop + 6);
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor(primaryColor).text('BILLED TO (CUSTOMER DETAILS)', 48, metaTop + 6);
 
   const customerName = invoice.customer_name || `Customer #${invoice.customer_id}`;
   const customerAddress = invoice.customer_address || 'Registered Office / Site Address';
+  const custTaxLabel = customerCfg.tax_id_label || (isAedOrVat ? 'TRN / Tax ID: ' : 'GSTIN / Tax ID: ');
   const customerGst = (invoice as any).customer_gstin || (invoice as any).customer_gst_number || (invoice as any).customer_pan || 'Registered Client';
   const customerContact = `${invoice.customer_email || 'client@domain.com'}${invoice.customer_phone ? ` | ${invoice.customer_phone}` : ''}`;
 
@@ -73,7 +177,7 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
     .text('Billing Address: ', 48, metaTop + 30, { continued: true })
     .font('Helvetica-Bold').text(customerAddress, { width: 235, height: 10, ellipsis: true })
     .font('Helvetica')
-    .text('GSTIN / Tax ID: ', 48, metaTop + 42, { continued: true })
+    .text(custTaxLabel.endsWith(': ') ? custTaxLabel : `${custTaxLabel}: `, 48, metaTop + 42, { continued: true })
     .font('Helvetica-Bold').text(customerGst)
     .font('Helvetica')
     .text('Contact: ', 48, metaTop + 54, { continued: true })
@@ -81,7 +185,7 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
 
   // Box 2: Project Information
   doc.rect(305, metaTop, 250, 75).fillAndStroke('#f8fafc', '#e2e8f0');
-  doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e3a8a').text('PROJECT & CONTRACT INFORMATION', 313, metaTop + 6);
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor(primaryColor).text('PROJECT & CONTRACT INFORMATION', 313, metaTop + 6);
 
   const projectName = invoice.project_name || `Project #${invoice.project_id}`;
   const projectCode = invoice.project_code || `PRJ-${invoice.project_id}`;
@@ -101,8 +205,8 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
     .font('Helvetica-Bold').text(`Schedule #${invoice.schedule_id || 1} • ${(invoice as any).billing_month || 'Progress Billing'}`);
 
   // ── Discipline-Wise Consolidated Billing Summary Table ───────────────────────────
-  let tableTop = 205;
-  doc.rect(40, tableTop, 515, 18).fill('#1e3a8a');
+  let tableTop = metaTop + 85;
+  doc.rect(40, tableTop, 515, 18).fill(primaryColor);
 
   doc
     .fillColor('#ffffff')
@@ -160,8 +264,8 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   consolidatedList.forEach((line, index) => {
     if (rowY > 640) {
       doc.addPage();
-      tableTop = 40;
-      doc.rect(40, tableTop, 515, 18).fill('#1e3a8a');
+      tableTop = !showHeader ? Math.max(35, topMarginPt) : 40;
+      doc.rect(40, tableTop, 515, 18).fill(primaryColor);
       doc
         .fillColor('#ffffff')
         .font('Helvetica-Bold')
@@ -203,20 +307,42 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   const totalAmount = Number(invoice.total_amount || (subtotal + taxAmount));
   const paidAmt = Number((invoice as any).paid_amount || 0);
   const balanceDue = Math.max(0, totalAmount - paidAmt);
-  const wordsStr = numberToIndianWords(totalAmount);
+  const wordsStr = numberToWords(totalAmount, curCode);
 
   // Left Box: Words, Bank Details, Remittance Terms
   const summaryBoxHeight = 115;
+  if (rowY + summaryBoxHeight > 730) {
+    doc.addPage();
+    rowY = !showHeader ? Math.max(35, topMarginPt) : 40;
+  }
   doc.rect(40, rowY, 305, summaryBoxHeight).fillAndStroke('#f8fafc', '#e2e8f0');
-  doc.fillColor('#1e3a8a').font('Helvetica-Bold').fontSize(7.5).text('AMOUNT IN WORDS', 48, rowY + 6);
+  doc.fillColor(primaryColor).font('Helvetica-Bold').fontSize(7.5).text('AMOUNT IN WORDS', 48, rowY + 6);
   doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5).text(wordsStr, 48, rowY + 17, { width: 290 });
 
-  doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
-    .text('Bank Remittance Details:', 48, rowY + 38)
-    .text(`Bank: ${(invoice as any).bank_name || 'HDFC Bank Ltd.'} | A/c No: ${(invoice as any).bank_account || '50200098765432'}`, 48, rowY + 48)
-    .text(`IFSC: ${(invoice as any).bank_ifsc || 'HDFC0000123'} | Branch: ${(invoice as any).bank_branch || 'Industrial Finance Branch'}`, 48, rowY + 58)
-    .text(`Beneficiary: ${compName}`, 48, rowY + 68)
-    .text(`Payment Terms: Net 30 days. Please quote Invoice #${invoice.invoice_number} on remittance advice.`, 48, rowY + 79, { width: 290 });
+  if (paymentCfg.bank_name) {
+    const bankLine = `Bank: ${paymentCfg.bank_name} | A/c: ${paymentCfg.account_number || ''}`;
+    const codeLine = paymentCfg.ifsc_code ? `IFSC: ${paymentCfg.ifsc_code} | Branch: ${paymentCfg.branch || ''}` : (paymentCfg.iban ? `IBAN: ${paymentCfg.iban} | SWIFT: ${paymentCfg.swift_code || ''}` : (paymentCfg.routing_number ? `Routing: ${paymentCfg.routing_number}` : ''));
+    doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+      .text('Bank Remittance Details:', 48, rowY + 38)
+      .text(bankLine, 48, rowY + 48)
+      .text(codeLine, 48, rowY + 58)
+      .text(`Beneficiary: ${paymentCfg.account_name || compName}`, 48, rowY + 68)
+      .text(`Payment Terms: ${paymentCfg.payment_terms || 'Net 30 days.'}`, 48, rowY + 79, { width: 290 });
+  } else if (isAedOrVat) {
+    doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+      .text('Bank Remittance Details (UAE):', 48, rowY + 38)
+      .text(`Bank: ${(invoice as any).bank_name || 'Commercial Bank of Dubai'} | IBAN: ${(invoice as any).bank_account || 'AE070330000000001234567'}`, 48, rowY + 48)
+      .text(`SWIFT / BIC: ${(invoice as any).bank_ifsc || 'CBDUAEAD'} | Branch: ${(invoice as any).bank_branch || 'Downtown Dubai Branch'}`, 48, rowY + 58)
+      .text(`Beneficiary: ${compName}`, 48, rowY + 68)
+      .text(`Payment Terms: Net 30 days. Please quote Invoice #${invoice.invoice_number} on remittance advice.`, 48, rowY + 79, { width: 290 });
+  } else {
+    doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+      .text('Bank Remittance Details:', 48, rowY + 38)
+      .text(`Bank: ${(invoice as any).bank_name || 'HDFC Bank Ltd.'} | A/c No: ${(invoice as any).bank_account || '50200098765432'}`, 48, rowY + 48)
+      .text(`IFSC: ${(invoice as any).bank_ifsc || 'HDFC0000123'} | Branch: ${(invoice as any).bank_branch || 'Industrial Finance Branch'}`, 48, rowY + 58)
+      .text(`Beneficiary: ${compName}`, 48, rowY + 68)
+      .text(`Payment Terms: Net 30 days. Please quote Invoice #${invoice.invoice_number} on remittance advice.`, 48, rowY + 79, { width: 290 });
+  }
 
   // Right Box: Consolidated Calculation Summary
   doc.rect(355, rowY, 200, summaryBoxHeight).fillAndStroke('#ffffff', '#cbd5e1');
@@ -249,7 +375,13 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   const igst = Number(invoice.igst_amount || 0);
   const foreignTax = Number((invoice as any).foreign_tax_amount || 0);
 
-  if (cgst > 0 && sgst === 0) {
+  if (isAedOrVat) {
+    const taxLabel = (invoice as any).tax_name || `UAE VAT (${(invoice as any).tax_rate || 5}%)`;
+    const appliedTax = foreignTax > 0 ? foreignTax : taxAmount;
+    doc.font('Helvetica').fontSize(7.2).fillColor('#475569').text(`${taxLabel}:`, 363, sumY, { width: 75, ellipsis: true })
+      .text(`${currencySymbol} ${appliedTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
+    sumY += 10.5;
+  } else if (cgst > 0 && sgst === 0) {
     doc.font('Helvetica').fontSize(7.2).fillColor('#475569').text(`CGST:`, 363, sumY)
       .text(`${currencySymbol} ${cgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, sumY, { width: 108, align: 'right' });
     sumY += 10.5;
@@ -278,7 +410,7 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   }
 
   // Grand Total Highlighted Box
-  doc.rect(355, rowY + 85, 200, 30).fill('#1e3a8a');
+  doc.rect(355, rowY + 85, 200, 30).fill(primaryColor);
   doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#ffffff')
     .text(paidAmt > 0 ? 'BALANCE DUE:' : 'GRAND TOTAL:', 363, rowY + 95)
     .text(`${currencySymbol} ${(paidAmt > 0 ? balanceDue : totalAmount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 440, rowY + 95, { width: 108, align: 'right' });
@@ -286,19 +418,26 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   rowY += summaryBoxHeight + 12;
 
   // ── Authorized Signatory Section ──────────────────────────────────────────
-  if (rowY > 700) {
-    doc.addPage();
-    rowY = 40;
+  if (showFooter) {
+    if (rowY + 50 > 750) {
+      doc.addPage();
+      rowY = !showHeader ? Math.max(35, topMarginPt) : 40;
+    }
+
+    doc.rect(40, rowY, 515, 45).fillAndStroke('#fafafa', '#e2e8f0');
+    const declarationText = footerCfg.terms_and_conditions || (
+      isAedOrVat
+        ? 'Declaration: This is a computer-generated tax invoice issued under UAE Federal Decree-Law No. (8) of 2017 on Value Added Tax. No physical signature is required.'
+        : 'Declaration: This is a computer-generated tax invoice issued under the applicable Goods and Services Tax Act. No physical signature is required.'
+    );
+    const signatoryLabel = footerCfg.signatory_label || `FOR ${compName.toUpperCase()}\nAuthorized Signatory`;
+
+    doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+      .text(declarationText, 48, rowY + 8, { width: 310, height: 28, ellipsis: true });
+
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5).text(signatoryLabel, 380, rowY + 8, { align: 'right', width: 165 });
+    doc.font('Helvetica').fontSize(6.8).fillColor('#64748b').text(footerCfg.thank_you_message || '(Official Corporate Seal & Stamp)', 380, rowY + 28, { align: 'right', width: 165 });
   }
-
-  doc.rect(40, rowY, 515, 45).fillAndStroke('#fafafa', '#e2e8f0');
-  doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
-    .text('Declaration: This is a computer-generated tax invoice issued under the applicable Goods and Services Tax Act. No physical signature is required.', 48, rowY + 8, { width: 310 })
-    .text('Interest @ 18% p.a. will be charged on all overdue invoices past the agreed payment schedule.', 48, rowY + 22, { width: 310 });
-
-  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.5).text(`FOR ${compName.toUpperCase()}`, 380, rowY + 8, { align: 'right', width: 165 });
-  doc.font('Helvetica').fontSize(6.8).fillColor('#64748b').text('Authorized Signatory', 380, rowY + 20, { align: 'right', width: 165 });
-  doc.text('(Official Corporate Seal & Stamp)', 380, rowY + 32, { align: 'right', width: 165 });
 };
 
 export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => {
@@ -317,7 +456,8 @@ export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => 
     const { SiteSurveyRepository } = await import('../repositories/siteSurvey.repository');
     matchingSurvey = await SiteSurveyRepository.getMatchingSurveyForProject(
       Number(invoice.project_id),
-      invoice.survey_id ? Number(invoice.survey_id) : null
+      invoice.survey_id ? Number(invoice.survey_id) : null,
+      (invoice as any).demand_id ? Number((invoice as any).demand_id) : null
     );
   } catch (err) {
     console.error('Error fetching matching site survey for invoice PDF:', err);
@@ -342,7 +482,7 @@ export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => 
 };
 
 export const generateQuotationPDF = (quotation: any, res: Response) => {
-  const doc = new PDFDocument({ bufferPages: true, margin: 40 });
+  const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 35, bottom: 35, left: 40, right: 40 } });
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="Quotation-${quotation.quotation_code}.pdf"`);
@@ -354,7 +494,7 @@ export const generateQuotationPDF = (quotation: any, res: Response) => {
 
 export const generateQuotationPDFBuffer = async (quotation: any): Promise<Buffer> => {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ bufferPages: true, margin: 40 });
+    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 35, bottom: 35, left: 40, right: 40 } });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
@@ -371,88 +511,183 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
   const disciplines = quotation.disciplines || [];
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // A. LABOUR QUOTATION (Existing Original Process & Format)
+  // A. LABOUR & CONTRACTOR QUOTATION
   // ═══════════════════════════════════════════════════════════════════════════
   if (qType === 'labour') {
-    doc.fontSize(18).font('Helvetica-Bold').fillColor('#1e3a8a').text('OFFICIAL LABOUR QUOTATION', { align: 'right' }).moveDown();
+    let tplSnap: any = quotation.template_snapshot || {};
+    if (typeof tplSnap === 'string') {
+      try { tplSnap = JSON.parse(tplSnap); } catch { tplSnap = {}; }
+    }
+    const printLayout = quotation.print_layout_type || tplSnap.print_layout_type || 'with_header_footer';
+    const showHeader = printLayout === 'with_header_footer' || printLayout === 'header_only' || (quotation.show_header !== 0 && tplSnap.show_header !== 0);
+    const headerReserveMm = Number(quotation.header_space_mm ?? tplSnap.header_space_mm ?? 45);
+    const headerReservePt = headerReserveMm * 2.83465;
+    const leftMarginMm = Number(quotation.left_margin_mm ?? tplSnap.left_margin_mm ?? 15);
+    const rightMarginMm = Number(quotation.right_margin_mm ?? tplSnap.right_margin_mm ?? 15);
+    const leftMargin = Math.max(30, leftMarginMm * 2.83465);
+    const rightMargin = Math.max(30, rightMarginMm * 2.83465);
+    const contentWidth = 595.28 - leftMargin - rightMargin;
 
-    doc.fontSize(10).font('Helvetica').fillColor('#000000')
-      .text('PMS Construction & Engineering Ltd.', 50, 50)
-      .text('Project Management & Labour Contracting Division', 50, 65)
-      .text(`Date: ${new Date(quotation.quotation_date).toLocaleDateString()}`, 50, 80)
-      .moveDown();
+    const subMode = (quotation as any).labour_sub_mode || 'labour_contractor';
+    const docTitle = subMode === 'contractor_only'
+      ? 'OFFICIAL CONTRACTOR QUOTATION'
+      : subMode === 'labour_only'
+        ? 'OFFICIAL LABOUR QUOTATION'
+        : 'LABOUR & CONTRACTOR QUOTATION';
 
-    const detailsTop = 110;
-    doc.font('Helvetica-Bold').text('Quotation Details', 50, detailsTop);
-    doc.font('Helvetica')
-      .text(`Quotation Code: ${quotation.quotation_code}`, 50, detailsTop + 15)
-      .text(`Revision No: ${quotation.revision_number || 1}`, 50, detailsTop + 30)
-      .text(`Scope: LABOUR CONTRACT`, 50, detailsTop + 45)
-      .text(`Status: ${(quotation.status || 'draft').toUpperCase()}`, 50, detailsTop + 60);
+    const topY = showHeader ? 45 : Math.max(45, headerReservePt);
+    doc.fontSize(17).font('Helvetica-Bold').fillColor('#1e3a8a').text(docTitle, leftMargin, topY, { align: 'right', width: contentWidth });
 
-    doc.font('Helvetica-Bold').text('Client & Site', 300, detailsTop);
-    doc.font('Helvetica')
-      .text(`Customer: ${quotation.customer_name || 'N/A'}`, 300, detailsTop + 15)
-      .text(`Project: ${quotation.project_name || 'General Project'}`, 300, detailsTop + 30)
-      .text(`Contact: ${quotation.contact_person || 'N/A'}`, 300, detailsTop + 45)
-      .text(`Site: ${quotation.project_address || quotation.customer_address || 'N/A'}`, 300, detailsTop + 60);
+    if (showHeader) {
+      doc.fontSize(10).font('Helvetica-Bold').fillColor('#0f172a')
+        .text('PMS Construction & Engineering Ltd.', leftMargin, topY)
+        .font('Helvetica').fontSize(8.5).fillColor('#475569')
+        .text('Labour & Contractor Contracting Division', leftMargin, topY + 14)
+        .text(`Date: ${new Date(quotation.quotation_date).toLocaleDateString()}`, leftMargin, topY + 27);
+    }
 
-    let tableTop = 200;
-    doc.rect(50, tableTop, 500, 20).fill('#1e3a8a').stroke();
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5)
-      .text('#', 55, tableTop + 5, { width: 25 })
-      .text('WBS Task / Labour Role', 85, tableTop + 5, { width: 220 })
-      .text('Type', 310, tableTop + 5, { width: 60 })
-      .text('Hours', 375, tableTop + 5, { width: 45, align: 'right' })
-      .text('Rate/hr', 425, tableTop + 5, { width: 55, align: 'right' })
-      .text(`Amount (${curSym})`, 485, tableTop + 5, { width: 60, align: 'right' });
+    const detailsTop = topY + 55;
+    doc.fontSize(9).font('Helvetica-Bold').fillColor('#1e3a8a').text('Quotation Details', leftMargin, detailsTop);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b')
+      .text(`Quotation Code: ${quotation.quotation_code}`, leftMargin, detailsTop + 14)
+      .text(`Revision No: ${quotation.revision_number || 1}`, leftMargin, detailsTop + 27)
+      .text(`Scope: ${subMode.replace(/_/g, ' ').toUpperCase()}`, leftMargin, detailsTop + 40)
+      .text(`Status: ${(quotation.status || 'draft').toUpperCase()}`, leftMargin, detailsTop + 53);
 
-    let itemTop = tableTop + 24;
-    doc.fillColor('#000000').font('Helvetica').fontSize(8.5);
-    let rowIdx = 1;
+    const col2X = leftMargin + contentWidth * 0.52;
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#1e3a8a').text('Client & Site', col2X, detailsTop);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b')
+      .text(`Customer: ${quotation.customer_name || 'N/A'}`, col2X, detailsTop + 14)
+      .text(`Project: ${quotation.project_name || 'General Project'}`, col2X, detailsTop + 27)
+      .text(`Contact: ${quotation.contact_person || 'N/A'}`, col2X, detailsTop + 40)
+      .text(`Site: ${quotation.project_address || quotation.customer_address || 'N/A'}`, col2X, detailsTop + 53, { width: contentWidth * 0.48 });
 
+    let itemTop = detailsTop + 80;
+    let totalLabourCost = 0;
+    let totalContractorCost = 0;
+
+    // Gather all labour & contractor rows
+    const allLabours: any[] = [];
+    const allContractors: any[] = [];
     for (const d of disciplines) {
-      const labours = d.labours && d.labours.length > 0 ? d.labours : [{ labour_name: d.discipline_name || 'Labour Task', labour_type: 'Direct', hours: d.labour_hours || d.quantity || 1, rate: d.labour_rate || d.rate || 0, amount: d.amount || 0 }];
-      for (const l of labours) {
-        if (itemTop > 680) { doc.addPage(); itemTop = 50; }
-        doc.text(String(rowIdx++), 55, itemTop, { width: 25 });
-        doc.text(`${d.discipline_name}: ${l.labour_name || l.role || 'Skilled Labour'}`, 85, itemTop, { width: 220, ellipsis: true });
-        doc.text(l.labour_type || 'Direct', 310, itemTop, { width: 60 });
-        doc.text(String(l.hours || 0), 375, itemTop, { width: 45, align: 'right' });
-        doc.text(Number(l.rate || 0).toFixed(2), 425, itemTop, { width: 55, align: 'right' });
-        doc.text(Number(l.amount || 0).toFixed(2), 485, itemTop, { width: 60, align: 'right' });
-        itemTop += 16;
+      const dLabours = (d.labours || []).filter((l: any) => l.costing_category !== 'contractor');
+      const dContractors = (d.contractors && d.contractors.length > 0)
+        ? d.contractors
+        : (d.labours || []).filter((l: any) => l.costing_category === 'contractor');
+
+      for (const l of dLabours) {
+        allLabours.push({ ...l, discipline_name: d.discipline_name });
+      }
+      for (const c of dContractors) {
+        allContractors.push({ ...c, discipline_name: d.discipline_name });
       }
     }
 
-    let currentY = itemTop + 15;
-    doc.moveTo(300, currentY).lineTo(550, currentY).strokeColor('#cbd5e1').stroke();
-    currentY += 8;
+    // 1. Labour Costing Table
+    if (allLabours.length > 0 && subMode !== 'contractor_only') {
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#1e3a8a').text('LABOUR COSTING', leftMargin, itemTop);
+      itemTop += 14;
+      doc.rect(leftMargin, itemTop, contentWidth, 20).fill('#1e3a8a');
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8)
+        .text('#', leftMargin + 5, itemTop + 6, { width: 20 })
+        .text('Discipline / Labour Role', leftMargin + 28, itemTop + 6, { width: 175 })
+        .text('Workers', leftMargin + 208, itemTop + 6, { width: 42, align: 'right' })
+        .text('Qty', leftMargin + 255, itemTop + 6, { width: 45, align: 'right' })
+        .text('Unit', leftMargin + 305, itemTop + 6, { width: 40, align: 'center' })
+        .text('Rate', leftMargin + 350, itemTop + 6, { width: 65, align: 'right' })
+        .text(`Amount (${curSym})`, leftMargin + 420, itemTop + 6, { width: contentWidth - 425, align: 'right' });
 
-    doc.font('Helvetica-Bold').text('Labour Subtotal:', 300, currentY);
-    doc.font('Helvetica').text(`${curSym} ${Number(quotation.subtotal_amount || 0).toFixed(2)}`, 460, currentY, { width: 85, align: 'right' });
-    currentY += 16;
-
-    if (Number(quotation.discount_amount || 0) > 0) {
-      doc.font('Helvetica').text('Discount:', 300, currentY);
-      doc.text(`- ${curSym} ${Number(quotation.discount_amount).toFixed(2)}`, 460, currentY, { width: 85, align: 'right' });
-      currentY += 16;
+      itemTop += 24;
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(8);
+      allLabours.forEach((l, idx) => {
+        if (itemTop > 700) { doc.addPage(); itemTop = 50; }
+        const amt = Number(l.amount || 0);
+        totalLabourCost += amt;
+        doc.text(String(idx + 1), leftMargin + 5, itemTop, { width: 20 });
+        doc.text(`${l.discipline_name || 'Scope'}: ${l.labour_name || l.role || 'Labour'}`, leftMargin + 28, itemTop, { width: 175, ellipsis: true });
+        doc.text(String(l.worker_count || l.crew_size || 1), leftMargin + 208, itemTop, { width: 42, align: 'right' });
+        doc.text(Number(l.hours || 0).toFixed(2), leftMargin + 255, itemTop, { width: 45, align: 'right' });
+        doc.text(l.unit || 'Days', leftMargin + 305, itemTop, { width: 40, align: 'center' });
+        doc.text(Number(l.rate || 0).toFixed(2), leftMargin + 350, itemTop, { width: 65, align: 'right' });
+        doc.text(amt.toFixed(2), leftMargin + 420, itemTop, { width: contentWidth - 425, align: 'right' });
+        itemTop += 16;
+      });
+      itemTop += 10;
     }
 
-    doc.font('Helvetica').text(`Tax (${Number(quotation.tax_percentage || 0)}%):`, 300, currentY);
-    doc.text(`${curSym} ${Number(quotation.tax_amount || 0).toFixed(2)}`, 460, currentY, { width: 85, align: 'right' });
-    currentY += 16;
+    // 2. Contractor Costing Table
+    if (allContractors.length > 0 && subMode !== 'labour_only') {
+      if (itemTop > 650) { doc.addPage(); itemTop = 50; }
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#6d28d9').text('CONTRACTOR COSTING', leftMargin, itemTop);
+      itemTop += 14;
+      doc.rect(leftMargin, itemTop, contentWidth, 20).fill('#6d28d9');
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8)
+        .text('#', leftMargin + 5, itemTop + 6, { width: 20 })
+        .text('Contractor / Scope of Work', leftMargin + 28, itemTop + 6, { width: 175 })
+        .text('Method', leftMargin + 208, itemTop + 6, { width: 55 })
+        .text('Qty', leftMargin + 268, itemTop + 6, { width: 40, align: 'right' })
+        .text('Unit', leftMargin + 312, itemTop + 6, { width: 40, align: 'center' })
+        .text('Rate', leftMargin + 356, itemTop + 6, { width: 60, align: 'right' })
+        .text(`Amount (${curSym})`, leftMargin + 420, itemTop + 6, { width: contentWidth - 425, align: 'right' });
 
-    doc.moveTo(300, currentY).lineTo(550, currentY).strokeColor('#000000').stroke();
+      itemTop += 24;
+      doc.fillColor('#0f172a').font('Helvetica').fontSize(8);
+      allContractors.forEach((c, idx) => {
+        if (itemTop > 700) { doc.addPage(); itemTop = 50; }
+        const amt = Number(c.amount || 0);
+        totalContractorCost += amt;
+        const cName = c.contractor_name || c.labour_name || 'Contractor';
+        const desc = c.work_description || c.remarks || c.discipline_name || '';
+        doc.text(String(idx + 1), leftMargin + 5, itemTop, { width: 20 });
+        doc.text(`${cName}${desc ? ` — ${desc}` : ''}`, leftMargin + 28, itemTop, { width: 175, ellipsis: true });
+        doc.text((c.contract_type || 'qty_rate').replace(/_/g, ' '), leftMargin + 208, itemTop, { width: 55, ellipsis: true });
+        doc.text(Number(c.quantity || c.hours || 1).toFixed(2), leftMargin + 268, itemTop, { width: 40, align: 'right' });
+        doc.text(c.unit || 'Job', leftMargin + 312, itemTop, { width: 40, align: 'center' });
+        doc.text(Number(c.rate || 0).toFixed(2), leftMargin + 356, itemTop, { width: 60, align: 'right' });
+        doc.text(amt.toFixed(2), leftMargin + 420, itemTop, { width: contentWidth - 425, align: 'right' });
+        itemTop += 16;
+      });
+      itemTop += 10;
+    }
+
+    if (itemTop > 640) { doc.addPage(); itemTop = 50; }
+    let currentY = itemTop + 8;
+    const sumX = leftMargin + contentWidth - 230;
+    doc.moveTo(sumX, currentY).lineTo(leftMargin + contentWidth, currentY).strokeColor('#cbd5e1').stroke();
+    currentY += 8;
+
+    if (totalLabourCost > 0 && totalContractorCost > 0) {
+      doc.font('Helvetica').fontSize(8.5).fillColor('#334155').text('Total Labour Cost:', sumX, currentY);
+      doc.text(`${curSym} ${totalLabourCost.toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
+      currentY += 14;
+      doc.text('Total Contractor Cost:', sumX, currentY);
+      doc.text(`${curSym} ${totalContractorCost.toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
+      currentY += 14;
+    }
+
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#0f172a').text('Subtotal:', sumX, currentY);
+    doc.font('Helvetica').text(`${curSym} ${Number(quotation.subtotal_amount || 0).toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
+    currentY += 15;
+
+    if (Number(quotation.discount_amount || 0) > 0) {
+      doc.font('Helvetica').text('Discount:', sumX, currentY);
+      doc.text(`- ${curSym} ${Number(quotation.discount_amount).toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
+      currentY += 15;
+    }
+
+    doc.font('Helvetica').text(`Tax (${Number(quotation.tax_percentage || 0)}%):`, sumX, currentY);
+    doc.text(`${curSym} ${Number(quotation.tax_amount || 0).toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
+    currentY += 15;
+
+    doc.moveTo(sumX, currentY).lineTo(leftMargin + contentWidth, currentY).strokeColor('#000000').stroke();
     currentY += 6;
-    doc.font('Helvetica-Bold').fontSize(10).text('Grand Total:', 300, currentY);
-    doc.text(`${curSym} ${Number(quotation.total_amount || 0).toFixed(2)}`, 460, currentY, { width: 85, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(10).text('Grand Total:', sumX, currentY);
+    doc.text(`${curSym} ${Number(quotation.total_amount || 0).toFixed(2)}`, sumX + 130, currentY, { width: 100, align: 'right' });
 
-    currentY += 30;
-    doc.moveTo(380, currentY).lineTo(530, currentY).strokeColor('#94a3b8').stroke();
-    doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', 380, currentY + 5, { width: 150, align: 'center' });
+    currentY += 32;
+    doc.moveTo(leftMargin + contentWidth - 150, currentY).lineTo(leftMargin + contentWidth, currentY).strokeColor('#94a3b8').stroke();
+    doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', leftMargin + contentWidth - 150, currentY + 5, { width: 150, align: 'center' });
 
-    doc.end();
     return;
   }
 
@@ -545,19 +780,72 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
   // ═══════════════════════════════════════════════════════════════════════════
   // C. DISCIPLINE QUOTATION (Master-Driven Multi-Page Layout & Sections)
   // ═══════════════════════════════════════════════════════════════════════════
-  const tplSnapshot = quotation.template_snapshot || {};
+  const tplSnapshot = typeof quotation.template_snapshot === 'string'
+    ? JSON.parse(quotation.template_snapshot)
+    : (quotation.template_snapshot || {});
+
   const rawPageSettings = tplSnapshot.page_settings || quotation.page_settings || {};
   const pageSettings = typeof rawPageSettings === 'string' ? JSON.parse(rawPageSettings) : rawPageSettings;
   const accentColor = pageSettings.accentColor || '#0284c7';
   const designPreset = pageSettings.designPreset || quotation.layout_type || 'modern_geometric';
 
+  // Letterhead and Print Spacing Configuration
+  const printLayoutType = quotation.print_layout_type || tplSnapshot.print_layout_type || 'with_header_footer';
+  const isPreprintedLetterhead = printLayoutType === 'without_header_footer';
+
+  const showHeader = isPreprintedLetterhead
+    ? (quotation.show_header !== undefined ? Boolean(quotation.show_header) : Boolean(tplSnapshot.show_header ?? 0))
+    : (quotation.show_header !== undefined ? Boolean(quotation.show_header) : Boolean(tplSnapshot.show_header ?? 1));
+
+  const showFooter = isPreprintedLetterhead
+    ? (quotation.show_footer !== undefined ? Boolean(quotation.show_footer) : Boolean(tplSnapshot.show_footer ?? 0))
+    : (quotation.show_footer !== undefined ? Boolean(quotation.show_footer) : Boolean(tplSnapshot.show_footer ?? 1));
+
+  const reserveHeaderSpace = quotation.reserve_header_space !== undefined
+    ? Boolean(quotation.reserve_header_space)
+    : (tplSnapshot.reserve_header_space !== undefined ? Boolean(tplSnapshot.reserve_header_space) : isPreprintedLetterhead);
+
+  const reserveFooterSpace = quotation.reserve_footer_space !== undefined
+    ? Boolean(quotation.reserve_footer_space)
+    : (tplSnapshot.reserve_footer_space !== undefined ? Boolean(tplSnapshot.reserve_footer_space) : isPreprintedLetterhead);
+
+  const headerSpaceMm = Number(quotation.header_space_mm ?? tplSnapshot.header_space_mm ?? 45.00);
+  const footerSpaceMm = Number(quotation.footer_space_mm ?? tplSnapshot.footer_space_mm ?? 30.00);
+  const leftMarginMm = Number(quotation.left_margin_mm ?? tplSnapshot.left_margin_mm ?? 15.00);
+  const rightMarginMm = Number(quotation.right_margin_mm ?? tplSnapshot.right_margin_mm ?? 15.00);
+
+  // Conversion: 1 mm = 72 / 25.4 = 2.83465 pt
+  const mmToPt = 2.83465;
+  const topMarginPt = isPreprintedLetterhead && reserveHeaderSpace ? Math.max(15, headerSpaceMm * mmToPt) : 42;
+  const bottomMarginPt = isPreprintedLetterhead && reserveFooterSpace ? Math.max(15, footerSpaceMm * mmToPt) : 38;
+  const leftMarginPt = Math.max(25, leftMarginMm * mmToPt);
+  const rightMarginPt = Math.max(25, rightMarginMm * mmToPt);
+  const printableWidthPt = 595.28 - leftMarginPt - rightMarginPt;
+  const maxContentY = 841.89 - bottomMarginPt - 15;
+
   const sectionsConfig: any[] = tplSnapshot.sections_config || quotation.sections_config || null;
   const footerNote = quotation.footer_note || tplSnapshot.footer_text || 'Thank you for your business!';
-  let currentY = 42;
+  let currentY = topMarginPt;
+
+  const ensurePageSpace = (neededHeight: number) => {
+    if (currentY + neededHeight > maxContentY) {
+      doc.addPage();
+      currentY = topMarginPt;
+      return true;
+    }
+    return false;
+  };
 
   // Render Functions
   const renderCompanyHeader = (secTitle?: string) => {
-    doc.rect(50, currentY - 10, 500, 3).fill(accentColor);
+    if (isPreprintedLetterhead || !showHeader) {
+      // In pre-printed letterhead mode: do NOT render company logo/header/details.
+      // Top space is reserved blank for physical stationery paper.
+      currentY = topMarginPt;
+      return;
+    }
+
+    doc.rect(leftMarginPt, currentY - 10, printableWidthPt, 3).fill(accentColor);
     const headerTop = currentY;
 
     // Left Column: Company Details
@@ -565,37 +853,37 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
       .fontSize(11)
       .font('Helvetica-Bold')
       .fillColor('#1e293b')
-      .text('PMS Construction & Engineering Ltd.', 50, headerTop, { width: 270 })
+      .text('PMS Construction & Engineering Ltd.', leftMarginPt, headerTop, { width: printableWidthPt * 0.54 })
       .fontSize(8)
       .font('Helvetica')
       .fillColor('#64748b')
-      .text('Turnkey Discipline Contracting Division', 50, headerTop + 14, { width: 270 })
-      .text(`Date of Issue: ${new Date(quotation.quotation_date).toLocaleDateString('en-IN')}`, 50, headerTop + 26, { width: 270 });
+      .text('Turnkey Discipline Contracting Division', leftMarginPt, headerTop + 14, { width: printableWidthPt * 0.54 })
+      .text(`Date of Issue: ${new Date(quotation.quotation_date).toLocaleDateString('en-IN')}`, leftMarginPt, headerTop + 26, { width: printableWidthPt * 0.54 });
 
     // Right Column: Title & Reference
     const formatTitle = quotation.format_template_name || tplSnapshot.template_name
-      ? String(quotation.format_template_name || tplSnapshot.template_name).toUpperCase() 
+      ? String(quotation.format_template_name || tplSnapshot.template_name).toUpperCase()
       : 'DISCIPLINE WORK SCOPE';
     doc
       .fontSize(15)
       .font('Helvetica-Bold')
       .fillColor(accentColor)
-      .text('QUOTATION', 330, headerTop, { width: 220, align: 'right' });
+      .text('QUOTATION', leftMarginPt + printableWidthPt * 0.55, headerTop, { width: printableWidthPt * 0.45, align: 'right' });
 
     doc
       .fontSize(8.5)
       .font('Helvetica-Bold')
       .fillColor(accentColor)
-      .text(formatTitle, 330, headerTop + 17, { width: 220, align: 'right' });
+      .text(formatTitle, leftMarginPt + printableWidthPt * 0.55, headerTop + 17, { width: printableWidthPt * 0.45, align: 'right' });
 
     doc
       .fontSize(8)
       .font('Helvetica')
       .fillColor('#64748b')
-      .text(`Ref: ${quotation.quotation_code} | Rev: ${quotation.revision_number || 1}`, 330, headerTop + 29, { width: 220, align: 'right' });
+      .text(`Ref: ${quotation.quotation_code} | Rev: ${quotation.revision_number || 1}`, leftMarginPt + printableWidthPt * 0.55, headerTop + 29, { width: printableWidthPt * 0.45, align: 'right' });
 
     // Divider
-    doc.moveTo(50, headerTop + 45).lineTo(550, headerTop + 45).strokeColor('#e2e8f0').lineWidth(0.8).stroke();
+    doc.moveTo(leftMarginPt, headerTop + 45).lineTo(leftMarginPt + printableWidthPt, headerTop + 45).strokeColor('#e2e8f0').lineWidth(0.8).stroke();
     currentY = headerTop + 53;
   };
 
@@ -641,33 +929,33 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
 
     if (arrangement === 'top_bottom' || arrangement === 'bottom_top' || widthMode === 'full') {
       const cardHeight = 65;
-      if (currentY + cardHeight * 2 + 20 > 720) { doc.addPage(); currentY = 45; }
+      ensurePageSpace(cardHeight * 2 + 20);
       const topY = currentY;
       const bottomY = topY + cardHeight + 8;
       if (arrangement === 'bottom_top') {
-        renderClientCard(50, topY, 500, cardHeight);
-        renderQuoteCard(50, bottomY, 500, cardHeight);
+        renderClientCard(leftMarginPt, topY, printableWidthPt, cardHeight);
+        renderQuoteCard(leftMarginPt, bottomY, printableWidthPt, cardHeight);
       } else {
-        renderQuoteCard(50, topY, 500, cardHeight);
-        renderClientCard(50, bottomY, 500, cardHeight);
+        renderQuoteCard(leftMarginPt, topY, printableWidthPt, cardHeight);
+        renderClientCard(leftMarginPt, bottomY, printableWidthPt, cardHeight);
       }
       currentY = bottomY + cardHeight + 14;
     } else {
       // Side by Side
       const cardHeight = 72;
-      if (currentY + cardHeight + 14 > 720) { doc.addPage(); currentY = 45; }
-      let leftW = 242;
-      let rightW = 248;
-      let leftX = 50;
-      let rightX = 302;
+      ensurePageSpace(cardHeight + 14);
+      let leftW = (printableWidthPt - 12) * 0.49;
+      let rightW = (printableWidthPt - 12) * 0.51;
+      let leftX = leftMarginPt;
+      let rightX = leftMarginPt + leftW + 12;
       if (widthMode === 'split_60_40') {
-        leftW = 290;
-        rightW = 200;
-        rightX = 350;
+        leftW = (printableWidthPt - 12) * 0.6;
+        rightW = (printableWidthPt - 12) * 0.4;
+        rightX = leftMarginPt + leftW + 12;
       } else if (widthMode === 'split_40_60') {
-        leftW = 200;
-        rightW = 290;
-        rightX = 260;
+        leftW = (printableWidthPt - 12) * 0.4;
+        rightW = (printableWidthPt - 12) * 0.6;
+        rightX = leftMarginPt + leftW + 12;
       }
       if (arrangement === 'right_left') {
         renderClientCard(leftX, currentY, leftW, cardHeight);
@@ -684,22 +972,23 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     // If no discipline items exist, DO NOT render the section (no empty tables or blank headings)
     if (!disciplines || disciplines.length === 0) return;
 
-    if (currentY + 50 > 720) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(50);
 
     const tableHeading = title || 'Turnkey Disciplines & Scope Breakdown';
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(tableHeading, 50, currentY);
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(tableHeading, leftMarginPt, currentY);
     currentY += 12;
 
     const drawTableHeader = (y: number) => {
-      doc.rect(50, y, 500, 20).fill(accentColor);
+      doc.rect(leftMarginPt, y, printableWidthPt, 20).fill(accentColor);
+      const colX = leftMarginPt;
       doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.8)
-        .text('#', 55, y + 6, { width: 20 })
-        .text('Discipline Scope', 78, y + 6, { width: 85 })
-        .text('Item Name & Specifications', 168, y + 6, { width: 175 })
-        .text('Qty', 348, y + 6, { width: 38, align: 'right' })
-        .text('Unit', 390, y + 6, { width: 38, align: 'right' })
-        .text('Rate', 432, y + 6, { width: 48, align: 'right' })
-        .text(`Amount (${curSym})`, 484, y + 6, { width: 60, align: 'right' });
+        .text('#', colX + 5, y + 6, { width: 20 })
+        .text('Discipline Scope', colX + 28, y + 6, { width: printableWidthPt * 0.20 })
+        .text('Item Name & Specifications', colX + 30 + printableWidthPt * 0.20, y + 6, { width: printableWidthPt * 0.36 })
+        .text('Qty', colX + printableWidthPt * 0.68, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
+        .text('Unit', colX + printableWidthPt * 0.76, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
+        .text('Rate', colX + printableWidthPt * 0.84, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
+        .text(`Amount (${curSym})`, colX + printableWidthPt * 0.92, y + 6, { width: printableWidthPt * 0.08, align: 'right' });
     };
 
     drawTableHeader(currentY);
@@ -707,9 +996,9 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     let discRowIdx = 1;
 
     for (const d of disciplines) {
-      if (itemTop > 690) {
+      if (itemTop + 20 > maxContentY) {
         doc.addPage();
-        itemTop = 45;
+        itemTop = topMarginPt;
         drawTableHeader(itemTop);
         itemTop += 24;
       }
@@ -718,59 +1007,59 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
       const displayAmount = d.amount != null ? d.amount : Number(displayQty) * Number(displayRate);
 
       if (discRowIdx % 2 === 0) {
-        doc.rect(50, itemTop - 2, 500, 16).fill('#f8fafc');
+        doc.rect(leftMarginPt, itemTop - 2, printableWidthPt, 16).fill('#f8fafc');
       }
 
+      const colX = leftMarginPt;
       doc.fillColor('#334155').font('Helvetica').fontSize(7.5);
-      doc.text(String(discRowIdx++), 55, itemTop, { width: 20 });
-      doc.font('Helvetica-Bold').fillColor('#1e293b').text(d.discipline_name || 'Discipline Scope', 78, itemTop, { width: 85, ellipsis: true });
+      doc.text(String(discRowIdx++), colX + 5, itemTop, { width: 20 });
+      doc.font('Helvetica-Bold').fillColor('#1e293b').text(d.discipline_name || 'Discipline Scope', colX + 28, itemTop, { width: printableWidthPt * 0.20, ellipsis: true });
       doc.font('Helvetica').fillColor('#334155').text(
         d.item_name ? `${d.item_name}${d.description ? ` - ${d.description}` : ''}` : (d.description || 'Discipline Work Item'),
-        168,
+        colX + 30 + printableWidthPt * 0.20,
         itemTop,
-        { width: 175, ellipsis: true }
+        { width: printableWidthPt * 0.36, ellipsis: true }
       );
-      doc.text(String(displayQty), 348, itemTop, { width: 38, align: 'right' });
-      doc.text(d.unit || 'Nos', 390, itemTop, { width: 38, align: 'right' });
-      doc.text(Number(displayRate).toFixed(2), 432, itemTop, { width: 48, align: 'right' });
-      doc.font('Helvetica-Bold').fillColor('#0f172a').text(Number(displayAmount).toFixed(2), 484, itemTop, { width: 60, align: 'right' });
+      doc.text(String(displayQty), colX + printableWidthPt * 0.68, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
+      doc.text(d.unit || 'Nos', colX + printableWidthPt * 0.76, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
+      doc.text(Number(displayRate).toFixed(2), colX + printableWidthPt * 0.84, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
+      doc.font('Helvetica-Bold').fillColor('#0f172a').text(Number(displayAmount).toFixed(2), colX + printableWidthPt * 0.92, itemTop, { width: printableWidthPt * 0.08, align: 'right' });
 
       itemTop += 17;
     }
 
-    doc.moveTo(50, itemTop).lineTo(550, itemTop).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
+    doc.moveTo(leftMarginPt, itemTop).lineTo(leftMarginPt + printableWidthPt, itemTop).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
     currentY = itemTop + 14;
   };
 
   const renderTotalsSummary = (styles?: any) => {
-    if (currentY + 90 > 720) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(90);
 
     const subtotal = Number(quotation.subtotal_amount || 0);
     const discountAmt = Number(quotation.discount_amount || 0);
     const taxableAmt = Math.max(0, subtotal - discountAmt);
 
     const alignment = styles?.divAlignment || 'right';
-    let summaryBoxX = 280;
-    let summaryBoxW = 270;
+    let summaryBoxW = Math.min(270, printableWidthPt);
+    let summaryBoxX = leftMarginPt + printableWidthPt - summaryBoxW;
     if (alignment === 'left') {
-      summaryBoxX = 50;
-      summaryBoxW = 270;
+      summaryBoxX = leftMarginPt;
     } else if (alignment === 'center' || styles?.widthMode === 'full') {
-      summaryBoxX = 50;
-      summaryBoxW = 500;
+      summaryBoxX = leftMarginPt;
+      summaryBoxW = printableWidthPt;
     }
 
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Discipline Subtotal:', summaryBoxX, currentY);
-    doc.font('Helvetica').fontSize(8).fillColor('#0f172a').text(`${curSym} ${subtotal.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 320 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
+    doc.font('Helvetica').fontSize(8).fillColor('#0f172a').text(`${curSym} ${subtotal.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 170 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
     currentY += 14;
 
     if (discountAmt > 0 && styles?.showDiscount !== false) {
       doc.font('Helvetica').fillColor('#dc2626').text('Discount:', summaryBoxX, currentY);
-      doc.text(`- ${curSym} ${discountAmt.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 320 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
+      doc.text(`- ${curSym} ${discountAmt.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 170 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
       currentY += 14;
 
       doc.font('Helvetica-Bold').fillColor('#475569').text('Taxable Amount:', summaryBoxX, currentY);
-      doc.font('Helvetica').fillColor('#0f172a').text(`${curSym} ${taxableAmt.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 320 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
+      doc.font('Helvetica').fillColor('#0f172a').text(`${curSym} ${taxableAmt.toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 170 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
       currentY += 14;
     }
 
@@ -779,20 +1068,20 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
       if (qTaxes.length > 0) {
         for (const t of qTaxes) {
           doc.font('Helvetica').fillColor('#475569').text(`${t.tax_name} (${t.tax_percentage}%):`, summaryBoxX, currentY);
-          doc.text(`${curSym} ${Number(t.tax_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 320 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
+          doc.text(`${curSym} ${Number(t.tax_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 170 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
           currentY += 14;
         }
       } else {
         const taxPct = Number(quotation.tax_percentage || 0);
         doc.font('Helvetica').fillColor('#475569').text(`Tax (${taxPct}%):`, summaryBoxX, currentY);
-        doc.text(`${curSym} ${Number(quotation.tax_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 320 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
+        doc.text(`${curSym} ${Number(quotation.tax_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 170 : 110), currentY, { width: summaryBoxW > 300 ? 170 : 155, align: 'right' });
         currentY += 14;
       }
     }
 
     doc.rect(summaryBoxX - 5, currentY, summaryBoxW + 5, 20).fill('#f1f5f9');
     doc.font('Helvetica-Bold').fontSize(9.5).fillColor(accentColor).text('Grand Total:', summaryBoxX, currentY + 5);
-    doc.text(`${curSym} ${Number(quotation.total_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? 310 : 100), currentY + 5, { width: summaryBoxW > 300 ? 180 : 165, align: 'right' });
+    doc.text(`${curSym} ${Number(quotation.total_amount || 0).toFixed(2)}`, summaryBoxX + (summaryBoxW > 300 ? summaryBoxW - 180 : 100), currentY + 5, { width: summaryBoxW > 300 ? 180 : 165, align: 'right' });
     currentY += 30;
   };
 
@@ -801,34 +1090,61 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     if (!slabs || slabs.length === 0) return;
 
     const estimatedSlabHeight = 35 + (slabs.length * 16);
-    if (currentY + estimatedSlabHeight > 740) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(estimatedSlabHeight);
 
     const heading = title || 'Payment Schedule & Milestones:';
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(heading, 50, currentY);
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(heading, leftMarginPt, currentY);
     currentY += 10;
 
-    doc.rect(50, currentY, 500, 16).fill(accentColor);
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.5)
-      .text('#', 55, currentY + 4, { width: 20 })
-      .text('Milestone / Slab Name', 78, currentY + 4, { width: 135 })
-      .text('Description / Trigger Stage', 218, currentY + 4, { width: 165 })
-      .text('Percentage', 388, currentY + 4, { width: 60, align: 'right' })
-      .text(`Amount (${curSym})`, 452, currentY + 4, { width: 92, align: 'right' });
+    doc.rect(leftMarginPt, currentY, printableWidthPt, 16).fill(accentColor);
+    const colX = leftMarginPt;
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7)
+      .text('#', colX + 4, currentY + 4, { width: 16 })
+      .text('Milestone / Slab Name', colX + 22, currentY + 4, { width: printableWidthPt * 0.22 })
+      .text('Description / Trigger Stage', colX + 24 + printableWidthPt * 0.22, currentY + 4, { width: printableWidthPt * 0.26 })
+      .text('% Share', colX + printableWidthPt * 0.54, currentY + 4, { width: printableWidthPt * 0.08, align: 'right' })
+      .text(`Main Amount`, colX + printableWidthPt * 0.64, currentY + 4, { width: printableWidthPt * 0.12, align: 'right' })
+      .text(`Tax / Disc`, colX + printableWidthPt * 0.78, currentY + 4, { width: printableWidthPt * 0.10, align: 'right' })
+      .text(`Total (${curSym})`, colX + printableWidthPt * 0.90, currentY + 4, { width: printableWidthPt * 0.10, align: 'right' });
     currentY += 18;
 
     let sIdx = 1;
     for (const s of slabs) {
-      if (currentY > 740) { doc.addPage(); currentY = 45; }
-      if (sIdx % 2 === 0) { doc.rect(50, currentY - 2, 500, 14).fill('#f8fafc'); }
-      doc.fillColor('#334155').font('Helvetica').fontSize(7.5);
-      doc.text(String(sIdx++), 55, currentY, { width: 20 });
-      doc.font('Helvetica-Bold').fillColor('#1e293b').text(s.slab_name || 'Milestone', 78, currentY, { width: 135, ellipsis: true });
-      doc.font('Helvetica').fillColor('#475569').text(s.description || s.milestone_name || 'Upon completion of stage', 218, currentY, { width: 165, ellipsis: true });
-      doc.text(s.percentage != null ? `${Number(s.percentage).toFixed(1)}%` : '-', 388, currentY, { width: 60, align: 'right' });
-      doc.font('Helvetica-Bold').fillColor('#0f172a').text(Number(s.calculated_amount || s.fixed_amount || 0).toFixed(2), 452, currentY, { width: 92, align: 'right' });
+      if (currentY + 16 > maxContentY) {
+        doc.addPage();
+        currentY = topMarginPt;
+      }
+      if (sIdx % 2 === 0) { doc.rect(leftMarginPt, currentY - 2, printableWidthPt, 14).fill('#f8fafc'); }
+
+      const pct = s.percentage != null ? Number(s.percentage) : 0;
+      const subtotalVal = Number(quotation.subtotal_amount || 0);
+      const grandTotalVal = Number(quotation.total_amount || 0);
+
+      const mainAmt = s.base_amount != null
+        ? Number(s.base_amount)
+        : (pct > 0 && subtotalVal > 0 ? (subtotalVal * pct) / 100 : Number(s.fixed_amount || s.calculated_amount || 0));
+
+      let totalAmt = Number(s.calculated_amount || s.fixed_amount || 0);
+      if (totalAmt <= 0 && pct > 0 && grandTotalVal > 0) {
+        totalAmt = (grandTotalVal * pct) / 100;
+      } else if (totalAmt <= 0 && mainAmt > 0) {
+        totalAmt = mainAmt;
+      }
+
+      const taxDiscAmt = totalAmt - mainAmt;
+
+      doc.fillColor('#334155').font('Helvetica').fontSize(7.2);
+      doc.text(String(sIdx++), colX + 4, currentY, { width: 16 });
+      doc.font('Helvetica-Bold').fillColor('#1e293b').text(s.slab_name || 'Milestone', colX + 22, currentY, { width: printableWidthPt * 0.22, ellipsis: true });
+      doc.font('Helvetica').fillColor('#475569').text(s.description || s.milestone_name || 'Upon completion of stage', colX + 24 + printableWidthPt * 0.22, currentY, { width: printableWidthPt * 0.26, ellipsis: true });
+      doc.text(pct > 0 ? `${pct.toFixed(1)}%` : '-', colX + printableWidthPt * 0.54, currentY, { width: printableWidthPt * 0.08, align: 'right' });
+      doc.font('Helvetica').fillColor('#0f172a').text(mainAmt.toFixed(2), colX + printableWidthPt * 0.64, currentY, { width: printableWidthPt * 0.12, align: 'right' });
+      doc.font('Helvetica').fillColor(taxDiscAmt > 0 ? '#059669' : (taxDiscAmt < 0 ? '#dc2626' : '#64748b'))
+        .text(`${taxDiscAmt > 0 ? '+' : ''}${taxDiscAmt.toFixed(2)}`, colX + printableWidthPt * 0.78, currentY, { width: printableWidthPt * 0.10, align: 'right' });
+      doc.font('Helvetica-Bold').fillColor('#0f172a').text(totalAmt.toFixed(2), colX + printableWidthPt * 0.90, currentY, { width: printableWidthPt * 0.10, align: 'right' });
       currentY += 15;
     }
-    doc.moveTo(50, currentY).lineTo(550, currentY).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
+    doc.moveTo(leftMarginPt, currentY).lineTo(leftMarginPt + printableWidthPt, currentY).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
     currentY += 14;
   };
 
@@ -837,40 +1153,43 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     const hasTerms = snapshots.length > 0 || quotation.terms_conditions;
     if (!hasTerms) return;
 
-    if (currentY + 40 > 740) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(40);
     const heading = title || 'Terms & Conditions:';
-    doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text(heading, 50, currentY);
+    doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text(heading, leftMarginPt, currentY);
     currentY += 10;
 
     for (const s of snapshots) {
-      if (currentY > 740) { doc.addPage(); currentY = 45; }
-      doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#334155').text(`• ${s.title}: `, 50, currentY, { continued: true });
-      doc.font('Helvetica').fillColor('#475569').text(s.description || '', { width: 480 });
+      if (currentY + 14 > maxContentY) {
+        doc.addPage();
+        currentY = topMarginPt;
+      }
+      doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#334155').text(`• ${s.title}: `, leftMarginPt, currentY, { continued: true });
+      doc.font('Helvetica').fillColor('#475569').text(s.description || '', { width: printableWidthPt - 20 });
       currentY += 11;
     }
 
     if (quotation.terms_conditions && snapshots.length === 0) {
-      doc.fontSize(7.5).font('Helvetica').fillColor('#475569').text(quotation.terms_conditions, 50, currentY, { width: 480 });
+      doc.fontSize(7.5).font('Helvetica').fillColor('#475569').text(quotation.terms_conditions, leftMarginPt, currentY, { width: printableWidthPt });
       currentY += 14;
     }
     currentY += 6;
   };
 
   const renderBankDetails = (title?: string, styles?: any) => {
-    if (currentY + 60 > 720) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(60);
     const heading = title || 'Bank Account & Remittance Details:';
-    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(accentColor).text(heading, 50, currentY);
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor(accentColor).text(heading, leftMarginPt, currentY);
     currentY += 12;
 
     const bInfo = pageSettings.bankInfo || {};
     const alignment = styles?.divAlignment || 'left';
-    let boxX = 50;
-    let boxW = 280;
+    let boxW = Math.min(280, printableWidthPt);
+    let boxX = leftMarginPt;
     if (alignment === 'right') {
-      boxX = 270;
+      boxX = leftMarginPt + printableWidthPt - boxW;
     } else if (alignment === 'center' || styles?.widthMode === 'full') {
-      boxX = 50;
-      boxW = 500;
+      boxX = leftMarginPt;
+      boxW = printableWidthPt;
     }
 
     doc.rect(boxX, currentY, boxW, 50).fillAndStroke('#f8fafc', '#e2e8f0');
@@ -883,48 +1202,48 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
   };
 
   const renderSignatures = (styles?: any) => {
-    if (currentY > 710) { doc.addPage(); currentY = 45; }
-    const sigY = Math.max(currentY + 20, 715);
+    ensurePageSpace(60);
+    const sigY = Math.min(Math.max(currentY + 25, 680), maxContentY - 10);
     const arrangement = styles?.divArrangement || 'left_right';
+    const sigColW = Math.min(160, printableWidthPt * 0.38);
 
     if (arrangement === 'right_left') {
-      doc.moveTo(50, sigY).lineTo(200, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
-      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', 50, sigY + 5, { width: 150, align: 'center' });
+      doc.moveTo(leftMarginPt, sigY).lineTo(leftMarginPt + sigColW, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
+      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', leftMarginPt, sigY + 5, { width: sigColW, align: 'center' });
 
-      doc.moveTo(380, sigY).lineTo(530, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
-      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Client Acceptance Signature', 380, sigY + 5, { width: 150, align: 'center' });
+      doc.moveTo(leftMarginPt + printableWidthPt - sigColW, sigY).lineTo(leftMarginPt + printableWidthPt, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
+      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Client Acceptance Signature', leftMarginPt + printableWidthPt - sigColW, sigY + 5, { width: sigColW, align: 'center' });
     } else {
-      doc.moveTo(50, sigY).lineTo(200, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
-      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Client Acceptance Signature', 50, sigY + 5, { width: 150, align: 'center' });
+      doc.moveTo(leftMarginPt, sigY).lineTo(leftMarginPt + sigColW, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
+      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Client Acceptance Signature', leftMarginPt, sigY + 5, { width: sigColW, align: 'center' });
 
-      doc.moveTo(380, sigY).lineTo(530, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
-      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', 380, sigY + 5, { width: 150, align: 'center' });
+      doc.moveTo(leftMarginPt + printableWidthPt - sigColW, sigY).lineTo(leftMarginPt + printableWidthPt, sigY).strokeColor('#94a3b8').lineWidth(0.8).stroke();
+      doc.fontSize(8).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', leftMarginPt + printableWidthPt - sigColW, sigY + 5, { width: sigColW, align: 'center' });
     }
     currentY = sigY + 25;
   };
 
   const renderCustomText = (text: string, title?: string) => {
     if (!text || !text.trim()) return;
-    if (currentY + 30 > 740) { doc.addPage(); currentY = 45; }
+    ensurePageSpace(30);
     if (title) {
-      doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text(title, 50, currentY);
+      doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text(title, leftMarginPt, currentY);
       currentY += 10;
     }
-    doc.fontSize(7.8).font('Helvetica').fillColor('#334155').text(text, 50, currentY, { width: 500 });
+    doc.fontSize(7.8).font('Helvetica').fillColor('#334155').text(text, leftMarginPt, currentY, { width: printableWidthPt });
     currentY += 14;
   };
 
   // Dispatch Sections Execution
   if (Array.isArray(sectionsConfig) && sectionsConfig.length > 0) {
-    let lastRenderedPage = 1;
     for (const sec of sectionsConfig) {
       if (sec.visible === false) continue;
 
-      // Multi-Page Boundary: If section is assigned to next page, advance page cleanly
-      if (sec.page && sec.page > lastRenderedPage) {
+      // Only advance page if explicitly asked via page_break section
+      if (sec.type === 'page_break') {
         doc.addPage();
-        currentY = 45;
-        lastRenderedPage = sec.page;
+        currentY = topMarginPt;
+        continue;
       }
 
       switch (sec.type) {
@@ -957,10 +1276,6 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
         case 'introduction':
           renderCustomText(sec.content || sec.text || '', sec.title);
           break;
-        case 'page_break':
-          doc.addPage();
-          currentY = 45;
-          break;
         default:
           break;
       }
@@ -977,22 +1292,31 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
   }
 
   // ── Multi-Page Footer with Exact "Page X of Y" and confidentiality note ────
-  const range = doc.bufferedPageRange();
-  for (let i = range.start; i < range.start + range.count; i++) {
-    doc.switchToPage(i);
-    doc.moveTo(50, 765).lineTo(550, 765).strokeColor('#e2e8f0').lineWidth(0.5).stroke();
-    doc.fontSize(7.5).font('Helvetica').fillColor('#94a3b8').text(
-      footerNote,
-      50,
-      770,
-      { width: 350, ellipsis: true }
-    );
-    doc.fontSize(7.5).font('Helvetica').fillColor('#64748b').text(
-      `Page ${i + 1} of ${range.count}`,
-      400,
-      770,
-      { width: 150, align: 'right' }
-    );
+  if (isPreprintedLetterhead && !showFooter) {
+    // Under without_header_footer (pre-printed letterhead) without digital footer:
+    // Strictly preserve blank footer space for physical stationery paper.
+  } else {
+    const range = doc.bufferedPageRange();
+    const prevBottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0; // Prevent PDFKit from creating extra blank pages during footer write
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const footerY = 805;
+      doc.moveTo(leftMarginPt, footerY).lineTo(leftMarginPt + printableWidthPt, footerY).strokeColor('#e2e8f0').lineWidth(0.5).stroke();
+      doc.fontSize(7.5).font('Helvetica').fillColor('#94a3b8').text(
+        footerNote,
+        leftMarginPt,
+        footerY + 7,
+        { width: printableWidthPt - 160, ellipsis: true }
+      );
+      doc.fontSize(7.5).font('Helvetica').fillColor('#64748b').text(
+        `Page ${i + 1} of ${range.count}`,
+        leftMarginPt + printableWidthPt - 150,
+        footerY + 7,
+        { width: 150, align: 'right' }
+      );
+    }
+    doc.page.margins.bottom = prevBottom;
   }
 };
 
@@ -1686,8 +2010,15 @@ export const generateSiteSurveyPDFBuffer = async (survey: any): Promise<Buffer> 
 export const generatePhotographicReportPDFBuffer = generateSiteSurveyPDFBuffer;
 
 export const generatePhotographicReportPDF = (survey: any, res: Response) => {
+  let tpl: any = survey.template_snapshot || {};
+  if (typeof tpl === 'string') {
+    try { tpl = JSON.parse(tpl); } catch { tpl = {}; }
+  }
+  const pageSize = tpl.page_size === 'Letter' ? 'LETTER' : 'A4';
+  const orientation = tpl.orientation === 'landscape' ? 'landscape' : 'portrait';
   const doc = new PDFDocument({
-    size: 'A4',
+    size: pageSize,
+    layout: orientation,
     margins: { top: 25, bottom: 25, left: 25, right: 25 },
     bufferPages: true,
   });
@@ -1702,11 +2033,24 @@ export const generatePhotographicReportPDF = (survey: any, res: Response) => {
 };
 
 export function renderPhotographicReport(doc: any, survey: any) {
-  const pageWidth = 595.28;
-  const pageHeight = 841.89;
+  let tpl: any = survey.template_snapshot || {};
+  if (typeof tpl === 'string') {
+    try { tpl = JSON.parse(tpl); } catch { tpl = {}; }
+  }
+  const tplPrimary = tpl.primary_color || '#0f172a';
+  const tplHeaderBg = tpl.header_bg || tplPrimary;
+  const tplAccent = tpl.accent_color || '#e2e8f0';
+  const tplBorder = tpl.border_color || '#0f172a';
+  const tplText = tpl.text_color || '#0f172a';
+  const tplStyle = tpl.design_style || 'corporate';
+  const tplHeaderCfg = tpl.header_config || {};
+  const reportTitle = tplHeaderCfg.report_title || 'PHOTOGRAPHIC REPORT';
+
+  const pageWidth = doc.page?.width || 595.28;
+  const pageHeight = doc.page?.height || 841.89;
   const margin = 25;
-  const frameWidth = pageWidth - margin * 2;   // 545.28 pt
-  const frameHeight = pageHeight - margin * 2; // 791.89 pt
+  const frameWidth = pageWidth - margin * 2;
+  const frameHeight = pageHeight - margin * 2;
   const footerHeight = 45;
 
   const formatDateStr = (rawDate: any): string => {
@@ -1756,16 +2100,24 @@ export function renderPhotographicReport(doc: any, survey: any) {
   // PAGE 1: COVER PAGE
   // ═════════════════════════════════════════════════════════════════════════════
   // Outer Border Frame
-  doc.rect(margin, margin, frameWidth, frameHeight).strokeColor('#0f172a').lineWidth(1).stroke();
+  doc.rect(margin, margin, frameWidth, frameHeight).strokeColor(tplBorder).lineWidth(tplStyle === 'minimal' ? 0.5 : 1).stroke();
 
   // Top Title Bar
-  doc
-    .fillColor('#0f172a')
-    .font('Helvetica-Bold')
-    .fontSize(16)
-    .text('PHOTOGRAPHIC REPORT', margin, margin + 14, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
-
-  doc.rect(margin, margin + 36, frameWidth, 0.75).fill('#0f172a');
+  if (tplStyle !== 'minimal' && tplStyle !== 'image_based') {
+    doc.rect(margin, margin, frameWidth, 38).fill(tplHeaderBg);
+    doc
+      .fillColor('#ffffff')
+      .font('Helvetica-Bold')
+      .fontSize(15)
+      .text(reportTitle, margin, margin + 12, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
+  } else {
+    doc
+      .fillColor(tplText)
+      .font('Helvetica-Bold')
+      .fontSize(16)
+      .text(reportTitle, margin, margin + 14, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
+    doc.rect(margin, margin + 36, frameWidth, 0.75).fill(tplBorder);
+  }
 
   // Metadata Table Box
   const metaY = margin + 44;
@@ -1784,11 +2136,11 @@ export function renderPhotographicReport(doc: any, survey: any) {
   doc.text(`: ${pFrom}    To    ${pTo}`, margin + 140, metaY + metaLineH * 2);
   doc.text(`: ${survey.report_number || survey.survey_code || 'PL1348PR55'}`, margin + 140, metaY + metaLineH * 3);
 
-  // Gray Sub-Header Bar
+  // Sub-Header Bar
   const subBarY = metaY + metaLineH * 4 + 8;
-  doc.rect(margin, subBarY, frameWidth, 24).fill('#e2e8f0');
+  doc.rect(margin, subBarY, frameWidth, 24).fill(tplAccent);
   doc
-    .fillColor('#0f172a')
+    .fillColor(tplText)
     .font('Helvetica-Bold')
     .fontSize(13)
     .text(survey.project_name || '24 Wallstreet', margin, subBarY + 6, { width: frameWidth, align: 'center' });
@@ -1986,23 +2338,6 @@ export const generateDemandNotePDFBuffer = async (demand: any): Promise<Buffer> 
 
     renderDemandNoteContent(doc, demand);
 
-    // If survey is attached/linked, append Photographic Survey pages
-    if (demand.survey_id) {
-      try {
-        const { SiteSurveyRepository } = await import('../repositories/siteSurvey.repository');
-        const survey = await SiteSurveyRepository.getById(Number(demand.survey_id));
-        if (survey) {
-          doc.addPage({
-            size: 'A4',
-            margins: { top: 25, bottom: 25, left: 25, right: 25 },
-          });
-          renderPhotographicReport(doc, survey);
-        }
-      } catch (err) {
-        console.error('Error appending site survey to demand buffer:', err);
-      }
-    }
-
     doc.end();
   });
 };
@@ -2021,31 +2356,65 @@ export const generateDemandNotePDF = async (demand: any, res: Response) => {
 
   renderDemandNoteContent(doc, demand);
 
-  // If survey is attached/linked, append Photographic Survey pages
-  if (demand.survey_id) {
-    try {
-      const { SiteSurveyRepository } = await import('../repositories/siteSurvey.repository');
-      const survey = await SiteSurveyRepository.getById(Number(demand.survey_id));
-      if (survey) {
-        doc.addPage({
-          size: 'A4',
-          margins: { top: 25, bottom: 25, left: 25, right: 25 },
-        });
-        renderPhotographicReport(doc, survey);
-      }
-    } catch (err) {
-      console.error('Error appending site survey pages to demand PDF:', err);
-    }
+  doc.end();
+};
+
+export const generateInvoiceOnlyPDF = async (invoice: InvoiceRow, res: Response) => {
+  const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Invoice-${invoice.invoice_number}.pdf"`);
+  doc.pipe(res);
+
+  renderInvoiceContent(doc, invoice);
+  doc.end();
+};
+
+export const generateInvoiceWithSurveyPDF = async (invoice: InvoiceRow, survey: any, res: Response) => {
+  const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
+
+  const filename = `Invoice-${invoice.invoice_number}-Survey.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  doc.pipe(res);
+
+  renderInvoiceContent(doc, invoice);
+
+  if (survey) {
+    doc.addPage({
+      size: 'A4',
+      margins: { top: 25, bottom: 25, left: 25, right: 25 },
+    });
+    renderPhotographicReport(doc, survey);
   }
 
   doc.end();
 };
 
 export function renderDemandNoteContent(doc: any, demand: any) {
+  let templateConfig: any = demand.template_snapshot || demand.templateConfig || demand.template || null;
+  if (typeof templateConfig === 'string') {
+    try { templateConfig = JSON.parse(templateConfig); } catch (e) { templateConfig = null; }
+  }
+  const primaryColor = templateConfig?.primary_color || '#1e3a8a';
+  const secondaryColor = templateConfig?.secondary_color || '#3b82f6';
+  const accentColor = templateConfig?.accent_color || '#eff6ff';
+  const headerBg = templateConfig?.header_bg || primaryColor;
+  const tableHeaderBg = templateConfig?.table_header_bg || primaryColor;
+  const highlightColor = templateConfig?.highlight_color || accentColor;
+  const textColor = templateConfig?.text_color || '#0f172a';
+  const borderColor = templateConfig?.border_color || '#cbd5e1';
+  const designStyle = templateConfig?.design_style || 'classic';
+  const headerCfg = templateConfig?.header_config || {};
+  const showHeader = headerCfg.show_header !== false;
+  const topMarginMm = Number(headerCfg.letterhead_top_margin_mm || 35);
+  const topMarginPt = topMarginMm * 2.83465;
+
   const pageWidth = 595.28;
   const leftX = 35;
   const contentWidth = 525.28;
-  const curSymbol = demand.currency_symbol || 'Rs.';
+  const curCode = (demand.currency_code || (demand.currency_symbol === 'AED' ? 'AED' : (demand.currency_id === 1 ? 'AED' : 'INR'))).trim().toUpperCase();
+  const curSymbol = demand.currency_symbol || (curCode === 'AED' ? 'AED' : '₹');
 
   const formatCurr = (val: any): string => {
     const n = Number(val) || 0;
@@ -2062,45 +2431,65 @@ export function renderDemandNoteContent(doc: any, demand: any) {
     }
   };
 
+  const startY = showHeader ? 30 : Math.max(30, topMarginPt);
+
   // 1. Top Decorative Brand Bar
-  doc.rect(leftX, 30, contentWidth, 6).fill('#1e3a8a');
+  if (showHeader) {
+    doc.rect(leftX, startY, contentWidth, 6).fill(primaryColor);
+  }
 
-  // Title
+  // Title & Metadata (Right Column - bounded so it NEVER overlaps company info)
   const isReceiptDemand = demand.demand_type === 'receipt_demand';
-  const docTitle = isReceiptDemand ? 'PAYMENT DEMAND NOTE / RECEIPT' : 'DISCIPLINE WORK DEMAND NOTE';
-  
-  doc
-    .fontSize(16)
-    .font('Helvetica-Bold')
-    .fillColor('#1e3a8a')
-    .text(docTitle, leftX, 45, { align: 'right' });
+  const hasSurvey = Boolean(demand.survey_id || demand.survey_code || demand.report_number);
+  const docTitle = isReceiptDemand
+    ? 'PAYMENT DEMAND NOTE / RECEIPT'
+    : 'DISCIPLINE WORK DEMAND NOTE';
+
+  const rightColX = leftX + 260;
+  const rightColWidth = contentWidth - 260;
 
   doc
-    .fontSize(8.5)
+    .fontSize(11)
+    .font('Helvetica-Bold')
+    .fillColor(primaryColor)
+    .text(docTitle, rightColX, startY + 12, { width: rightColWidth, align: 'right' });
+
+  const titleBottomY = doc.y;
+  const metaStartY = Math.max(startY + 40, titleBottomY + 4);
+
+  doc
+    .fontSize(8)
     .font('Helvetica')
     .fillColor('#64748b')
-    .text(`Demand No: ${demand.demand_number || 'N/A'}`, leftX, 65, { align: 'right' })
-    .text(`Date: ${formatDate(demand.created_at)}`, leftX, 77, { align: 'right' })
-    .text(`Status: ${(demand.status || 'draft').toUpperCase()}`, leftX, 89, { align: 'right' });
+    .text(`Demand No: ${demand.demand_number || 'N/A'}`, rightColX, metaStartY, { width: rightColWidth, align: 'right' })
+    .text(`Date: ${formatDate(demand.created_at)}`, rightColX, metaStartY + 12, { width: rightColWidth, align: 'right' })
+    .text(`Status: ${(demand.status || 'draft').toUpperCase()}`, rightColX, metaStartY + 24, { width: rightColWidth, align: 'right' });
 
-  // Company Information (Left)
-  const compName = 'PMS Engineering & Infrastructure Ltd.';
-  const compAddr = 'Corporate Towers, 24 Wallstreet Commercial Hub, Pune - 411014';
-  const compGst = 'GSTIN: 27AABCP1234F1Z9 | PAN: AABCP1234F';
+  // Company Information (Left Column - bounded)
+  const isAed = curCode === 'AED';
+  const compName = headerCfg.company_name || (isAed ? 'PMS Engineering & Contracting LLC' : 'PMS Engineering & Infrastructure Ltd.');
+  const compAddr = headerCfg.address || (isAed
+    ? 'Level 14, Business Bay Tower, P.O. Box 48512, Dubai, UAE'
+    : 'Corporate Towers, 24 Wallstreet Commercial Hub, Pune - 411014');
+  const compGst = isAed
+    ? `${headerCfg.tax_id_label || 'TRN'}: ${headerCfg.tax_id_value || '100234567800003'}`
+    : `${headerCfg.tax_id_label || 'GSTIN'}: ${headerCfg.tax_id_value || '27AABCP1234F1Z9'}`;
 
-  doc
-    .fillColor('#0f172a')
-    .fontSize(12)
-    .font('Helvetica-Bold')
-    .text(compName, leftX, 45, { width: 320 })
-    .fontSize(8.5)
-    .font('Helvetica')
-    .fillColor('#475569')
-    .text(compAddr, leftX, 61, { width: 320 })
-    .text(compGst, leftX, 74, { width: 320 })
-    .text(`Email: billing@pmserp.com | Phone: +91 20 4455 6677`, leftX, 87, { width: 320 });
+  if (showHeader) {
+    doc
+      .fillColor('#0f172a')
+      .fontSize(11)
+      .font('Helvetica-Bold')
+      .text(compName, leftX, startY + 12, { width: 250 })
+      .fontSize(8)
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(compAddr, leftX, startY + 28, { width: 250 })
+      .text(compGst, leftX, startY + 41, { width: 250 })
+      .text(`Email: ${headerCfg.email || 'billing@pmserp.com'} | Phone: ${headerCfg.contact || (isAed ? '+971 4 234 5678' : '+91 20 4455 6677')}`, leftX, startY + 54, { width: 250 });
+  }
 
-  doc.rect(leftX, 105, contentWidth, 0.5).fill('#cbd5e1');
+  doc.rect(leftX, metaStartY + 40, contentWidth, 0.5).fill('#cbd5e1');
 
   // 2. Project & Customer Box
   const boxY = 115;
@@ -2112,7 +2501,7 @@ export function renderDemandNoteContent(doc: any, demand: any) {
   doc.font('Helvetica-Bold').fillColor('#0f172a').fontSize(9.5).text(demand.customer_name || 'Client Name', leftX + 10, boxY + 22, { width: 240 });
   doc.font('Helvetica').fillColor('#475569').fontSize(8).text(demand.customer_address || 'Customer Site Address', leftX + 10, boxY + 36, { width: 240 });
   if (demand.customer_gstin) {
-    doc.text(`GSTIN: ${demand.customer_gstin}`, leftX + 10, boxY + 49);
+    doc.text(`${isAed ? 'TRN' : 'GSTIN'}: ${demand.customer_gstin}`, leftX + 10, boxY + 49);
   }
 
   // Column 2: Project & Quotation
@@ -2126,6 +2515,9 @@ export function renderDemandNoteContent(doc: any, demand: any) {
   }
   if (demand.survey_code || demand.report_number) {
     doc.font('Helvetica-Bold').fillColor('#1e40af').text(`Survey: ${demand.survey_code || 'SRV'} (Report #${demand.report_number || 'PLN-03-F04'})`, col2X, boxY + (demand.discipline_name ? 52 : 42));
+    doc.font('Helvetica').fillColor('#475569');
+  } else {
+    doc.font('Helvetica-Bold').fillColor('#059669').text(`Scope Verification: Direct Completed Work (Without Survey)`, col2X, boxY + (demand.discipline_name ? 52 : 42));
     doc.font('Helvetica').fillColor('#475569');
   }
 
@@ -2155,8 +2547,8 @@ export function renderDemandNoteContent(doc: any, demand: any) {
 
   curY += 58;
 
-  // 4. If Option 1 (or unit details present): Commercial Breakdown Table (24 Wallstreet Format)
-  if (isReceiptDemand || demand.unit_number || demand.basic_value > 0) {
+  // 4. If Option 1 (Real Estate Unit Details): Only for receipt_demand with unit_number
+  if (isReceiptDemand && demand.unit_number) {
     doc.rect(leftX, curY, contentWidth, 20).fill('#2563eb');
     doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#ffffff').text(demand.project_name || 'Unit Commercial Breakdown', leftX + 10, curY + 5);
 
@@ -2165,11 +2557,11 @@ export function renderDemandNoteContent(doc: any, demand: any) {
     const rowH = 16;
     const drawRow = (label: string, val: string, isHeader = false, isHighlight = false, isGrand = false) => {
       if (isGrand) {
-        doc.rect(leftX, curY, contentWidth, rowH + 2).fill('#1e3a8a');
+        doc.rect(leftX, curY, contentWidth, rowH + 2).fill(primaryColor);
         doc.font('Helvetica-Bold').fontSize(9).fillColor('#ffffff');
       } else if (isHighlight) {
         doc.rect(leftX, curY, contentWidth, rowH).fill('#dbeafe');
-        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e3a8a');
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor(primaryColor);
       } else if (isHeader) {
         doc.rect(leftX, curY, contentWidth, rowH).fill('#f8fafc');
         doc.font('Helvetica').fontSize(8).fillColor('#475569');
@@ -2193,14 +2585,14 @@ export function renderDemandNoteContent(doc: any, demand: any) {
     drawRow('Agreement Value (AV Including Infra & Other Charges)', formatCurr(demand.agreement_value), false, true);
     drawRow('Stamp Duty', formatCurr(demand.stamp_duty));
     drawRow('Registration Charges', formatCurr(demand.registration_fee));
-    drawRow('GST', formatCurr(demand.gst_tax_amount));
+    drawRow('GST / Tax', formatCurr(demand.gst_tax_amount || demand.total_tax_amount));
     drawRow('Total Tax Amount', formatCurr(demand.total_tax_amount), false, true);
     drawRow('GRAND TOTAL VALUE', formatCurr(demand.grand_total), false, false, true);
 
     curY += 8;
   }
 
-  // 5. If Option 2 (Demanded Items Table)
+  // 5. Completed Work Items Table (for discipline / completed tasks demands)
   if (demand.items && demand.items.length > 0) {
     doc.rect(leftX, curY, contentWidth, 18).fill('#1e293b');
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#ffffff');
@@ -2215,7 +2607,7 @@ export function renderDemandNoteContent(doc: any, demand: any) {
 
     let idx = 1;
     for (const itm of demand.items) {
-      if (curY > 700) {
+      if (curY > 640) {
         doc.addPage();
         curY = 40;
       }
@@ -2238,35 +2630,96 @@ export function renderDemandNoteContent(doc: any, demand: any) {
 
       curY += itemRowH;
     }
-    curY += 8;
+    curY += 6;
   }
 
-  // 6. Remarks / Description
+  // 6. Professional Financial & Costing Breakdown (Subtotal, Discount, Tax, Grand Total)
+  if (!isReceiptDemand || !demand.unit_number) {
+    if (curY > 620) { doc.addPage(); curY = 40; }
+
+    const summaryW = 260;
+    const summaryX = leftX + contentWidth - summaryW;
+    const lineH = 16;
+
+    const drawSummaryRow = (label: string, value: string, isBold = false, isHighlight = false, isGrand = false) => {
+      if (isGrand) {
+        doc.rect(summaryX, curY, summaryW, lineH + 2).fill(primaryColor);
+        doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#ffffff');
+      } else if (isHighlight) {
+        doc.rect(summaryX, curY, summaryW, lineH).fill('#eff6ff');
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#1e40af');
+      } else {
+        doc.rect(summaryX, curY, summaryW, lineH).fill('#ffffff');
+        doc.font(isBold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8).fillColor('#1e293b');
+      }
+      doc.rect(summaryX, curY, summaryW, lineH).strokeColor('#e2e8f0').lineWidth(0.5).stroke();
+      doc.text(label, summaryX + 8, curY + 4, { width: 140 });
+      doc.text(value, summaryX + 150, curY + 4, { width: summaryW - 158, align: 'right' });
+      curY += isGrand ? lineH + 2 : lineH;
+    };
+
+    const basicSubtotal = Number(demand.basic_value) || 0;
+    const discountAmt = Number(demand.discount_amount) || 0;
+    const discountPct = Number(demand.discount_percentage) || 0;
+    const taxableAmt = Number(demand.taxable_amount) || Math.max(0, basicSubtotal - discountAmt);
+    const taxName = demand.tax_name || (isAed ? 'UAE VAT 5%' : 'Applicable Tax');
+    const taxRate = Number(demand.tax_percentage) || (isAed ? 5.0 : 0);
+    const taxAmt = Number(demand.total_tax_amount || demand.foreign_tax_amount || demand.gst_tax_amount) || 0;
+    const grandTot = Number(demand.grand_total) || (taxableAmt + taxAmt);
+    const prevPaid = Number(demand.previously_paid_amount) || 0;
+    const nowPay = Number(demand.now_pay_amount) || Math.max(0, grandTot - prevPaid);
+
+    drawSummaryRow('Completed Scope Subtotal:', formatCurr(basicSubtotal), true);
+    if (discountAmt > 0) {
+      drawSummaryRow(`Less: Discount (${discountPct}%):`, `- ${formatCurr(discountAmt)}`, false, false);
+      drawSummaryRow('Taxable Subtotal:', formatCurr(taxableAmt), true);
+    }
+    drawSummaryRow(`Add: ${taxName} (${taxRate}%):`, `+ ${formatCurr(taxAmt)}`, false, false);
+    drawSummaryRow('GRAND TOTAL DEMAND:', formatCurr(grandTot), false, false, true);
+    if (prevPaid > 0) {
+      drawSummaryRow('Less: Previously Paid:', `- ${formatCurr(prevPaid)}`);
+    }
+    drawSummaryRow('NOW PAYABLE AMOUNT (DUE):', formatCurr(nowPay), true, true);
+
+    curY += 8;
+
+    // Amount in words
+    const wordsStr = numberToWords(nowPay || grandTot, curCode);
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#475569').text('AMOUNT IN WORDS:', leftX, curY - (lineH * (discountAmt > 0 ? 5 : 4)) - 10);
+    doc.font('Helvetica-Oblique').fontSize(8).fillColor('#1e40af').text(wordsStr, leftX, curY - (lineH * (discountAmt > 0 ? 5 : 4)) + 2, { width: leftX + contentWidth - summaryW - 50 });
+  }
+
+  // 7. Remarks / Description
   if (demand.remarks || demand.work_description) {
-    if (curY > 710) { doc.addPage(); curY = 40; }
+    if (curY > 690) { doc.addPage(); curY = 40; }
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('REMARKS / OBSERVATIONS:', leftX, curY);
     doc.font('Helvetica').fontSize(8).fillColor('#334155').text(demand.remarks || demand.work_description || '', leftX, curY + 12, { width: contentWidth });
     curY += 28;
   }
 
-  // 7. Bank Details & Remittance Advice
-  if (curY > 690) { doc.addPage(); curY = 40; }
+  // 8. Bank Details & Remittance Advice
+  if (curY > 680) { doc.addPage(); curY = 40; }
   const bankBoxY = curY;
   doc.rect(leftX, bankBoxY, contentWidth, 42).fill('#f1f5f9');
   doc.rect(leftX, bankBoxY, contentWidth, 42).strokeColor('#cbd5e1').lineWidth(0.5).stroke();
 
   doc.font('Helvetica-Bold').fontSize(8).fillColor('#1e40af').text('BANK REMITTANCE DETAILS:', leftX + 8, bankBoxY + 6);
   doc.font('Helvetica').fontSize(8).fillColor('#334155');
-  doc.text('Account Name: PMS INFRASTRUCTURE PVT LTD', leftX + 8, bankBoxY + 18);
-  doc.text('Account No: 50200012345678 | IFSC: HDFC0001234 | Bank: HDFC Bank, Kharadi Branch, Pune', leftX + 8, bankBoxY + 28);
+  if (isAed) {
+    doc.text('Account Name: PMS ENGINEERING & CONTRACTING LLC', leftX + 8, bankBoxY + 18);
+    doc.text('IBAN: AE280330000012345678901 | SWIFT: CBDUAEAD | Bank: Commercial Bank of Dubai, Business Bay, Dubai', leftX + 8, bankBoxY + 28);
+  } else {
+    doc.text('Account Name: PMS INFRASTRUCTURE PVT LTD', leftX + 8, bankBoxY + 18);
+    doc.text('Account No: 50200012345678 | IFSC: HDFC0001234 | Bank: HDFC Bank, Kharadi Branch, Pune', leftX + 8, bankBoxY + 28);
+  }
 
-  // 8. Signatures Footer
+  // 9. Signatures Footer
   const sigY = bankBoxY + 50;
   if (sigY < 770) {
     doc.rect(leftX, sigY, contentWidth, 0.5).fill('#cbd5e1');
     doc.font('Helvetica').fontSize(7.5).fillColor('#64748b');
     doc.text(`Prepared By: ${demand.created_by_name || 'Project Planning Team'}`, leftX, sigY + 8);
-    doc.text(`Verified By: ${demand.verified_by_name || 'Site Survey Head'}`, leftX + 180, sigY + 8);
+    doc.text(`Verified By: ${demand.verified_by_name || (hasSurvey ? 'Site Survey Head' : 'Discipline Lead')}`, leftX + 180, sigY + 8);
     doc.text('Authorized Signatory: PMS Finance', leftX + 360, sigY + 8);
   }
 }

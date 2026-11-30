@@ -9,10 +9,11 @@ import { FormInput } from '../components/forms/FormInput';
 import { FormSelect } from '../components/forms/FormSelect';
 import { apiRequest, API_BASE_URL } from '../services/api';
 import { Invoice, BillingSchedule, MonthlyCompletedWork, Currency, Tax, Country, Project, Customer, InvoicePayment, SiteSurvey, Discipline, InvoiceItem } from '../types';
-import { Plus, FileText, RotateCcw, CheckCircle, CreditCard, DollarSign, Percent, Calendar, Download, RefreshCw, Eye, AlertCircle, ClipboardCheck, Trash2, Edit2, Power, Mail, Send } from 'lucide-react';
+import { Plus, FileText, RotateCcw, CheckCircle, CreditCard, DollarSign, Percent, Calendar, Download, RefreshCw, Eye, AlertCircle, ClipboardCheck, Trash2, Edit2, Power, Mail, Send, Sparkles, ArrowLeft } from 'lucide-react';
 import { SearchableSelect } from '../components/forms/SearchableSelect';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
+import { InvoiceLivePreviewModal } from '../components/invoices/InvoiceLivePreviewModal';
 
 export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = ({ projectId, hideHeader = false }) => {
   const { user } = useAuth();
@@ -102,6 +103,10 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   const [selectedSurveyIdForEmail, setSelectedSurveyIdForEmail] = useState<string>('');
   const [isSendingInvoiceEmail, setIsSendingInvoiceEmail] = useState(false);
 
+  // Invoice Template Selector State
+  const [invoiceTemplates, setInvoiceTemplates] = useState<any[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+
   // Form states
   const [invoiceForm, setInvoiceForm] = useState({
     customer_id: '',
@@ -122,6 +127,8 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     tax_amount: 0,
     total_amount: 0,
     invoice_type: 'combined' as 'combined' | 'labour' | 'material',
+    template_id: '',
+    invoice_number: '',
     items: [] as InvoiceItem[],
   });
 
@@ -178,18 +185,25 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   }, [activeTab, selectedProjectId]);
 
   const fetchMasters = async () => {
-    const [pRes, cRes, tRes, dRes, coRes] = await Promise.all([
+    const [pRes, cRes, tRes, dRes, coRes, tplRes] = await Promise.all([
       apiRequest<Project[]>('/projects'),
       apiRequest<Currency[]>('/invoices/currencies'),
       apiRequest<Tax[]>('/masters/taxes?all=true'),
       apiRequest<Discipline[]>('/masters/disciplines'),
       apiRequest<Country[]>('/masters/countries'),
+      apiRequest<any[]>('/invoice-templates?is_active=true'),
     ]);
     if (pRes.success && pRes.data) setProjects(pRes.data);
     if (cRes.success && cRes.data) setCurrencies(cRes.data);
     if (tRes.success && tRes.data) setTaxes(tRes.data);
     if (dRes.success && dRes.data) setDisciplines(dRes.data);
     if (coRes.success && coRes.data) setCountries(coRes.data);
+    if (tplRes.success && tplRes.data) setInvoiceTemplates(tplRes.data);
+  };
+
+  const handleAddInvoiceItem = () => {
+    const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
+    updateInvoiceItems(newItems);
   };
 
   const fetchInvoices = async () => {
@@ -431,6 +445,8 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       tax_amount: taxAmt,
       total_amount: subtotal + taxAmt,
       invoice_type: 'combined',
+      template_id: '',
+      invoice_number: '',
       items,
     });
 
@@ -1373,6 +1389,459 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     },
   ];
 
+  // ── FULL PAGE INVOICE GENERATOR VIEW ──
+  if (isInvoiceModalOpen) {
+    return (
+      <div style={{ padding: hideHeader ? '0.5rem 0' : '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <Button
+              variant="secondary"
+              onClick={() => setIsInvoiceModalOpen(false)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 0.85rem' }}
+            >
+              <ArrowLeft size={16} /> Back to Invoices
+            </Button>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Generate Monthly / Milestone Invoice
+              </h2>
+              <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                Configure invoice details, currency, applicable country taxes, and line items.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmitInvoice} className="glass-card" style={{ padding: '1.5rem' }}>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: '1rem',
+            background: 'var(--bg-primary)',
+            padding: '1.25rem',
+            borderRadius: '8px',
+            border: '1px solid var(--border-color)',
+            marginBottom: '1.25rem'
+          }}>
+            <SearchableSelect
+              label="Select Project *"
+              value={invoiceForm.project_id}
+              onChange={(val) => {
+                const pid = Number(val);
+                setInvoiceForm(prev => ({ ...prev, project_id: val, schedule_id: '' }));
+                if (pid) {
+                  openGenerateInvoiceModal(undefined, undefined, pid);
+                }
+              }}
+              options={projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` }))}
+              required
+            />
+            <SearchableSelect
+              label="Target Billing Schedule (Optional)"
+              value={invoiceForm.schedule_id}
+              onChange={(val) => {
+                const sch = schedules.find(s => String(s.schedule_id) === val);
+                if (sch) setSelectedSchedule(sch);
+                else setSelectedSchedule(null);
+                setInvoiceForm(prev => ({ ...prev, schedule_id: val }));
+              }}
+              options={[
+                { value: '', label: '-- Ad-hoc / Monthly Milestone (No Schedule) --' },
+                ...schedules
+                  .filter(s => String(s.project_id) === String(invoiceForm.project_id) && s.status !== 'invoiced' && s.status !== 'paid')
+                  .map((s) => ({
+                    value: String(s.schedule_id),
+                    label: `Schedule #${s.schedule_id} - ${s.billing_month ? s.billing_month.split('T')[0] : ''} (Expected: ${s.currency_symbol || '₹'}${Number(s.expected_amount).toLocaleString()})`
+                  }))
+              ]}
+            />
+            <FormInput
+              label="Invoice Number *"
+              value={invoiceForm.invoice_number}
+              onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })}
+              required
+            />
+            <FormInput
+              label="Invoice Date *"
+              type="date"
+              value={invoiceForm.invoice_date}
+              onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_date: e.target.value })}
+              required
+            />
+            <FormInput
+              label="Due Date *"
+              type="date"
+              value={invoiceForm.due_date}
+              onChange={(e) => setInvoiceForm({ ...invoiceForm, due_date: e.target.value })}
+              required
+            />
+            <SearchableSelect
+              label="Select Currency"
+              value={invoiceForm.currency_id}
+              onChange={(val) => setInvoiceForm({ ...invoiceForm, currency_id: val })}
+              options={currencies.map((c) => ({ value: String(c.currency_id), label: `${c.currency_code} (${c.symbol})` }))}
+              required
+            />
+            <SearchableSelect
+              label="Country Filter (Tax Scope)"
+              value={invoiceCountryId}
+              onChange={(val) => setInvoiceCountryId(val)}
+              options={[
+                { value: '', label: '-- All Countries / Automatic --' },
+                ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
+              ]}
+            />
+            <SearchableSelect
+              label="Select Tax Rule"
+              value={invoiceForm.tax_id}
+              onChange={(val) => handleRecalculateInvoiceTax(val, invoiceForm.items)}
+              options={[
+                { value: '', label: '-- No Tax (0%) --' },
+                ...(invoiceCountryId
+                  ? taxes.filter(t => !t.country_id || String(t.country_id) === String(invoiceCountryId))
+                  : taxes
+                ).map((t) => ({ value: String(t.tax_id), label: `${t.tax_name} (${t.tax_percentage}%) ${t.country_name ? `[${t.country_name}]` : ''}` })),
+              ]}
+            />
+            <SearchableSelect
+              label="Country Invoice Template"
+              value={String(invoiceForm.template_id || selectedTemplateId || '')}
+              onChange={(val) => {
+                setSelectedTemplateId(val);
+                setInvoiceForm(prev => ({ ...prev, template_id: val }));
+                const tpl = invoiceTemplates.find(t => String(t.template_id) === String(val));
+                if (tpl && tpl.currency_code) {
+                  const matchingCur = currencies.find(c => c.currency_code === tpl.currency_code);
+                  if (matchingCur) {
+                    setInvoiceForm(prev => ({ ...prev, currency_id: String(matchingCur.currency_id) }));
+                  }
+                }
+              }}
+              options={[
+                { value: '', label: '-- Dynamic Country Auto-Detect --' },
+                ...invoiceTemplates
+                  .filter(t => !invoiceCountryId || !t.country_id || String(t.country_id) === String(invoiceCountryId))
+                  .map(t => ({
+                    value: String(t.template_id),
+                    label: `${t.template_name} (${t.country_code || 'All'} - ${t.module_type.toUpperCase()}) ${t.is_default ? '★ Default' : ''}`
+                  }))
+              ]}
+            />
+          </div>
+
+          {/* Line Items Editor Section */}
+          <div style={{ marginTop: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                Billing Line Items ({invoiceForm.items.length})
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {projectCosts && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handlePopulateCombined}
+                      className="btn"
+                      style={{
+                        background: invoiceForm.invoice_type === 'combined' ? '#4f46e5' : 'rgba(99, 102, 241, 0.1)',
+                        color: invoiceForm.invoice_type === 'combined' ? '#ffffff' : '#6366f1',
+                        border: '1px solid #6366f1',
+                        padding: '0.35rem 0.65rem',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                      title="Generate unified Combined invoice"
+                    >
+                      ⚡ Combined ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_cost || 0).toLocaleString()})
+                    </button>
+
+                    {moduleFilter !== 'discipline' && isLabourEnabled && (
+                      <button
+                        type="button"
+                        onClick={handlePopulateLabourOnly}
+                        className="btn"
+                        style={{
+                          background: invoiceForm.invoice_type === 'labour' ? '#059669' : 'rgba(16, 185, 129, 0.1)',
+                          color: invoiceForm.invoice_type === 'labour' ? '#ffffff' : '#059669',
+                          border: '1px solid #059669',
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: '6px',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                        title="Generate separate Labour Only invoice"
+                      >
+                        👷 Labour Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_labour_amount || 0).toLocaleString()})
+                      </button>
+                    )}
+
+                    {moduleFilter !== 'discipline' && isMaterialEnabled && (
+                      <button
+                        type="button"
+                        onClick={handlePopulateMaterialsOnly}
+                        className="btn"
+                        style={{
+                          background: invoiceForm.invoice_type === 'material' ? '#d97706' : 'rgba(217, 119, 6, 0.1)',
+                          color: invoiceForm.invoice_type === 'material' ? '#ffffff' : '#d97706',
+                          border: '1px solid #d97706',
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: '6px',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                        title="Generate separate Material Only invoice"
+                      >
+                        🧱 Materials Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_material_amount || 0).toLocaleString()})
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={handlePopulateWbsWise}
+                  className="btn"
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.1)',
+                    color: '#0284c7',
+                    border: '1px solid #0284c7',
+                    padding: '0.35rem 0.65rem',
+                    borderRadius: '6px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  title="Populate Discipline / WBS-wise line items from approved budget"
+                >
+                  📐 Discipline / WBS Wise
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePopulateScheduledAmount}
+                  className="btn"
+                  style={{
+                    background: 'rgba(168, 85, 247, 0.1)',
+                    color: '#9333ea',
+                    border: '1px solid #9333ea',
+                    padding: '0.35rem 0.65rem',
+                    borderRadius: '6px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                  title="Populate line items from completed certified site surveys"
+                >
+                  📑 From Site Surveys
+                </button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleAddInvoiceItem}
+                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
+                >
+                  <Plus size={13} /> Add Manual Item
+                </Button>
+              </div>
+            </div>
+
+            <div style={{ overflowX: 'auto', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                    <th style={{ padding: '0.65rem 0.75rem', width: '220px' }}>Discipline Scope</th>
+                    <th style={{ padding: '0.65rem 0.75rem' }}>Description *</th>
+                    <th style={{ padding: '0.65rem 0.75rem', width: '130px', textAlign: 'center' }}>Item Type</th>
+                    <th style={{ padding: '0.65rem 0.75rem', width: '130px', textAlign: 'center' }}>Work Nature</th>
+                    <th style={{ padding: '0.65rem 0.75rem', width: '140px', textAlign: 'right' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
+                    <th style={{ padding: '0.65rem 0.75rem', width: '50px', textAlign: 'center' }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoiceForm.items.map((item, idx) => (
+                    <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '0.5rem 0.75rem' }}>
+                        <SearchableSelect
+                          label=""
+                          value={item.discipline_id ? String(item.discipline_id) : ''}
+                          onChange={(val) => {
+                            const newItems = [...invoiceForm.items];
+                            newItems[idx].discipline_id = val ? Number(val) : null;
+                            updateInvoiceItems(newItems);
+                          }}
+                          options={[
+                            { value: '', label: '-- General / Unplanned --' },
+                            ...disciplines.map(d => ({ value: String(d.discipline_id), label: d.discipline_name }))
+                          ]}
+                          placeholder="Select Discipline"
+                        />
+                      </td>
+                      <td style={{ padding: '0.5rem 0.75rem' }}>
+                        <input
+                          type="text"
+                          value={item.description}
+                          onChange={(e) => {
+                            const newItems = [...invoiceForm.items];
+                            newItems[idx].description = e.target.value;
+                            updateInvoiceItems(newItems);
+                          }}
+                          style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                          placeholder="Line item description"
+                          required
+                        />
+                      </td>
+                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                        {(() => {
+                          const itType = (item as any).item_type || (item.description.startsWith('Labour:') ? 'labour' : (item.description.startsWith('Equipment:') ? 'equipment' : (item.description.startsWith('Material:') ? 'material' : 'milestone')));
+                          if (itType === 'labour') {
+                            return <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#059669', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>👷 Labour</span>;
+                          }
+                          if (itType === 'equipment') {
+                            return <span style={{ background: 'rgba(2, 132, 199, 0.15)', color: '#0284c7', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🚜 Equipment</span>;
+                          }
+                          if (itType === 'material') {
+                            return <span style={{ background: 'rgba(217, 119, 6, 0.15)', color: '#d97706', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🧱 Material</span>;
+                          }
+                          return <span style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#6366f1', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>📋 Milestone</span>;
+                        })()}
+                      </td>
+                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                        <select
+                          value={item.is_extra_work ? '1' : '0'}
+                          onChange={(e) => {
+                            const newItems = [...invoiceForm.items];
+                            newItems[idx].is_extra_work = e.target.value === '1';
+                            updateInvoiceItems(newItems);
+                          }}
+                          style={{ width: '100%', padding: '0.45rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
+                        >
+                          <option value="0">Normal</option>
+                          <option value="1">Extra Work</option>
+                        </select>
+                      </td>
+                      <td style={{ padding: '0.5rem 0.75rem' }}>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.amount}
+                          onChange={(e) => {
+                            const newItems = [...invoiceForm.items];
+                            newItems[idx].amount = Number(e.target.value);
+                            updateInvoiceItems(newItems);
+                          }}
+                          style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', textAlign: 'right', fontWeight: 600, fontSize: '0.82rem' }}
+                          required
+                          min="0"
+                        />
+                      </td>
+                      <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                        {idx > 0 && (
+                          <Button type="button" variant="secondary" onClick={() => {
+                            const newItems = invoiceForm.items.filter((_, i) => i !== idx);
+                            updateInvoiceItems(newItems);
+                          }} style={{ padding: '0.35rem', color: '#ef4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} title="Remove Line Item">
+                            <Trash2 size={14} />
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Totals Summary Card */}
+          {(() => {
+            const cur = currencies.find(c => String(c.currency_id) === invoiceForm.currency_id) || currencies[0];
+            const sym = cur?.symbol || '₹';
+            const labourSum = invoiceForm.items
+              .filter(it => (it as any).item_type === 'labour' || it.description.startsWith('Labour:'))
+              .reduce((s, it) => s + Number(it.amount || 0), 0);
+            const materialSum = invoiceForm.items
+              .filter(it => (it as any).item_type === 'material' || it.description.startsWith('Material:'))
+              .reduce((s, it) => s + Number(it.amount || 0), 0);
+            const equipmentSum = invoiceForm.items
+              .filter(it => (it as any).item_type === 'equipment' || it.description.startsWith('Equipment:'))
+              .reduce((s, it) => s + Number(it.amount || 0), 0);
+            const milestoneSum = invoiceForm.items
+              .filter(it => !((it as any).item_type === 'labour' || (it as any).item_type === 'material' || (it as any).item_type === 'equipment' || it.description.startsWith('Labour:') || it.description.startsWith('Material:') || it.description.startsWith('Equipment:')))
+              .reduce((s, it) => s + Number(it.amount || 0), 0);
+
+            return (
+              <div style={{
+                background: 'var(--bg-secondary)',
+                borderRadius: '8px',
+                padding: '1.25rem',
+                border: '1px solid var(--border-color)',
+                marginTop: '1.25rem',
+                maxWidth: '480px',
+                marginLeft: 'auto'
+              }}>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.35rem' }}>
+                  Financial Breakdown & Taxes
+                </div>
+                {labourSum > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#059669', marginBottom: '0.35rem' }}>
+                    <span>👷 Labour Work Total:</span>
+                    <span style={{ fontWeight: 600 }}>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                {materialSum > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#d97706', marginBottom: '0.35rem' }}>
+                    <span>🧱 Materials Total:</span>
+                    <span style={{ fontWeight: 600 }}>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                {equipmentSum > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#0284c7', marginBottom: '0.35rem' }}>
+                    <span>🚜 Equipment Total:</span>
+                    <span style={{ fontWeight: 600 }}>{sym} {equipmentSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                {milestoneSum > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#6366f1', marginBottom: '0.35rem' }}>
+                    <span>📋 Milestones & Other:</span>
+                    <span style={{ fontWeight: 600 }}>{sym} {milestoneSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-primary)', borderTop: '1px dashed var(--border-color)', paddingTop: '0.45rem', marginTop: '0.35rem' }}>
+                  <span>Taxable Subtotal:</span>
+                  <span style={{ fontWeight: 600 }}>{sym} {invoiceForm.subtotal_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-secondary)', marginTop: '0.35rem' }}>
+                  <span>Tax Amount:</span>
+                  <span style={{ fontWeight: 600 }}>{sym} {invoiceForm.tax_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '1.25rem',
+                  color: 'var(--success, #16a34a)',
+                  paddingTop: '0.75rem',
+                  borderTop: '2px solid var(--border-color)',
+                  fontWeight: 700
+                }}>
+                  <span>Grand Total ({cur?.currency_code || 'INR'}):</span>
+                  <span>{sym} {invoiceForm.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem', flexWrap: 'wrap' }}>
+            <Button type="button" variant="secondary" onClick={() => setIsInvoiceModalOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary">Generate & Save Invoice</Button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div>
       {!hideHeader && (
@@ -1763,453 +2232,6 @@ export const Invoices: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
             </form>
           </Modal>
 
-          {/* Generate Invoice Modal */}
-          <Modal isOpen={isInvoiceModalOpen} onClose={() => setIsInvoiceModalOpen(false)} title="Generate Monthly Invoice" size="xl">
-            <form onSubmit={handleSubmitInvoice}>
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-                gap: '1rem',
-                background: 'var(--bg-primary)',
-                padding: '1.25rem',
-                borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                marginBottom: '1.25rem'
-              }}>
-                <SearchableSelect
-                  label="Select Project *"
-                  value={invoiceForm.project_id}
-                  onChange={(val) => {
-                    const pid = Number(val);
-                    setInvoiceForm(prev => ({ ...prev, project_id: val, schedule_id: '' }));
-                    if (pid) {
-                      openGenerateInvoiceModal(undefined, undefined, pid);
-                    }
-                  }}
-                  options={projects.map((p) => ({ value: String(p.project_id), label: `${p.project_code} - ${p.project_name}` }))}
-                  required
-                />
-                <SearchableSelect
-                  label="Target Billing Schedule (Optional)"
-                  value={invoiceForm.schedule_id}
-                  onChange={(val) => {
-                    const sch = schedules.find(s => String(s.schedule_id) === val);
-                    if (sch) setSelectedSchedule(sch);
-                    else setSelectedSchedule(null);
-                    setInvoiceForm(prev => ({ ...prev, schedule_id: val }));
-                  }}
-                  options={[
-                    { value: '', label: '-- Ad-hoc / Monthly Milestone (No Schedule) --' },
-                    ...schedules
-                      .filter(s => String(s.project_id) === String(invoiceForm.project_id) && s.status !== 'invoiced' && s.status !== 'paid')
-                      .map((s) => ({
-                        value: String(s.schedule_id),
-                        label: `Schedule #${s.schedule_id} - ${s.billing_month ? s.billing_month.split('T')[0] : ''} (Expected: ${s.currency_symbol || '₹'}${Number(s.expected_amount).toLocaleString()})`
-                      }))
-                  ]}
-                />
-                <SearchableSelect
-                  label="Select Currency"
-                  value={invoiceForm.currency_id}
-                  onChange={(val) => setInvoiceForm({ ...invoiceForm, currency_id: val })}
-                  options={currencies.map((c) => ({ value: String(c.currency_id), label: `${c.currency_code} (${c.symbol})` }))}
-                  required
-                />
-                <SearchableSelect
-                  label="Country Filter (Tax Scope)"
-                  value={invoiceCountryId}
-                  onChange={(val) => setInvoiceCountryId(val)}
-                  options={[
-                    { value: '', label: '-- All Countries / Automatic --' },
-                    ...countries.map((c) => ({ value: String(c.country_id), label: `${c.country_name} (${c.country_code})` })),
-                  ]}
-                />
-                <SearchableSelect
-                  label="Select Tax Rule"
-                  value={invoiceForm.tax_id}
-                  onChange={(val) => handleRecalculateInvoiceTax(val, invoiceForm.items)}
-                  options={[
-                    { value: '', label: '-- No Tax (0%) --' },
-                    ...(invoiceCountryId
-                      ? taxes.filter(t => !t.country_id || String(t.country_id) === String(invoiceCountryId))
-                      : taxes
-                    ).map((t) => ({ value: String(t.tax_id), label: `${t.tax_name} (${t.tax_percentage}%) ${t.country_name ? `[${t.country_name}]` : ''}` })),
-                  ]}
-                />
-                <SearchableSelect
-                  label="Attach Site Survey Report (Optional)"
-                  value={invoiceForm.survey_id}
-                  onChange={(val) => setInvoiceForm({ ...invoiceForm, survey_id: val })}
-                  options={[
-                    { value: '', label: '-- None Attached --' },
-                    ...projectSurveys.map((s) => ({
-                      value: String(s.survey_id),
-                      label: `${s.survey_code} (${s.survey_date}) - ${s.discipline_name || 'General'}`,
-                    })),
-                  ]}
-                />
-                <FormInput
-                  label="Invoice Date"
-                  type="date"
-                  value={invoiceForm.invoice_date}
-                  onChange={(e) => setInvoiceForm({ ...invoiceForm, invoice_date: e.target.value })}
-                  required
-                />
-                <FormInput
-                  label="Due Date"
-                  type="date"
-                  value={invoiceForm.due_date}
-                  onChange={(e) => setInvoiceForm({ ...invoiceForm, due_date: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div style={{ marginTop: '0.5rem' }}>
-                {/* Quick Populate & Invoice Type Selection Bar */}
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginBottom: '0.75rem',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
-                  background: 'var(--bg-primary)',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '8px',
-                  border: '1px solid var(--border-color)'
-                }}>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Presets:</span>
-                    {projectCosts && (
-                      <>
-                        {moduleFilter !== 'discipline' && isMaterialEnabled && isLabourEnabled && (
-                          <button
-                            type="button"
-                            onClick={handlePopulateCombined}
-                            className="btn"
-                            style={{
-                              background: invoiceForm.invoice_type === 'combined' ? '#2563eb' : 'rgba(37, 99, 235, 0.1)',
-                              color: invoiceForm.invoice_type === 'combined' ? '#ffffff' : '#2563eb',
-                              border: '1px solid #2563eb',
-                              padding: '0.35rem 0.65rem',
-                              borderRadius: '6px',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              cursor: 'pointer'
-                            }}
-                            title="Generate combined invoice containing both labour and materials"
-                          >
-                            ⚡ Combined ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_cost || 0).toLocaleString()})
-                          </button>
-                        )}
-
-                        {moduleFilter !== 'discipline' && isLabourEnabled && (
-                          <button
-                            type="button"
-                            onClick={handlePopulateLabourOnly}
-                            className="btn"
-                            style={{
-                              background: invoiceForm.invoice_type === 'labour' ? '#059669' : 'rgba(16, 185, 129, 0.1)',
-                              color: invoiceForm.invoice_type === 'labour' ? '#ffffff' : '#059669',
-                              border: '1px solid #059669',
-                              padding: '0.35rem 0.65rem',
-                              borderRadius: '6px',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              cursor: 'pointer'
-                            }}
-                            title="Generate separate Labour Only invoice"
-                          >
-                            👷 Labour Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_labour_amount || 0).toLocaleString()})
-                          </button>
-                        )}
-
-                        {moduleFilter !== 'discipline' && isMaterialEnabled && (
-                          <button
-                            type="button"
-                            onClick={handlePopulateMaterialsOnly}
-                            className="btn"
-                            style={{
-                              background: invoiceForm.invoice_type === 'material' ? '#d97706' : 'rgba(217, 119, 6, 0.1)',
-                              color: invoiceForm.invoice_type === 'material' ? '#ffffff' : '#d97706',
-                              border: '1px solid #d97706',
-                              padding: '0.35rem 0.65rem',
-                              borderRadius: '6px',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              cursor: 'pointer'
-                            }}
-                            title="Generate separate Material Only invoice"
-                          >
-                            🧱 Materials Only ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(projectCosts.total_material_amount || 0).toLocaleString()})
-                          </button>
-                        )}
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handlePopulateWbsWise}
-                      className="btn"
-                      style={{
-                        background: 'rgba(16, 185, 129, 0.1)',
-                        color: '#059669',
-                        border: '1px solid rgba(16, 185, 129, 0.3)',
-                        padding: '0.35rem 0.65rem',
-                        borderRadius: '6px',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                      title={moduleFilter === 'discipline' ? "Generate invoice items grouped by Discipline scope" : "Generate invoice items grouped by WBS milestone package"}
-                    >
-                      📑 Group by {moduleFilter === 'discipline' ? 'Discipline' : 'WBS'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePopulateScheduledAmount}
-                      className="btn"
-                      style={{
-                        background: 'rgba(99, 102, 241, 0.1)',
-                        color: '#4f46e5',
-                        border: '1px solid rgba(99, 102, 241, 0.3)',
-                        padding: '0.35rem 0.65rem',
-                        borderRadius: '6px',
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        cursor: 'pointer'
-                      }}
-                      title="Reset line items to milestone scheduled amount"
-                    >
-                      📋 Milestone ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}{Number(selectedCompletedWork ? selectedCompletedWork.approved_amount : (selectedSchedule?.expected_amount || 0)).toLocaleString()})
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'var(--bg-secondary)', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Invoice Type:</span>
-                      <span style={{
-                        fontSize: '0.76rem',
-                        fontWeight: 700,
-                        color: invoiceForm.invoice_type === 'labour' ? '#059669' : (invoiceForm.invoice_type === 'material' ? '#d97706' : '#2563eb'),
-                      }}>
-                        {invoiceForm.invoice_type === 'labour' ? '👷 Labour Only' : (invoiceForm.invoice_type === 'material' ? '🧱 Materials & Equipment Only' : '⚡ Combined (Labour & Material)')}
-                      </span>
-                    </div>
-
-                    <Button type="button" variant="secondary" onClick={() => {
-                      const newItems = [...invoiceForm.items, { discipline_id: null, description: '', amount: 0, is_extra_work: true }];
-                      updateInvoiceItems(newItems);
-                    }} style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <Plus size={14} /> Add Extra Work
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Line Items Table with Dedicated Horizontal Scroll Container */}
-                <div style={{
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '8px',
-                  overflowX: 'auto',
-                  background: 'var(--bg-card)',
-                  WebkitOverflowScrolling: 'touch',
-                  boxShadow: 'var(--shadow-sm)'
-                }}>
-                  <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                    <thead style={{ background: 'var(--bg-primary)', borderBottom: '2px solid var(--border-color)' }}>
-                      <tr>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '20%', fontWeight: 600, color: 'var(--text-secondary)' }}>Discipline</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', width: '36%', fontWeight: 600, color: 'var(--text-secondary)' }}>Description *</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '13%', fontWeight: 600, color: 'var(--text-secondary)' }}>Cost Type</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '11%', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Type</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', width: '15%', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({currencies.find(c => String(c.currency_id) === invoiceForm.currency_id)?.symbol || '₹'}) *</th>
-                        <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', width: '5%', fontWeight: 600, color: 'var(--text-secondary)' }}></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {invoiceForm.items.map((item, idx) => (
-                        <tr key={idx} style={{ borderTop: '1px solid var(--border-color)' }}>
-                          <td style={{ padding: '0.5rem 0.75rem' }}>
-                            <SearchableSelect
-                              label=""
-                              value={item.discipline_id ? String(item.discipline_id) : ''}
-                              onChange={(val) => {
-                                const newItems = [...invoiceForm.items];
-                                newItems[idx].discipline_id = val ? Number(val) : null;
-                                updateInvoiceItems(newItems);
-                              }}
-                              options={[
-                                { value: '', label: '-- General / Unplanned --' },
-                                ...disciplines.map(d => ({ value: String(d.discipline_id), label: d.discipline_name }))
-                              ]}
-                              placeholder="Select Discipline"
-                            />
-                          </td>
-                          <td style={{ padding: '0.5rem 0.75rem' }}>
-                            <input
-                              type="text"
-                              value={item.description}
-                              onChange={(e) => {
-                                const newItems = [...invoiceForm.items];
-                                newItems[idx].description = e.target.value;
-                                updateInvoiceItems(newItems);
-                              }}
-                              style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                              placeholder="Line item description"
-                              required
-                            />
-                          </td>
-                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
-                            {(() => {
-                              const itType = (item as any).item_type || (item.description.startsWith('Labour:') ? 'labour' : (item.description.startsWith('Equipment:') ? 'equipment' : (item.description.startsWith('Material:') ? 'material' : 'milestone')));
-                              if (itType === 'labour') {
-                                return <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#059669', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>👷 Labour</span>;
-                              }
-                              if (itType === 'equipment') {
-                                return <span style={{ background: 'rgba(2, 132, 199, 0.15)', color: '#0284c7', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🚜 Equipment</span>;
-                              }
-                              if (itType === 'material') {
-                                return <span style={{ background: 'rgba(217, 119, 6, 0.15)', color: '#d97706', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>🧱 Material</span>;
-                              }
-                              return <span style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#6366f1', padding: '0.2rem 0.45rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600, whiteSpace: 'nowrap' }}>📋 Milestone</span>;
-                            })()}
-                          </td>
-                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
-                            <select
-                              value={item.is_extra_work ? '1' : '0'}
-                              onChange={(e) => {
-                                const newItems = [...invoiceForm.items];
-                                newItems[idx].is_extra_work = e.target.value === '1';
-                                updateInvoiceItems(newItems);
-                              }}
-                              style={{ width: '100%', padding: '0.45rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                            >
-                              <option value="0">Normal</option>
-                              <option value="1">Extra Work</option>
-                            </select>
-                          </td>
-                          <td style={{ padding: '0.5rem 0.75rem' }}>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={item.amount}
-                              onChange={(e) => {
-                                const newItems = [...invoiceForm.items];
-                                newItems[idx].amount = Number(e.target.value);
-                                updateInvoiceItems(newItems);
-                              }}
-                              style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--input-bg-solid, var(--bg-card))', color: 'var(--text-primary)', textAlign: 'right', fontWeight: 600, fontSize: '0.82rem' }}
-                              required
-                              min="0"
-                            />
-                          </td>
-                          <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
-                            {idx > 0 && (
-                              <Button type="button" variant="secondary" onClick={() => {
-                                const newItems = invoiceForm.items.filter((_, i) => i !== idx);
-                                updateInvoiceItems(newItems);
-                              }} style={{ padding: '0.35rem', color: '#ef4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} title="Remove Line Item">
-                                <Trash2 size={14} />
-                              </Button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {(() => {
-                const cur = currencies.find(c => String(c.currency_id) === invoiceForm.currency_id) || currencies[0];
-                const sym = cur?.symbol || '₹';
-                const labourSum = invoiceForm.items
-                  .filter(it => (it as any).item_type === 'labour' || it.description.startsWith('Labour:'))
-                  .reduce((s, it) => s + Number(it.amount || 0), 0);
-                const materialSum = invoiceForm.items
-                  .filter(it => (it as any).item_type === 'material' || it.description.startsWith('Material:'))
-                  .reduce((s, it) => s + Number(it.amount || 0), 0);
-
-                return (
-                  <div style={{
-                    marginTop: '1.25rem',
-                    padding: '1.25rem',
-                    background: 'var(--bg-primary)',
-                    borderRadius: '8px',
-                    border: '1px solid var(--border-color)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.5rem',
-                    boxShadow: 'var(--shadow-sm)'
-                  }}>
-                    {labourSum > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#059669', fontSize: '0.88rem' }}>
-                        <span>👷 Labour Subtotal:</span>
-                        <strong style={{ fontWeight: 600 }}>{sym} {labourSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-                    )}
-                    {materialSum > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#d97706', fontSize: '0.88rem' }}>
-                        <span>🧱 Material Subtotal:</span>
-                        <strong style={{ fontWeight: 600 }}>{sym} {materialSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-                    )}
-                    <div style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      borderTop: (labourSum > 0 || materialSum > 0) ? '1px dashed var(--border-color)' : 'none',
-                      paddingTop: (labourSum > 0 || materialSum > 0) ? '0.45rem' : '0',
-                      fontSize: '0.9rem',
-                      color: 'var(--text-primary)'
-                    }}>
-                      <span>Gross Subtotal:</span>
-                      <strong style={{ fontWeight: 600 }}>{sym} {invoiceForm.subtotal_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                    </div>
-                    {invoiceForm.cgst_amount > 0 || invoiceForm.sgst_amount > 0 ? (
-                      <>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                          <span>CGST Amount:</span>
-                          <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.cgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                          <span>SGST Amount:</span>
-                          <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.sgst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                        </div>
-                      </>
-                    ) : invoiceForm.igst_amount > 0 ? (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#0284c7', fontSize: '0.88rem' }}>
-                        <span>IGST Amount:</span>
-                        <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.igst_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#9333ea', fontSize: '0.88rem' }}>
-                        <span>Tax ({taxes.find(t => String(t.tax_id) === invoiceForm.tax_id)?.tax_name || 'Standard'}):</span>
-                        <strong style={{ fontWeight: 600 }}>+ {sym} {invoiceForm.tax_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                      </div>
-                    )}
-                    <div style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      fontSize: '1.25rem',
-                      color: 'var(--success, #16a34a)',
-                      paddingTop: '0.75rem',
-                      borderTop: '2px solid var(--border-color)',
-                      fontWeight: 700
-                    }}>
-                      <span>Grand Total ({cur?.currency_code || 'INR'}):</span>
-                      <span>{sym} {invoiceForm.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem', flexWrap: 'wrap' }}>
-                <Button type="button" variant="secondary" onClick={() => setIsInvoiceModalOpen(false)}>Cancel</Button>
-                <Button type="submit" variant="primary">Generate & Save Invoice</Button>
-              </div>
-            </form>
-          </Modal>
 
           {/* Record Payment Modal */}
           <Modal

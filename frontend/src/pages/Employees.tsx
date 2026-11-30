@@ -114,18 +114,18 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
   const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    
+
     const reader = new FileReader();
     reader.onload = (evt) => {
       const text = evt.target?.result as string;
       if (!text) return;
-      
+
       const lines = text.split('\n');
       if (lines.length < 2) return showError("CSV file is empty or missing data rows");
-      
+
       const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
       const parsedData = [];
-      
+
       for (let i = 1; i < lines.length; i++) {
         if (!lines[i].trim()) continue;
         const values = lines[i].split(',').map(v => v.trim());
@@ -135,7 +135,7 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
         });
         parsedData.push(row);
       }
-      
+
       setImportData(parsedData);
     };
     reader.readAsText(file);
@@ -497,7 +497,15 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
   const columns: Column<Employee>[] = [
     { header: 'Code', accessor: 'employee_code', sortKey: 'employee_code' },
     { header: 'Name', accessor: 'name', sortKey: 'name' },
-    { header: 'Email', accessor: 'email', sortKey: 'email' },
+    {
+      header: 'Email',
+      accessor: (r) => (
+        <span style={{ wordBreak: 'break-all', overflowWrap: 'anywhere' }}>
+          {r.email}
+        </span>
+      ),
+      sortKey: 'email',
+    },
     { header: 'Department', accessor: (r: any) => r.department || '-', sortKey: 'department' },
     { header: 'Contact', accessor: (r: any) => r.contact_number || '-' },
     {
@@ -582,9 +590,9 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
           isLoading={isLoading}
           actions={(row) => (
             <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <Button 
-                variant="secondary" 
-                onClick={() => openViewDetails(row.employee_id)} 
+              <Button
+                variant="secondary"
+                onClick={() => openViewDetails(row.employee_id)}
                 style={{ padding: '0.35rem 0.65rem', background: 'rgba(99, 102, 241, 0.1)', color: '#6366f1', border: '1px solid rgba(99, 102, 241, 0.3)' }}
                 title="View Employee Details, Documents & Reporting Manager"
               >
@@ -716,42 +724,57 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
 
                 {/* Tab 1: Employee Information */}
                 {detailsTab === 'info' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Employee Code</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.employee_code}</strong>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '0.85rem' }}>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Employee Code</span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selectedDetails.employee.employee_code}</strong>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Full Name</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.name}</strong>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Full Name</span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selectedDetails.employee.name}</strong>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Email Address</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.email}</strong>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Email Address</span>
+                      <a
+                        href={`mailto:${selectedDetails.employee.email}`}
+                        title={selectedDetails.employee.email}
+                        style={{
+                          fontSize: '0.85rem',
+                          color: 'var(--accent-primary, #6366f1)',
+                          fontWeight: 600,
+                          wordBreak: 'break-word',
+                          overflowWrap: 'anywhere',
+                          display: 'block',
+                          textDecoration: 'none',
+                          lineHeight: 1.35
+                        }}
+                      >
+                        {selectedDetails.employee.email}
+                      </a>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Department</span>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Department</span>
                       <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.department || 'N/A'}</strong>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Contact Number</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.contact_number || 'N/A'}</strong>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Contact Number</span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selectedDetails.employee.contact_number || 'N/A'}</strong>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Role</span>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Role</span>
                       <Badge variant="info">{selectedDetails.employee.role_name}</Badge>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Account Status</span>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Account Status</span>
                       <Badge variant={selectedDetails.employee.status === 'active' ? 'success' : 'danger'}>{selectedDetails.employee.status}</Badge>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Assigned Project</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.assigned_project_name || 'None'}</strong>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Assigned Project</span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selectedDetails.employee.assigned_project_name || 'None'}</strong>
                     </div>
-                    <div style={{ background: 'var(--border-color)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase' }}>Assigned WBS Discipline</span>
-                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>{selectedDetails.employee.assigned_wbs_name || 'None'}</strong>
+                    <div style={{ background: 'var(--bg-secondary, #f8fafc)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', minWidth: 0 }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', textTransform: 'uppercase', marginBottom: '0.2rem' }}>Assigned WBS Discipline</span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{selectedDetails.employee.assigned_wbs_name || 'None'}</strong>
                     </div>
                   </div>
                 )}
@@ -817,9 +840,24 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
                       </div>
 
                       {selectedDetails.reporting_manager.email && (
-                        <div>
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block' }}>Manager Email ID</span>
-                          <strong style={{ fontSize: '0.95rem', color: 'var(--text-primary)' }}>{selectedDetails.reporting_manager.email}</strong>
+                        <div style={{ minWidth: 0 }}>
+                          <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Manager Email ID</span>
+                          <a
+                            href={`mailto:${selectedDetails.reporting_manager.email}`}
+                            title={selectedDetails.reporting_manager.email}
+                            style={{
+                              fontSize: '0.85rem',
+                              color: 'var(--accent-primary, #6366f1)',
+                              fontWeight: 600,
+                              wordBreak: 'break-word',
+                              overflowWrap: 'anywhere',
+                              display: 'block',
+                              textDecoration: 'none',
+                              lineHeight: 1.35
+                            }}
+                          >
+                            {selectedDetails.reporting_manager.email}
+                          </a>
                         </div>
                       )}
                       <div>
@@ -931,15 +969,15 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
               label="Employee Code (Unique)"
               type="text"
               value={employeeCode}
-              onChange={(e) => { setEmployeeCode(e.target.value); setFormErrors(prev => ({...prev, employee_code: ''})); }}
+              onChange={(e) => { setEmployeeCode(e.target.value); setFormErrors(prev => ({ ...prev, employee_code: '' })); }}
               required
               error={formErrors.employee_code}
             />
           )}
 
-          <FormInput label="Full Name" type="text" value={name} onChange={(e) => { setName(e.target.value); setFormErrors(prev => ({...prev, name: ''})); }} required error={formErrors.name} />
-          <FormInput label="Email Address" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormErrors(prev => ({...prev, email: ''})); }} required error={formErrors.email} />
-          
+          <FormInput label="Full Name" type="text" value={name} onChange={(e) => { setName(e.target.value); setFormErrors(prev => ({ ...prev, name: '' })); }} required error={formErrors.name} />
+          <FormInput label="Email Address" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormErrors(prev => ({ ...prev, email: '' })); }} required error={formErrors.email} />
+
           <div className="grid-2-col">
             <FormInput label="Department" type="text" value={department} onChange={(e) => setDepartment(e.target.value)} />
             <FormInput label="Contact Number" type="text" value={contactNumber} onChange={(e) => setContactNumber(e.target.value)} />
@@ -949,7 +987,7 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
             label={editingEmp ? 'New Password (leave blank to keep current)' : 'Password'}
             type="password"
             value={password}
-            onChange={(e) => { setPassword(e.target.value); setFormErrors(prev => ({...prev, password: ''})); }}
+            onChange={(e) => { setPassword(e.target.value); setFormErrors(prev => ({ ...prev, password: '' })); }}
             required={!editingEmp}
             error={formErrors.password}
           />

@@ -459,4 +459,17 @@ export class ReportController {
       return sendError(res, error.message || 'Failed to retrieve module billing report', [], 500);
     }
   };
+
+  getLabourContractorSummary = async (req: Request, res: Response) => {
+    try {
+      const projectId = req.query.project_id ? parseInt(req.query.project_id as string, 10) : undefined;
+      const customerId = req.query.customer_id ? parseInt(req.query.customer_id as string, 10) : undefined;
+      const startDate = req.query.start_date as string | undefined;
+      const endDate = req.query.end_date as string | undefined;
+      const report = await this.reportService.getLabourContractorSummary({ projectId, customerId, startDate, endDate });
+      return sendSuccess(res, 'Labour & Contractor summary retrieved successfully', report);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to retrieve labour & contractor summary', [], 500);
+    }
+  };
 }

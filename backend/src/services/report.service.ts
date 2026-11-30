@@ -107,4 +107,8 @@ export class ReportService {
   async getModuleBillingReport(filters?: any) {
     return await this.reportRepo.getModuleBillingReport(filters);
   }
+
+  async getLabourContractorSummary(filters?: any) {
+    return await this.reportRepo.getLabourContractorSummary(filters);
+  }
 }

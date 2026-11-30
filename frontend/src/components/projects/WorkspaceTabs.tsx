@@ -17,6 +17,7 @@ interface WorkspaceTabsProps {
   activeTab: string;
   onSelectTab: (tabId: string) => void;
   hasSelectedProject: boolean;
+  customerManagementType?: 'single_customer' | 'multiple_customers';
 }
 
 // All tabs directly visible in the scrollable tabs header
@@ -40,6 +41,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
   activeTab,
   onSelectTab,
   hasSelectedProject,
+  customerManagementType,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<{ [key: string]: HTMLButtonElement | null }>({});
@@ -138,32 +140,44 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
           scrollBehavior: 'smooth',
           width: '100%',
           minWidth: 0,
+          flexWrap: 'nowrap',
         }}
       >
         {ALL_WORKSPACE_TABS.filter((tab) => {
+          if (hasSelectedProject && tab.id === 'list') {
+            return false;
+          }
           if (moduleFilter === 'discipline') {
             if (['materials', 'timesheets', 'attendance', 'labour-work', 'receipts'].includes(tab.id)) {
               return false;
             }
           } else if (moduleFilter === 'labour') {
-            if (['materials', 'demands'].includes(tab.id)) {
+            if (['materials', 'demands', 'site-surveys', 'allotments'].includes(tab.id)) {
               return false;
             }
           } else if (moduleFilter === 'materials') {
-            if (['timesheets', 'attendance', 'labour-work', 'demands'].includes(tab.id)) {
+            if (['timesheets', 'attendance', 'labour-work', 'demands', 'site-surveys', 'allotments'].includes(tab.id)) {
               return false;
             }
           }
           if (tab.id === "demands") return isDisciplineEnabled;
           if (tab.id === "materials") return isMaterialEnabled;
           if (tab.id === "timesheets" || tab.id === "attendance" || tab.id === "labour-work") return isLabourEnabled;
-          if (tab.id === "allotments" || tab.id === "receipts") return isDisciplineEnabled;
+          if (tab.id === "allotments") return customerManagementType === 'multiple_customers' || isDisciplineEnabled;
+          if (tab.id === "receipts") return isDisciplineEnabled || isLabourEnabled;
           return true;
         }).map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
 
-          const displayLabel = (tab.id === 'invoices' && moduleFilter === 'discipline') ? 'Invoices & Receipts' : tab.label;
+          const displayLabel =
+            tab.id === 'allotments' && customerManagementType === 'multiple_customers'
+              ? 'Allocations & Customers'
+              : (tab.id === 'invoices' && moduleFilter === 'discipline')
+                ? 'Invoices & Receipts'
+                : (tab.id === 'manage-work' && moduleFilter === 'labour')
+                  ? 'Work Breakdown (WBS)'
+                  : tab.label;
 
           return (
             <button
@@ -178,6 +192,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
                 background: 'transparent',
                 border: 'none',
                 borderBottom: `2.5px solid ${isActive ? '#4f46e5' : 'transparent'}`,
+                marginBottom: '-1px',
                 color: isActive ? '#4f46e5' : 'var(--text-secondary)',
                 fontWeight: isActive ? 600 : 500,
                 fontSize: '0.86rem',

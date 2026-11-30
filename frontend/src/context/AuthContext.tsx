@@ -79,14 +79,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const hasPermission = (module: string, action: string): boolean => {
     if (!user) return false;
-    
+
     const role = user.role_name;
 
     // 1. Super Admin & Admin: Full unconditional enterprise access
     if (role === 'Admin' || role === 'Super Admin') return true;
 
-    // 2. Manager: Comprehensive operational access to Builder ERP workflows
-    if (role === 'Manager') {
+    // 2. Customer Portal: strictly view-only sandbox on customer's own portal scope
+    if (role === 'Customer Portal' || user.user_type === 'customer_portal') {
+      const portalAllowed = ['projects', 'quotations', 'invoices', 'demands', 'project_allocations', 'project_customers', 'payments', 'profile', 'dashboard', 'support'];
+      if (module === 'profile' && action === 'update') return true;
+      return action === 'view' && portalAllowed.includes(module);
+    }
+
+    // 3. Manager & Project Manager: Comprehensive operational access to Builder ERP workflows
+    if (role === 'Manager' || role === 'Project Manager') {
       // Core company-wide master configuration (Taxes, Currencies) requires explicit permission
       if (module === 'masters' && action === 'manage') {
         return user.permissions ? user.permissions.includes('masters_manage') : false;
@@ -98,12 +105,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Allowed Builder workflows for Manager
       const managerAllowedModules = [
         'projects',
+        'project_allocations',
+        'project_customers',
         'planning',
         'tasks',
         'customers',
         'vendors',
         'quotations',
         'invoices',
+        'demands',
         'stock',
         'grn',
         'purchase_orders',
@@ -123,6 +133,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ];
       if (managerAllowedModules.includes(module)) {
         return true;
+      }
+    }
+
+    // 4. Accounts Manager: Financial, Customer, Project Allocations, Receipts & Reports access
+    if (role === 'Accounts Manager') {
+      const accountsAllowed = [
+        'projects', 'project_allocations', 'project_customers', 'customers', 'vendors',
+        'quotations', 'invoices', 'demands', 'payments', 'reports', 'support', 'profile', 'dashboard'
+      ];
+      if (accountsAllowed.includes(module)) {
+        return user.permissions ? (user.permissions.includes(`${module}_${action}`) || action === 'view') : action === 'view';
       }
     }
 

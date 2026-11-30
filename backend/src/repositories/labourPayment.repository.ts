@@ -125,10 +125,20 @@ export class LabourPaymentRepository {
 
   async create(data: {
     payment_code: string;
+    payment_category?: 'direct_labour' | 'contractor_bill';
+    bill_number?: string | null;
     labour_id: number;
     project_id?: number | null;
+    wbs_id?: number | null;
+    task_id?: number | null;
     payment_date: string;
     total_hours: number;
+    gross_amount?: number;
+    retention_amount?: number;
+    advance_deduction?: number;
+    other_deduction?: number;
+    measured_qty?: number | null;
+    contract_rate?: number | null;
     total_amount: number;
     payment_method?: string;
     reference_number?: string | null;
@@ -143,15 +153,27 @@ export class LabourPaymentRepository {
 
       const [result] = await connection.query<ResultSetHeader>(
         `INSERT INTO labour_payments (
-          payment_code, labour_id, project_id, payment_date, total_hours, total_amount,
+          payment_code, payment_category, bill_number, labour_id, project_id, wbs_id, task_id,
+          payment_date, total_hours, gross_amount, retention_amount, advance_deduction, other_deduction,
+          measured_qty, contract_rate, total_amount,
           payment_method, reference_number, status, remarks, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.payment_code,
+          data.payment_category || 'direct_labour',
+          data.bill_number || null,
           data.labour_id,
           data.project_id || null,
+          data.wbs_id || null,
+          data.task_id || null,
           data.payment_date,
           data.total_hours || 0,
+          data.gross_amount ?? data.total_amount ?? 0,
+          data.retention_amount || 0,
+          data.advance_deduction || 0,
+          data.other_deduction || 0,
+          data.measured_qty ?? null,
+          data.contract_rate ?? null,
           data.total_amount || 0,
           data.payment_method || 'cash',
           data.reference_number || null,

@@ -30,6 +30,7 @@ interface LogEntry {
   employee_code: string;
   log_date: string;
   working_hours: number;
+  cost?: number;
   comment?: string | null;
   created_at: string;
 }
@@ -37,6 +38,7 @@ interface LogEntry {
 interface TaskHistoryData {
   task: {
     task_id: number;
+    task_code?: string | null;
     task_name: string;
     project_id: number;
     project_name: string;
@@ -48,6 +50,20 @@ interface TaskHistoryData {
   };
   total_logged_hours: number;
   remaining_hours: number;
+  total_payment_cost?: number;
+  payment_logs?: Array<{
+    id: number;
+    source_type: string;
+    log_date: string;
+    payee_name: string;
+    labour_type?: string;
+    hours: number;
+    rate?: number;
+    amount: number;
+    status?: string;
+    reference_no?: string;
+    remarks?: string;
+  }>;
   logs: LogEntry[];
 }
 
@@ -67,6 +83,7 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
   const [editingLog, setEditingLog] = useState<LogEntry | null>(null);
   const [editLogDate, setEditLogDate] = useState('');
   const [editHours, setEditHours] = useState<number | string>(0);
+  const [editCost, setEditCost] = useState<number | string>('');
   const [editComment, setEditComment] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -104,6 +121,7 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
     setEditingLog(log);
     setEditLogDate(log.log_date);
     setEditHours(log.working_hours);
+    setEditCost(log.cost !== undefined && log.cost !== null ? Number(log.cost) : '');
     setEditComment(log.comment || '');
   };
 
@@ -121,6 +139,7 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
       const res = await apiService.put(`/timesheets/${editingLog.timesheet_id}`, {
         log_date: editLogDate,
         working_hours: hrs,
+        cost: editCost !== '' ? Number(editCost) : undefined,
         comment: editComment,
       });
 
@@ -160,18 +179,33 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
   };
 
   const exportToCsv = () => {
-    if (!data || !data.logs || data.logs.length === 0) return;
-    const headers = ['Log Date', 'Employee', 'Employee Code', 'Work Hours', 'Remarks / Comment', 'Created Date'];
-    const rows = data.logs.map((l) => [
+    if (!data) return;
+    const hasLogs = data.logs && data.logs.length > 0;
+    const hasPayments = data.payment_logs && data.payment_logs.length > 0;
+    if (!hasLogs && !hasPayments) return;
+    const headers = ['Category', 'Log Date', 'Employee / Payee', 'Code / Ref', 'Work Hours', 'Amount', 'Status', 'Remarks / Comment'];
+    const tsRows = (data.logs || []).map((l) => [
+      'Timesheet',
       l.log_date,
       `"${l.employee_name}"`,
       `"${l.employee_code}"`,
       l.working_hours,
+      Number(l.cost || 0).toFixed(2),
+      'logged',
       `"${(l.comment || '').replace(/"/g, '""')}"`,
-      new Date(l.created_at).toLocaleDateString(),
+    ]);
+    const payRows = (data.payment_logs || []).map((p) => [
+      p.source_type,
+      p.log_date ? String(p.log_date).slice(0, 10) : '',
+      `"${p.payee_name || ''}"`,
+      `"${p.reference_no || p.labour_type || ''}"`,
+      p.hours || 0,
+      Number(p.amount || 0).toFixed(2),
+      p.status || '',
+      `"${(p.remarks || '').replace(/"/g, '""')}"`,
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...tsRows.map((e) => e.join(',')), ...payRows.map((e) => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
@@ -273,19 +307,63 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
                   Remaining Hours
                 </div>
-                <div
-                  style={{
-                    fontSize: '1.25rem',
-                    fontWeight: 700,
-                    color: data.remaining_hours === 0 ? '#ef4444' : '#f59e0b',
-                    marginTop: '0.2rem',
-                  }}
-                >
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>
                   {data.remaining_hours}h
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: 'var(--card-bg, #ffffff)',
+                  padding: '0.75rem 1rem',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color, #e2e8f0)',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+                  Payments / Cost Used
+                </div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#8b5cf6', marginTop: '0.2rem' }}>
+                  {Number(data.total_payment_cost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
             </div>
           </div>
+
+          {data.payment_logs && data.payment_logs.length > 0 && (
+            <div style={{ border: '1px solid var(--border-color, #e2e8f0)', borderRadius: '10px', padding: '0.85rem', background: 'var(--card-bg, #ffffff)' }}>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--text-main)' }}>
+                Payments & Costs Used Under Task ({data.payment_logs.length})
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.4rem' }}>Date</th>
+                      <th style={{ padding: '0.4rem' }}>Payee / Worker</th>
+                      <th style={{ padding: '0.4rem' }}>Type</th>
+                      <th style={{ padding: '0.4rem', textAlign: 'right' }}>Hours</th>
+                      <th style={{ padding: '0.4rem', textAlign: 'right' }}>Amount</th>
+                      <th style={{ padding: '0.4rem' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.payment_logs.map((p, idx) => (
+                      <tr key={`${p.source_type}-${p.id}-${idx}`} style={{ borderBottom: '1px dashed var(--border-color, #e2e8f0)' }}>
+                        <td style={{ padding: '0.4rem' }}>{p.log_date ? String(p.log_date).slice(0, 10) : '-'}</td>
+                        <td style={{ padding: '0.4rem', fontWeight: 600 }}>{p.payee_name}</td>
+                        <td style={{ padding: '0.4rem' }}>{p.source_type.replace(/_/g, ' ')}</td>
+                        <td style={{ padding: '0.4rem', textAlign: 'right' }}>{Number(p.hours || 0).toFixed(2)}h</td>
+                        <td style={{ padding: '0.4rem', textAlign: 'right', fontWeight: 700 }}>{Number(p.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td style={{ padding: '0.4rem' }}>{p.status || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Action Toolbar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -400,6 +478,15 @@ export const LogHistoryModal: React.FC<LogHistoryModalProps> = ({
               value={editHours}
               onChange={(e) => setEditHours(e.target.value === '' ? '' : parseFloat(e.target.value))}
               required
+            />
+
+            <FormInput
+              label="Actual Amount / Cost Used"
+              type="number"
+              step="0.01"
+              min="0"
+              value={editCost}
+              onChange={(e) => setEditCost(e.target.value === '' ? '' : parseFloat(e.target.value))}
             />
 
             <div className="form-group">

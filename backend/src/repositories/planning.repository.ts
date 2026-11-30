@@ -361,7 +361,7 @@ export class PlanningRepository {
           quotation.new_project_name || null,
           quotation.start_date || null,
           quotation.end_date || null,
-          quotation.total_amount || 0.00,
+          quotation.subtotal_amount || quotation.total_amount || 0.00, // Planning execution budget = main amount without discount and taxes
           quotation.tax_amount || 0.00,
           quotation.terms_conditions || null,
           userId || quotation.created_by || null,
@@ -451,20 +451,26 @@ export class PlanningRepository {
         if (planWbsId) {
           await connection.query(
             `INSERT INTO planning_wbs_labour (
-               planning_id, planning_wbs_id, quotation_labour_id, labour_id,
-               labour_name, labour_type, worker_count, hours, rate, amount,
-               start_date, end_date
-             ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+               planning_id, planning_wbs_id, quotation_labour_id, costing_category, labour_id, contractor_id,
+               labour_name, labour_type, contract_type, worker_count, hours, estimated_days, rate, amount,
+               milestone_terms, start_date, end_date
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               planningId,
               planWbsId,
               ql.id,
+              ql.costing_category || (ql.labour_type === 'contractor' ? 'contractor' : 'labour'),
               ql.labour_id || null,
+              ql.contractor_id || null,
               ql.labour_name,
               ql.labour_type || null,
+              ql.contract_type || 'quantity_rate',
+              ql.worker_count || 1,
               ql.hours || 0,
+              ql.estimated_days || null,
               ql.rate || 0,
               ql.amount || 0,
+              ql.milestone_terms || null,
               ql.start_date || quotation.start_date || null,
               ql.end_date || quotation.end_date || null,
             ]
@@ -744,14 +750,16 @@ export class PlanningRepository {
           if (l.planning_wbs_id && l.labour_name) {
             await connection.query(
               `INSERT INTO planning_wbs_labour (
-                 planning_id, planning_wbs_id, labour_id, labour_name, labour_type,
-                 worker_count, hours, rate, amount, start_date, end_date, notes
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 planning_id, planning_wbs_id, costing_category, labour_id, contractor_id, labour_name, labour_type, contract_type,
+                 worker_count, hours, estimated_days, rate, amount, milestone_terms, start_date, end_date, notes
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               [
-                id, l.planning_wbs_id, l.labour_id || null, l.labour_name, l.labour_type || null,
+                id, l.planning_wbs_id,
+                l.costing_category || (l.labour_type === 'contractor' ? 'contractor' : 'labour'),
+                l.labour_id || null, l.contractor_id || null, l.labour_name, l.labour_type || null, l.contract_type || 'quantity_rate',
                 l.workers_count !== undefined ? l.workers_count : (l.worker_count !== undefined ? l.worker_count : 1),
-                l.hours || 0, l.rate || 0, l.amount || (Number(l.hours || 0) * Number(l.rate || 0)),
-                l.start_date || null, l.end_date || null, l.notes || null
+                l.hours || 0, l.estimated_days || null, l.rate || 0, l.amount || (Number(l.hours || 0) * Number(l.rate || 0)),
+                l.milestone_terms || null, l.start_date || null, l.end_date || null, l.notes || null
               ]
             );
           }
@@ -808,6 +816,21 @@ export class PlanningRepository {
       // 8. Sync Payment Slabs & Milestones Schedule
       const slabsToSave = data.payment_slabs || data.slabs;
       if (slabsToSave && Array.isArray(slabsToSave)) {
+        let totalSlabPct = 0;
+        for (let i = 0; i < slabsToSave.length; i++) {
+          const rawPct = slabsToSave[i].percentage;
+          if (rawPct != null && rawPct !== '') {
+            const p = Number(rawPct);
+            if (isNaN(p) || p < 0 || p > 100) {
+              throw Object.assign(new Error(`Payment slab "${slabsToSave[i].slab_name || `Milestone ${i + 1}`}" percentage must be between 0% and 100%.`), { statusCode: 400 });
+            }
+            totalSlabPct += p;
+          }
+        }
+        if (totalSlabPct > 100.01) {
+          throw Object.assign(new Error(`Total payment slab percentage cannot exceed 100%. Current sum: ${Number(totalSlabPct.toFixed(2))}%`), { statusCode: 400 });
+        }
+
         await connection.query(
           `DELETE FROM payment_slabs WHERE quotation_id = ? AND (is_invoiced = 0 OR is_invoiced IS NULL)`,
           [currentPlan.quotation_id]
@@ -952,7 +975,13 @@ export class PlanningRepository {
     // Financial and Budget Parity validations
     const totalDisciplineBudget = (planning.wbs || []).reduce((sum: number, w: any) => sum + Number(w.budget_amount || 0), 0);
     const totalTasksBudget = (planning.tasks || []).reduce((sum: number, t: any) => sum + Number(t.budget || t.estimated_cost || 0), 0);
-    const totalSlabsAmount = (planning.payment_slabs || []).reduce((sum: number, s: any) => sum + Number(s.calculated_amount || s.fixed_amount || 0), 0);
+    const totalSlabsBaseAmount = (planning.payment_slabs || []).reduce((sum: number, s: any) => {
+      if (s.base_amount != null && Number(s.base_amount) > 0) return sum + Number(s.base_amount);
+      if (totalDisciplineBudget > 0 && s.percentage != null && Number(s.percentage) > 0) {
+        return sum + ((totalDisciplineBudget * Number(s.percentage)) / 100);
+      }
+      return sum + Number(s.calculated_amount || s.fixed_amount || 0);
+    }, 0);
     const totalSlabsPercentage = (planning.payment_slabs || []).reduce((sum: number, s: any) => sum + Number(s.percentage || 0), 0);
 
     // Payment Slabs total percentage warning
@@ -962,19 +991,19 @@ export class PlanningRepository {
       }
     }
 
-    // Task Budget vs Discipline Budget parity check
+    // Task Budget vs Discipline Budget parity check (without discount and taxes)
     if (planning.tasks && planning.tasks.length > 0 && totalDisciplineBudget > 0) {
       const taskDiff = Math.abs(totalTasksBudget - totalDisciplineBudget);
       if (taskDiff > 0.01) {
-        warnings.push(`Task budgets total (₹${totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ₹${taskDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+        warnings.push(`Task budgets total (${planning.currency_symbol || 'AED'}${totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (${planning.currency_symbol || 'AED'}${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ${planning.currency_symbol || 'AED'}${taskDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
       }
     }
 
-    // Payment Slabs vs Discipline Budget parity check
+    // Payment Slabs vs Discipline Budget parity check (matches main amount without discount and taxes)
     if (planning.payment_slabs && planning.payment_slabs.length > 0 && totalDisciplineBudget > 0) {
-      const slabDiff = Math.abs(totalSlabsAmount - totalDisciplineBudget);
-      if (slabDiff > 0.01) {
-        warnings.push(`Payment slabs total (₹${totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (₹${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ₹${slabDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+      const slabDiff = Math.abs(totalSlabsBaseAmount - totalDisciplineBudget);
+      if (slabDiff > 0.05) {
+        warnings.push(`Payment slabs base budget (${planning.currency_symbol || 'AED'}${totalSlabsBaseAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (${planning.currency_symbol || 'AED'}${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ${planning.currency_symbol || 'AED'}${slabDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
       }
     }
 
@@ -1143,29 +1172,37 @@ export class PlanningRepository {
       } else {
         // --- CASE 2: EXISTING PROJECT UPDATE (Smart Sync) ---
         projectAction = 'updated';
-        await connection.query(
-          `UPDATE projects SET 
-             start_date = COALESCE(?, start_date),
-             end_date = COALESCE(?, end_date),
-             budget_amount = ?,
-             project_type_id = COALESCE(?, project_type_id),
-             planning_id = ?,
-             currency_id = COALESCE(?, currency_id),
-             exchange_rate = COALESCE(?, exchange_rate),
-             terms_conditions = COALESCE(?, terms_conditions)
-           WHERE project_id = ?`,
-          [
-            planning.start_date,
-            planning.end_date,
-            planning.total_budget,
-            planning.project_type_id,
-            id,
-            quotation?.currency_id || planning.currency_id || null,
-            quotation?.exchange_rate || planning.exchange_rate || 1.0,
-            planning.terms_conditions,
-            projectId
-          ]
+        const [existingProjRows]: any = await connection.query(
+          `SELECT customer_management_type FROM projects WHERE project_id = ?`,
+          [projectId]
         );
+        const isMultiCustomerProj = existingProjRows[0]?.customer_management_type === 'multiple_customers';
+
+        if (!isMultiCustomerProj) {
+          await connection.query(
+            `UPDATE projects SET 
+               start_date = COALESCE(?, start_date),
+               end_date = COALESCE(?, end_date),
+               budget_amount = ?,
+               project_type_id = COALESCE(?, project_type_id),
+               planning_id = ?,
+               currency_id = COALESCE(?, currency_id),
+               exchange_rate = COALESCE(?, exchange_rate),
+               terms_conditions = COALESCE(?, terms_conditions)
+             WHERE project_id = ?`,
+            [
+              planning.start_date,
+              planning.end_date,
+              planning.total_budget,
+              planning.project_type_id,
+              id,
+              quotation?.currency_id || planning.currency_id || null,
+              quotation?.exchange_rate || planning.exchange_rate || 1.0,
+              planning.terms_conditions,
+              projectId
+            ]
+          );
+        }
         await connection.query(`UPDATE planning SET project_id = ? WHERE id = ?`, [projectId, id]);
       }
 
@@ -1535,16 +1572,29 @@ export class PlanningRepository {
         );
       }
 
-      // 9. Sync Payment Slabs to Project
+      // 9. Sync Payment Slabs to Project (preserving customer & allocation context)
       await connection.query(
-        `UPDATE payment_slabs SET project_id = ? WHERE quotation_id = ? AND (project_id IS NULL OR project_id = 0)`,
-        [projectId, planning.quotation_id]
+        `UPDATE payment_slabs SET
+           project_id = ?,
+           customer_id = COALESCE(customer_id, ?),
+           project_customer_id = COALESCE(project_customer_id, ?),
+           allocation_id = COALESCE(allocation_id, ?)
+         WHERE quotation_id = ? AND (project_id IS NULL OR project_id = 0 OR project_customer_id IS NULL)`,
+        [
+          projectId,
+          quotation?.customer_id || planning.customer_id || null,
+          quotation?.project_customer_id || null,
+          quotation?.allocation_id || null,
+          planning.quotation_id,
+        ]
       );
 
       await connection.commit();
 
-      // 10. Auto-process all milestone invoices for Discipline projects
+      // 10. Auto-process all milestone invoices ONLY for Single-Customer Discipline projects
       try {
+        const [projMeta]: any = await dbPool.query(`SELECT customer_management_type FROM projects WHERE project_id = ?`, [projectId]);
+        const isMultiProj = projMeta[0]?.customer_management_type === 'multiple_customers';
         const [modRows]: any = await dbPool.query(
           `SELECT module_type FROM project_modules WHERE project_id = ? AND module_type = 'discipline'`,
           [projectId]
@@ -1553,7 +1603,7 @@ export class PlanningRepository {
           `SELECT COUNT(*) as cnt FROM payment_slabs WHERE project_id = ?`,
           [projectId]
         );
-        if ((modRows.length > 0 || quotation?.quotation_type === 'discipline') && (slabCountRows[0]?.cnt || 0) > 0) {
+        if (!isMultiProj && (modRows.length > 0 || quotation?.quotation_type === 'discipline') && (slabCountRows[0]?.cnt || 0) > 0) {
           const { InvoiceService } = await import('../services/invoice.service');
           const invoiceService = new InvoiceService();
           await invoiceService.generateAdvancedInvoices({

@@ -54,7 +54,15 @@ export class ProjectFinancialRepository {
          SUM(CASE WHEN p.status = 'active' THEN 1 ELSE 0 END) AS active_projects,
          SUM(CASE WHEN p.status = 'completed' THEN 1 ELSE 0 END) AS completed_projects,
          SUM(CASE WHEN (p.status = 'active' OR p.status = 'in-progress') AND p.end_date < CURRENT_DATE THEN 1 ELSE 0 END) AS delayed_projects,
-         COALESCE(SUM(CASE WHEN COALESCE(p.approved_quotation_value, 0) > 0 THEN p.approved_quotation_value ELSE COALESCE(p.budget_amount, 0) END), 0) AS total_contract_value,
+         COALESCE(SUM(CASE
+           WHEN p.customer_management_type = 'multiple_customers' THEN COALESCE(
+             NULLIF((SELECT SUM(pc.agreement_value) FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.is_deleted = 0 AND pc.status IN ('reserved','booked','agreement_pending','active')), 0),
+             NULLIF(p.approved_quotation_value, 0),
+             COALESCE(p.budget_amount, 0)
+           )
+           WHEN COALESCE(p.approved_quotation_value, 0) > 0 THEN p.approved_quotation_value
+           ELSE COALESCE(p.budget_amount, 0)
+         END), 0) AS total_contract_value,
          COALESCE(SUM(COALESCE(p.budget_amount, 0)), 0) AS total_budget_amount
        FROM projects p
        WHERE ${prjWhere}`,
@@ -117,18 +125,24 @@ export class ProjectFinancialRepository {
     // Customer Invoiced & Verified Collections
     const [invRows] = await dbPool.query<RowDataPacket[]>(
       `SELECT 
-         COALESCE(SUM(i.total_amount), 0) AS total_invoiced,
+         COALESCE(SUM(CASE WHEN i.is_credit_note = 1 THEN -ABS(i.total_amount) ELSE i.total_amount END), 0) AS total_invoiced,
          COALESCE((
            SELECT SUM(ip.amount) 
            FROM invoice_payments ip 
            JOIN invoices inv ON ip.invoice_id = inv.invoice_id
            JOIN projects prj ON inv.project_id = prj.project_id
            WHERE ip.status = 'completed' AND ${prjWhere.replace(/p\./g, 'prj.')}
+         ), 0) + COALESCE((
+           SELECT SUM(ra.allocated_amount)
+           FROM receipt_allocations ra
+           JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+           JOIN projects prj ON crv.project_id = prj.project_id
+           WHERE COALESCE(crv.is_cancelled, 0) = 0 AND ${prjWhere.replace(/p\./g, 'prj.')}
          ), 0) AS total_cash_collected
        FROM invoices i
        JOIN projects p ON i.project_id = p.project_id
        WHERE i.status != 'cancelled' AND ${prjWhere}`,
-      prjParams.concat(prjParams)
+      prjParams.concat(prjParams, prjParams)
     );
 
     // Labour paid cash outflows
@@ -261,11 +275,26 @@ export class ProjectFinancialRepository {
         p.project_code,
         p.project_name,
         p.status AS project_status,
+        COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
         p.start_date,
         p.end_date,
-        COALESCE(p.approved_quotation_value, p.budget_amount, 0) AS approved_contract_value,
+        CASE
+          WHEN p.customer_management_type = 'multiple_customers' THEN COALESCE(
+            NULLIF((SELECT SUM(pc.agreement_value) FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.is_deleted = 0 AND pc.status IN ('reserved','booked','agreement_pending','active')), 0),
+            NULLIF(p.approved_quotation_value, 0),
+            COALESCE(p.budget_amount, 0)
+          )
+          ELSE COALESCE(p.approved_quotation_value, p.budget_amount, 0)
+        END AS approved_contract_value,
         COALESCE(p.budget_amount, 0) AS approved_budget,
-        COALESCE(c.customer_name, p.client_name, 'Direct Client') AS customer_name,
+        CASE
+          WHEN p.customer_management_type = 'multiple_customers' THEN CONCAT(
+            'Multiple Customers (',
+            (SELECT COUNT(*) FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.is_deleted = 0 AND pc.status IN ('reserved','booked','agreement_pending','active')),
+            ')'
+          )
+          ELSE COALESCE(c.customer_name, p.client_name, 'Direct Client')
+        END AS customer_name,
         COALESCE(c.customer_code, p.client_code, '') AS customer_code,
         COALESCE(pm.name, 'Unassigned') AS project_manager_name,
         -- Weighted Progress from Project WBS or Tasks
@@ -305,13 +334,17 @@ export class ProjectFinancialRepository {
         ), 0) AS vendor_cost,
         -- Total Invoiced
         COALESCE((
-          SELECT SUM(total_amount) FROM invoices WHERE project_id = p.project_id AND status != 'cancelled'
+          SELECT SUM(CASE WHEN is_credit_note = 1 THEN -ABS(total_amount) ELSE total_amount END) FROM invoices WHERE project_id = p.project_id AND status != 'cancelled'
         ), 0) AS total_invoiced,
         -- Total Cash Collected
         COALESCE((
           SELECT SUM(ip.amount) FROM invoice_payments ip 
           JOIN invoices inv ON ip.invoice_id = inv.invoice_id 
           WHERE inv.project_id = p.project_id AND ip.status = 'completed'
+        ), 0) + COALESCE((
+          SELECT SUM(ra.allocated_amount) FROM receipt_allocations ra
+          JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+          WHERE crv.project_id = p.project_id AND COALESCE(crv.is_cancelled, 0) = 0
         ), 0) AS total_collected
       FROM projects p
       LEFT JOIN customers c ON p.customer_id = c.customer_id
@@ -329,8 +362,8 @@ export class ProjectFinancialRepository {
       params.push(filters.manager_id, filters.manager_id);
     }
     if (filters?.customer_id) {
-      sql += ` AND p.customer_id = ?`;
-      params.push(filters.customer_id);
+      sql += ` AND (p.customer_id = ? OR EXISTS (SELECT 1 FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.customer_id = ? AND pc.is_deleted = 0))`;
+      params.push(filters.customer_id, filters.customer_id);
     }
     if (filters?.status) {
       sql += ` AND p.status = ?`;
@@ -589,62 +622,133 @@ export class ProjectFinancialRepository {
   // 5. Customer-Wise Financial Report
   // ─────────────────────────────────────────────────────────────────────────
   async getCustomerWiseFinancials(customerId?: number): Promise<any[]> {
-    let sql = `
-      SELECT 
-        c.customer_id,
-        c.customer_code,
-        c.customer_name,
-        p.project_id,
-        p.project_code,
-        p.project_name,
-        COALESCE(p.approved_quotation_value, p.budget_amount, 0) AS approved_agreement_value,
-        -- Invoiced
-        COALESCE((
-          SELECT SUM(i.total_amount) 
-          FROM invoices i 
-          WHERE i.customer_id = c.customer_id AND (p.project_id IS NULL OR i.project_id = p.project_id) AND i.status != 'cancelled'
-        ), 0) AS total_invoiced,
-        -- Payments Received
-        COALESCE((
-          SELECT SUM(ip.amount) 
-          FROM invoice_payments ip 
-          JOIN invoices inv ON ip.invoice_id = inv.invoice_id
-          WHERE inv.customer_id = c.customer_id AND (p.project_id IS NULL OR inv.project_id = p.project_id) AND ip.status = 'completed'
-        ), 0) AS payments_received,
-        -- TDS & Approved Deductions
-        COALESCE((
-          SELECT SUM(tds.tds_amount)
-          FROM customer_tds_credits tds
-          WHERE tds.customer_id = c.customer_id
-        ), 0) AS approved_deductions,
-        -- Overdue Invoices Amount
-        COALESCE((
-          SELECT SUM(inv_o.total_amount - COALESCE(pmt_o.p_amt, 0))
-          FROM invoices inv_o
-          LEFT JOIN (
-            SELECT invoice_id, SUM(amount) AS p_amt FROM invoice_payments WHERE status = 'completed' GROUP BY invoice_id
-          ) pmt_o ON inv_o.invoice_id = pmt_o.invoice_id
-          WHERE inv_o.customer_id = c.customer_id AND (p.project_id IS NULL OR inv_o.project_id = p.project_id)
-            AND inv_o.status != 'cancelled' AND inv_o.due_date < CURRENT_DATE
-        ), 0) AS overdue_amount,
-        -- Next Payment Due Date
-        (
-          SELECT MIN(inv_due.due_date)
-          FROM invoices inv_due
-          WHERE inv_due.customer_id = c.customer_id AND (p.project_id IS NULL OR inv_due.project_id = p.project_id)
-            AND inv_due.status IN ('issued', 'partially_paid') AND inv_due.due_date >= CURRENT_DATE
-        ) AS next_payment_due_date
-      FROM customers c
-      LEFT JOIN projects p ON (c.customer_id = p.customer_id AND (p.is_deleted = 0 OR p.is_deleted IS NULL))
-      WHERE (c.is_deleted = 0 OR c.is_deleted IS NULL)
-    `;
+    const custCond = customerId ? ' AND c.customer_id = ?' : '';
+    const params = customerId ? [customerId, customerId] : [];
+    const sql = `
+      SELECT * FROM (
+        -- 1. Single-Customer Projects
+        SELECT 
+          c.customer_id,
+          c.customer_code,
+          c.customer_name,
+          p.project_id,
+          p.project_code,
+          p.project_name,
+          COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
+          CAST(NULL AS UNSIGNED) AS project_customer_id,
+          CAST(NULL AS CHAR(60)) AS allocation_code,
+          CAST(NULL AS CHAR(150)) AS allocation_name,
+          COALESCE(NULLIF(p.approved_quotation_value, 0), p.budget_amount, 0) AS approved_agreement_value,
+          COALESCE((
+            SELECT SUM(CASE WHEN i.is_credit_note = 1 THEN -ABS(i.total_amount) ELSE i.total_amount END)
+            FROM invoices i 
+            WHERE i.customer_id = c.customer_id AND i.project_id = p.project_id AND i.status != 'cancelled'
+          ), 0) AS total_invoiced,
+          COALESCE((
+            SELECT SUM(ip.amount) 
+            FROM invoice_payments ip 
+            JOIN invoices inv ON ip.invoice_id = inv.invoice_id
+            WHERE inv.customer_id = c.customer_id AND inv.project_id = p.project_id AND ip.status = 'completed'
+          ), 0) + COALESCE((
+            SELECT SUM(ra.allocated_amount)
+            FROM receipt_allocations ra
+            JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+            WHERE crv.customer_id = c.customer_id AND crv.project_id = p.project_id AND COALESCE(crv.is_cancelled, 0) = 0
+          ), 0) AS payments_received,
+          CAST(0 AS DECIMAL(15,2)) AS approved_deductions,
+          COALESCE((
+            SELECT SUM(GREATEST(0, inv_o.total_amount - COALESCE(pmt_o.p_amt, 0)))
+            FROM invoices inv_o
+            LEFT JOIN (
+              SELECT invoice_id, SUM(amt) AS p_amt FROM (
+                SELECT invoice_id, amount AS amt FROM invoice_payments WHERE status = 'completed'
+                UNION ALL
+                SELECT ra.invoice_id, ra.allocated_amount AS amt FROM receipt_allocations ra JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id WHERE COALESCE(crv.is_cancelled, 0) = 0
+              ) x GROUP BY invoice_id
+            ) pmt_o ON inv_o.invoice_id = pmt_o.invoice_id
+            WHERE inv_o.customer_id = c.customer_id AND inv_o.project_id = p.project_id
+              AND inv_o.status != 'cancelled' AND inv_o.is_credit_note = 0 AND inv_o.due_date < CURRENT_DATE
+          ), 0) AS overdue_amount,
+          (
+            SELECT MIN(inv_due.due_date)
+            FROM invoices inv_due
+            WHERE inv_due.customer_id = c.customer_id AND inv_due.project_id = p.project_id
+              AND inv_due.status IN ('sent', 'approved', 'partially_paid') AND inv_due.due_date >= CURRENT_DATE
+          ) AS next_payment_due_date
+        FROM projects p
+        JOIN customers c ON p.customer_id = c.customer_id
+        WHERE (p.is_deleted = 0 OR p.is_deleted IS NULL)
+          AND COALESCE(p.customer_management_type, 'single_customer') = 'single_customer'
+          AND (c.is_deleted = 0 OR c.is_deleted IS NULL)
+          ${custCond}
 
-    const params: any[] = [];
-    if (customerId) {
-      sql += ` AND c.customer_id = ?`;
-      params.push(customerId);
-    }
-    sql += ` ORDER BY c.customer_name ASC, p.project_name ASC`;
+        UNION ALL
+
+        -- 2. Multi-Customer Project Allocations / Agreements
+        SELECT
+          c.customer_id,
+          c.customer_code,
+          c.customer_name,
+          p.project_id,
+          p.project_code,
+          p.project_name,
+          'multiple_customers' AS customer_management_type,
+          pc.id AS project_customer_id,
+          pa.allocation_code,
+          pa.allocation_name,
+          COALESCE(pc.agreement_value, 0) AS approved_agreement_value,
+          COALESCE((
+            SELECT SUM(CASE WHEN i.is_credit_note = 1 THEN -ABS(i.total_amount) ELSE i.total_amount END)
+            FROM invoices i
+            WHERE i.project_customer_id = pc.id AND i.status != 'cancelled'
+          ), 0) AS total_invoiced,
+          COALESCE((
+            SELECT SUM(ip.amount)
+            FROM invoice_payments ip
+            JOIN invoices inv ON ip.invoice_id = inv.invoice_id
+            WHERE inv.project_customer_id = pc.id AND ip.status = 'completed'
+          ), 0) + COALESCE((
+            SELECT SUM(ra.allocated_amount)
+            FROM receipt_allocations ra
+            JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+            WHERE crv.project_customer_id = pc.id AND COALESCE(crv.is_cancelled, 0) = 0
+          ), 0) AS payments_received,
+          COALESCE((
+            SELECT SUM(tds.tds_amount)
+            FROM customer_tds_credits tds
+            WHERE tds.project_customer_id = pc.id AND COALESCE(tds.status, '') != 'rejected'
+          ), 0) AS approved_deductions,
+          COALESCE((
+            SELECT SUM(GREATEST(0, inv_o.total_amount - COALESCE(pmt_o.p_amt, 0)))
+            FROM invoices inv_o
+            LEFT JOIN (
+              SELECT invoice_id, SUM(amt) AS p_amt FROM (
+                SELECT invoice_id, amount AS amt FROM invoice_payments WHERE status = 'completed'
+                UNION ALL
+                SELECT ra.invoice_id, ra.allocated_amount AS amt FROM receipt_allocations ra JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id WHERE COALESCE(crv.is_cancelled, 0) = 0
+              ) x GROUP BY invoice_id
+            ) pmt_o ON inv_o.invoice_id = pmt_o.invoice_id
+            WHERE inv_o.project_customer_id = pc.id
+              AND inv_o.status != 'cancelled' AND inv_o.is_credit_note = 0 AND inv_o.due_date < CURRENT_DATE
+          ), 0) AS overdue_amount,
+          (
+            SELECT MIN(inv_due.due_date)
+            FROM invoices inv_due
+            WHERE inv_due.project_customer_id = pc.id
+              AND inv_due.status IN ('sent', 'approved', 'partially_paid') AND inv_due.due_date >= CURRENT_DATE
+          ) AS next_payment_due_date
+        FROM project_customers pc
+        JOIN projects p ON pc.project_id = p.project_id
+        JOIN customers c ON pc.customer_id = c.customer_id
+        LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id
+        WHERE pc.is_deleted = 0
+          AND pc.status IN ('reserved', 'booked', 'agreement_pending', 'active')
+          AND (p.is_deleted = 0 OR p.is_deleted IS NULL)
+          AND (c.is_deleted = 0 OR c.is_deleted IS NULL)
+          ${custCond}
+      ) combined_fin
+      ORDER BY combined_fin.customer_name ASC, combined_fin.project_name ASC, combined_fin.allocation_code ASC
+    `;
 
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
 
@@ -663,6 +767,10 @@ export class ProjectFinancialRepository {
         project_id: r.project_id,
         project_code: r.project_code,
         project_name: r.project_name || 'All Assigned Projects',
+        customer_management_type: r.customer_management_type,
+        project_customer_id: r.project_customer_id || null,
+        allocation_code: r.allocation_code || null,
+        allocation_name: r.allocation_name || null,
         approved_agreement_value: agreement,
         total_invoiced: invoiced,
         verified_payments_received: received,

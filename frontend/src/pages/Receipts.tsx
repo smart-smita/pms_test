@@ -6,11 +6,12 @@ import { Badge } from '../components/common/Badge';
 import { FormInput } from '../components/forms/FormInput';
 import { FormSelect } from '../components/forms/FormSelect';
 import { apiRequest } from '../services/api';
-import { Plus, Eye, XCircle, RefreshCw } from 'lucide-react';
+import { Plus, Eye, XCircle, RefreshCw, FileText } from 'lucide-react';
 import { SearchableSelect } from '../components/forms/SearchableSelect';
 import { showSuccess, showError } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
 import { useModuleFilter } from '../context/ModuleFilterContext';
+import { ReceiptLivePreviewModal } from '../components/receipts/ReceiptLivePreviewModal';
 
 interface ReceiptRow {
   receipt_id: number;
@@ -46,6 +47,8 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [previewReceiptId, setPreviewReceiptId] = useState<number | null>(null);
+  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
 
   const [selectedReceipt, setSelectedReceipt] = useState<ReceiptRow | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -54,6 +57,9 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   // Form State
   const [formData, setFormData] = useState({
     project_id: projectId ? String(projectId) : '',
+    customer_id: '',
+    project_customer_id: '',
+    allocation_id: '',
     total_amount_received: '',
     receipt_date: new Date().toISOString().slice(0, 10),
     payment_mode: 'BANK_TRANSFER',
@@ -62,6 +68,7 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     allocation_method: 'fifo',
     remarks: '',
   });
+  const [projectAllocations, setProjectAllocations] = useState<any[]>([]);
 
   useEffect(() => {
     fetchMasters();
@@ -70,6 +77,27 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
   useEffect(() => {
     fetchReceipts();
   }, [selectedProjectId, projectId]);
+
+  useEffect(() => {
+    if (!formData.project_id) {
+      setProjectAllocations([]);
+      return;
+    }
+    const sp = projects.find((p: any) => String(p.project_id) === String(formData.project_id));
+    if (sp?.customer_management_type === 'multiple_customers') {
+      apiRequest<any[]>(`/projects/${formData.project_id}/allocations`)
+        .then((res) => {
+          if (res.success && Array.isArray(res.data)) {
+            setProjectAllocations(res.data.filter((a: any) => a.project_customer_id && a.customer_id));
+          } else {
+            setProjectAllocations([]);
+          }
+        })
+        .catch(() => setProjectAllocations([]));
+    } else {
+      setProjectAllocations([]);
+    }
+  }, [formData.project_id, projects]);
 
   const fetchMasters = async () => {
     try {
@@ -118,6 +146,11 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       showError('Please select a project');
       return;
     }
+    const sp = projects.find((p: any) => String(p.project_id) === String(formData.project_id));
+    if (sp?.customer_management_type === 'multiple_customers' && !formData.project_customer_id) {
+      showError('Please select a Customer / Allocation Agreement for this Multi-Customer project');
+      return;
+    }
     const amt = parseFloat(formData.total_amount_received);
     if (isNaN(amt) || amt <= 0) {
       showError('Please enter a valid receipt amount');
@@ -130,6 +163,9 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
         method: 'POST',
         body: JSON.stringify({
           project_id: Number(formData.project_id),
+          customer_id: formData.customer_id ? Number(formData.customer_id) : undefined,
+          project_customer_id: formData.project_customer_id ? Number(formData.project_customer_id) : undefined,
+          allocation_id: formData.allocation_id ? Number(formData.allocation_id) : undefined,
           total_amount_received: amt,
           receipt_date: formData.receipt_date,
           payment_mode: formData.payment_mode,
@@ -145,6 +181,9 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
         setIsRecordModalOpen(false);
         setFormData({
           project_id: projectId ? String(projectId) : '',
+          customer_id: '',
+          project_customer_id: '',
+          allocation_id: '',
           total_amount_received: '',
           receipt_date: new Date().toISOString().slice(0, 10),
           payment_mode: 'BANK_TRANSFER',
@@ -214,16 +253,16 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
     },
     ...(!projectId
       ? [
-          {
-            header: 'Project',
-            accessor: (r: ReceiptRow) => (
-              <div>
-                <div style={{ fontWeight: 600 }}>{r.project_name || `Project #${r.project_id}`}</div>
-                {r.customer_name && <small style={{ color: 'var(--text-secondary)' }}>{r.customer_name}</small>}
-              </div>
-            ),
-          },
-        ]
+        {
+          header: 'Project',
+          accessor: (r: ReceiptRow) => (
+            <div>
+              <div style={{ fontWeight: 600 }}>{r.project_name || `Project #${r.project_id}`}</div>
+              {r.customer_name && <small style={{ color: 'var(--text-secondary)' }}>{r.customer_name}</small>}
+            </div>
+          ),
+        },
+      ]
       : []),
     {
       header: 'Date',
@@ -273,6 +312,18 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
       header: 'Actions',
       accessor: (r) => (
         <div style={{ display: 'flex', gap: '0.4rem' }}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setPreviewReceiptId(r.receipt_id);
+              setIsPreviewModalOpen(true);
+            }}
+            title="Live Preview Voucher with Country Design"
+            style={{ color: '#059669', borderColor: '#059669' }}
+          >
+            <FileText size={15} />
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -355,11 +406,42 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
             <SearchableSelect
               options={projects.map((p) => ({ value: String(p.project_id), label: `${p.project_name} (${p.project_code})` }))}
               value={formData.project_id}
-              onChange={(val) => setFormData({ ...formData, project_id: val })}
+              onChange={(val) => setFormData({ ...formData, project_id: val, customer_id: '', project_customer_id: '', allocation_id: '' })}
               placeholder="Select Project"
               required
             />
           </div>
+
+          {projectAllocations.length > 0 && (
+            <div>
+              <label style={{ fontSize: '0.85rem', fontWeight: 600, display: 'block', marginBottom: '0.35rem' }}>
+                Customer / Allocation Agreement *
+              </label>
+              <select
+                className="form-input"
+                style={{ width: '100%' }}
+                value={formData.project_customer_id}
+                onChange={(e) => {
+                  const pcId = e.target.value;
+                  const found = projectAllocations.find((a) => String(a.project_customer_id) === pcId);
+                  setFormData({
+                    ...formData,
+                    project_customer_id: pcId,
+                    allocation_id: found ? String(found.id) : '',
+                    customer_id: found ? String(found.customer_id) : '',
+                  });
+                }}
+                required
+              >
+                <option value="">-- Select Customer Allocation --</option>
+                {projectAllocations.map((a) => (
+                  <option key={a.project_customer_id} value={String(a.project_customer_id)}>
+                    {a.allocation_code} — {a.allocation_name} ({a.customer_name})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
             <FormInput
@@ -524,6 +606,18 @@ export const Receipts: React.FC<{ projectId?: number; hideHeader?: boolean }> = 
           </div>
         </div>
       </Modal>
+
+      {/* ── LIVE RECEIPT VOUCHER PREVIEW MODAL ── */}
+      {isPreviewModalOpen && previewReceiptId && (
+        <ReceiptLivePreviewModal
+          isOpen={isPreviewModalOpen}
+          onClose={() => {
+            setIsPreviewModalOpen(false);
+            setPreviewReceiptId(null);
+          }}
+          receiptId={previewReceiptId}
+        />
+      )}
     </div>
   );
 };

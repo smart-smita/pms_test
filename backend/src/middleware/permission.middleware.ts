@@ -15,6 +15,28 @@ export function requirePermission(moduleName: string, action: string) {
       const isSuperAdmin = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
       const isAdmin = roleName === 'Admin' || roleId === 1 || isSuperAdmin;
       const isFieldStaff = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
+      const isCustomerPortal = roleName === 'Customer Portal' || req.user.user_type === 'customer' || roleId === 2544;
+
+      // Customer Portal strict sandbox: view-only on customer-scoped modules & own profile
+      if (isCustomerPortal) {
+        const portalAllowedViewModules = [
+          'customer_portal',
+          'projects',
+          'project_allocations',
+          'project_customers',
+          'quotations',
+          'demands',
+          'invoices',
+          'payments',
+          'documents',
+          'profile',
+        ];
+        const isProfileSelfUpdate = moduleName === 'profile' && action === 'update';
+        if (!isProfileSelfUpdate && (action !== 'view' || !portalAllowedViewModules.includes(moduleName))) {
+          return sendError(res, `Forbidden: Customer Portal accounts do not have permission to ${action} ${moduleName}`, [], 403);
+        }
+        return next();
+      }
 
       // Super Admin bypass: Full unrestricted access
       if (isSuperAdmin) {

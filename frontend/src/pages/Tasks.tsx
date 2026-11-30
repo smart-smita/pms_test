@@ -217,6 +217,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     employee_id: user?.employee_id || (user as any)?.id || '',
     log_date: new Date().toISOString().split('T')[0],
     working_hours: '',
+    cost: '',
     comment: '',
   });
   const [isLoggingTimesheet, setIsLoggingTimesheet] = useState(false);
@@ -626,6 +627,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       employee_id: assigned[0] || '',
       log_date: new Date().toISOString().split('T')[0],
       working_hours: '',
+      cost: '',
       comment: '',
     });
     setIsTimesheetModalOpen(true);
@@ -664,6 +666,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           employee_id: Number(empId),
           log_date: timesheetForm.log_date,
           working_hours: hrs,
+          cost: timesheetForm.cost !== '' ? Number(timesheetForm.cost) : undefined,
           comment: timesheetForm.comment || null,
         })
       );
@@ -1690,6 +1693,18 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               />
             </div>
 
+            <div style={{ marginBottom: '0.85rem' }}>
+              <FormInput
+                label={`Actual Amount / Cost Used (${currencySymbol})`}
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Optional (auto-calculated from hourly rate if blank)"
+                value={timesheetForm.cost}
+                onChange={(e) => setTimesheetForm({ ...timesheetForm, cost: e.target.value })}
+              />
+            </div>
+
             {/* Hours Exceeded Realtime Validation Banner */}
             {Number(timesheetForm.working_hours || 0) > 0 &&
              Number(timesheetTask.estimated_hours || 0) > 0 &&
@@ -1775,11 +1790,12 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 error={formErrors.project_id}
               />
               <FormInput
-                label="Task Code"
+                label="Task Code (Auto-Generated)"
                 type="text"
                 value={taskCode}
                 onChange={(e) => setTaskCode(e.target.value)}
-                placeholder="TSK-..."
+                placeholder="Auto-generated on save"
+                disabled={!editingTask}
               />
               <FormInput
                 label="Task Name *"

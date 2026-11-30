@@ -3,26 +3,37 @@ import { dbPool } from '../config/db';
 import { ProjectRow } from '../types';
 
 export class ProjectRepository {
-  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string): Promise<ProjectRow[]> {
+  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number): Promise<ProjectRow[]> {
     let sql = `
       SELECT 
         p.project_id, p.project_code, p.project_name, p.project_address, p.client_name, p.client_code,
         p.project_manager_id,
         COALESCE(pm.name, '') AS project_manager_name,
         p.customer_id, cust.customer_name,
+        COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
         p.project_type_id, pt.type_name AS project_type_name,
         p.start_date, p.end_date, 
         COALESCE(p.currency_id, q.currency_id, q_plan.currency_id) AS currency_id, 
         COALESCE(cur.currency_code, cur_q.currency_code, cur_qp.currency_code, 'AED') AS currency_code, 
         COALESCE(cur.symbol, cur_q.symbol, cur_qp.symbol, 'AED') AS currency_symbol,
-        COALESCE(q.tax_percentage, q_plan.tax_percentage, 5.00) AS tax_percentage,
+        COALESCE(
+          NULLIF((SELECT SUM(qt.tax_percentage) FROM quotation_taxes qt WHERE qt.quotation_id = COALESCE(q.quotation_id, q_plan.quotation_id)), 0.00),
+          NULLIF(q.tax_percentage, 0.00),
+          NULLIF(q_plan.tax_percentage, 0.00),
+          5.00
+        ) AS tax_percentage,
         COALESCE(
           (SELECT GROUP_CONCAT(qt.tax_name SEPARATOR ', ') FROM quotation_taxes qt WHERE qt.quotation_id = COALESCE(q.quotation_id, q_plan.quotation_id)),
           q.tax_type,
           q_plan.tax_type,
-          'VAT'
+          'UAE VAT 5%'
         ) AS tax_name,
         COALESCE(q.tax_type, q_plan.tax_type, 'VAT') AS tax_type,
+        COALESCE(q.discount_amount, q_plan.discount_amount, 0.00) AS discount_amount,
+        COALESCE(q.discount_percentage, q_plan.discount_percentage, 0.00) AS discount_percentage,
+        COALESCE(q.discount_type, q_plan.discount_type, 'none') AS discount_type,
+        COALESCE(q.subtotal_amount, q_plan.subtotal_amount, 0.00) AS quotation_subtotal,
+        COALESCE(q.quotation_id, q_plan.quotation_id, p.source_quotation_id) AS source_quotation_id,
         p.emreads_id, p.contact_email, p.community_id, cm.community_name,
         p.nationality_id, n.nationality_name, p.country_id, co.country_name,
         p.latitude, p.longitude, p.radius_meters, p.project_date, p.status, p.note, p.budget_amount, p.created_at, p.updated_at, p.is_deleted,
@@ -90,6 +101,10 @@ export class ProjectRepository {
     if (status) {
       sql += ` AND p.status = ?`;
       params.push(status);
+    }
+    if (customerPortalId) {
+      sql += ` AND (p.customer_id = ? OR EXISTS (SELECT 1 FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.customer_id = ? AND pc.is_deleted = 0))`;
+      params.push(customerPortalId, customerPortalId);
     }
     if (search) {
       sql += ` AND (p.project_name LIKE ? OR p.project_code LIKE ? OR p.client_name LIKE ? OR cust.customer_name LIKE ?)`;
@@ -162,8 +177,8 @@ export class ProjectRepository {
     });
   }
 
-  async findById(id: number, managerId?: number, employeeId?: number, moduleType?: string): Promise<ProjectRow | null> {
-    const projects = await this.findAll(undefined, undefined, managerId, employeeId, moduleType);
+  async findById(id: number, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number): Promise<ProjectRow | null> {
+    const projects = await this.findAll(undefined, undefined, managerId, employeeId, moduleType, customerPortalId);
     return projects.find(p => p.project_id === id) || null;
   }
 
@@ -314,8 +329,8 @@ export class ProjectRepository {
     return result.affectedRows > 0;
   }
 
-  async getProject360Details(projectId: number, managerId?: number, employeeId?: number, moduleType?: string): Promise<any> {
-    const project = await this.findById(projectId, managerId, employeeId, moduleType);
+  async getProject360Details(projectId: number, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number): Promise<any> {
+    const project = await this.findById(projectId, managerId, employeeId, moduleType, customerPortalId);
     if (!project) return null;
 
     // 1. Fetch Customer Details
@@ -333,9 +348,13 @@ export class ProjectRepository {
       if (cRows.length > 0) customer = cRows[0];
     }
 
-    // 2. Fetch Latest Approved Quotation & Line Item Disciplines
+    // 2. Fetch Latest Approved Quotation & Line Item Disciplines (scoped if customerPortalId)
     let qSql = `SELECT * FROM quotations WHERE project_id = ? AND is_deleted = 0`;
     const qParams: any[] = [projectId];
+    if (customerPortalId) {
+      qSql += ` AND customer_id = ?`;
+      qParams.push(customerPortalId);
+    }
     if (moduleType && moduleType !== 'all') {
       qSql += ` AND (quotation_type = ? OR EXISTS (SELECT 1 FROM quotation_modules qm WHERE qm.quotation_id = quotations.quotation_id AND qm.module_type = ?) OR (quotation_type = 'combined' AND ? IN ('labour', 'materials')))`;
       qParams.push(moduleType, moduleType, moduleType);
@@ -367,60 +386,97 @@ export class ProjectRepository {
       [projectId, quotation ? quotation.quotation_id : 0]
     );
 
-    // 4. Fetch Tasks & Work Status Summary
-    const [taskRows]: any = await dbPool.query(
-      `SELECT t.*, w.wbs_name, w.wbs_code 
-       FROM tasks t 
-       LEFT JOIN project_wbs pw ON t.wbs_id = pw.id 
-       LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
-       WHERE t.project_id = ? 
-       ORDER BY t.task_id DESC`,
-      [projectId]
-    );
+    // 4. Fetch Tasks & Work Status Summary (hidden from customer portal users for internal execution privacy)
+    const [taskRows]: any = customerPortalId
+      ? [[]]
+      : await dbPool.query(
+          `SELECT t.*, w.wbs_name, w.wbs_code 
+           FROM tasks t 
+           LEFT JOIN project_wbs pw ON t.wbs_id = pw.id 
+           LEFT JOIN work_breakdown_structures w ON pw.wbs_id = w.id
+           WHERE t.project_id = ? AND (t.is_deleted = 0 OR t.is_deleted IS NULL)
+           ORDER BY t.task_id DESC`,
+          [projectId]
+        );
 
-    // 5. Fetch Invoices & Payments
+    // 5. Fetch Invoices & Payments (excluding cancelled invoices in financial totals, including receipt_allocations)
+    const invParams: any[] = [projectId];
+    let invWhere = `i.project_id = ?`;
+    if (customerPortalId) {
+      invWhere += ` AND i.customer_id = ?`;
+      invParams.push(customerPortalId);
+    }
     const [invRows]: any = await dbPool.query(
-      `SELECT i.*, cur.symbol AS currency_symbol, cur.currency_code 
+      `SELECT i.*, cur.symbol AS currency_symbol, cur.currency_code, c.customer_name
        FROM invoices i 
        LEFT JOIN currencies cur ON i.currency_id = cur.currency_id 
-       WHERE i.project_id = ? 
+       LEFT JOIN customers c ON i.customer_id = c.customer_id
+       WHERE ${invWhere}
        ORDER BY i.invoice_id DESC`,
-      [projectId]
+      invParams
     );
 
+    const pmtParams: any[] = [projectId];
+    let pmtExtraWhere = '';
+    if (customerPortalId) {
+      pmtExtraWhere = ` AND inv.customer_id = ?`;
+      pmtParams.push(customerPortalId);
+    }
     const [pmtRows]: any = await dbPool.query(
       `SELECT ip.*, inv.invoice_number 
        FROM invoice_payments ip 
        JOIN invoices inv ON ip.invoice_id = inv.invoice_id 
-       WHERE inv.project_id = ? 
+       WHERE inv.project_id = ? AND ip.status = 'completed' ${pmtExtraWhere}
        ORDER BY ip.payment_id DESC`,
-      [projectId]
+      pmtParams
+    );
+
+    const crvParams: any[] = [projectId];
+    let crvExtraWhere = '';
+    if (customerPortalId) {
+      crvExtraWhere = ` AND crv.customer_id = ?`;
+      crvParams.push(customerPortalId);
+    }
+    const [crvRows]: any = await dbPool.query(
+      `SELECT COALESCE(SUM(ra.allocated_amount), 0) AS total_allocated
+       FROM receipt_allocations ra
+       JOIN customer_receipt_vouchers crv ON ra.receipt_id = crv.receipt_id
+       WHERE crv.project_id = ? AND COALESCE(crv.is_cancelled, 0) = 0 ${crvExtraWhere}`,
+      crvParams
     );
 
     // 6. Fetch Site Surveys
-    const [surveyRows]: any = await dbPool.query(
-      `SELECT s.*, e.name AS inspector_name, d.discipline_name 
-       FROM site_surveys s 
-       LEFT JOIN employees e ON s.conducted_by = e.employee_id 
-       LEFT JOIN disciplines d ON s.discipline_id = d.discipline_id 
-       WHERE s.project_id = ?
-       ORDER BY s.survey_id DESC`,
-      [projectId]
-    );
+    const [surveyRows]: any = customerPortalId
+      ? [[]]
+      : await dbPool.query(
+          `SELECT s.*, e.name AS inspector_name, d.discipline_name 
+           FROM site_surveys s 
+           LEFT JOIN employees e ON s.conducted_by = e.employee_id 
+           LEFT JOIN disciplines d ON s.discipline_id = d.discipline_id 
+           WHERE s.project_id = ?
+           ORDER BY s.survey_id DESC`,
+          [projectId]
+        );
 
     // Calculate Financial Aggregation
+    const isMulti = (project as any).customer_management_type === 'multiple_customers';
     const budgetAmount = Number(project.budget_amount || (quotation ? quotation.total_amount : 0));
     let totalInvoiced = 0;
-    let totalPaid = 0;
-
+    let totalCreditNotes = 0;
     for (const inv of invRows) {
-      totalInvoiced += Number(inv.total_amount || 0);
+      if (inv.status === 'cancelled') continue;
+      if (Number(inv.is_credit_note) === 1) {
+        totalCreditNotes += Math.abs(Number(inv.total_amount || 0));
+      } else {
+        totalInvoiced += Number(inv.total_amount || 0);
+      }
     }
-    for (const pmt of pmtRows) {
-      totalPaid += Number(pmt.amount || 0);
-    }
+    const legacyPaid = pmtRows.reduce((s: number, pmt: any) => s + Number(pmt.amount || 0), 0);
+    const allocatedReceiptsPaid = Number(crvRows[0]?.total_allocated || 0);
+    const totalPaid = legacyPaid + allocatedReceiptsPaid;
 
-    const balanceDue = Math.max(totalInvoiced - totalPaid, 0);
+    const netInvoiced = Math.max(0, totalInvoiced - totalCreditNotes);
+    const balanceDue = Math.max(netInvoiced - totalPaid, 0);
 
     // 7. Fetch Project Terms Templates and Terms Snapshots
     const [termsTemplates]: any = await dbPool.query(
@@ -431,6 +487,50 @@ export class ProjectRepository {
       `SELECT * FROM project_terms_snapshots WHERE project_id = ? ORDER BY sort_order ASC, snapshot_id ASC`,
       [projectId]
     );
+
+    // 8. Multi-Customer Consolidated Rollup (when multiple_customers mode)
+    let multiCustomerSummary: any = null;
+    if (isMulti) {
+      const [allocRows]: any = await dbPool.query(
+        `SELECT status, COUNT(*) AS cnt FROM project_allocations WHERE project_id = ? AND is_deleted = 0 GROUP BY status`,
+        [projectId]
+      );
+      const allocCounts: Record<string, number> = { available: 0, reserved: 0, booked: 0, agreement_pending: 0, allocated: 0, cancelled: 0, transferred: 0 };
+      let totalAllocs = 0;
+      for (const ar of allocRows) {
+        allocCounts[ar.status] = Number(ar.cnt || 0);
+        totalAllocs += Number(ar.cnt || 0);
+      }
+
+      const custSummaryParams: any[] = [projectId];
+      let custScopeSql = '';
+      if (customerPortalId) {
+        custScopeSql = ' AND pc.customer_id = ?';
+        custSummaryParams.push(customerPortalId);
+      }
+      const [custSumRows]: any = await dbPool.query(
+        `SELECT pc.id AS project_customer_id, pc.customer_id, pc.allocation_id, pc.status, pc.agreement_value
+         FROM project_customers pc
+         WHERE pc.project_id = ? AND pc.is_deleted = 0 ${custScopeSql}`,
+        custSummaryParams
+      );
+      const activeAgreements = custSumRows.filter((r: any) => ['reserved', 'booked', 'agreement_pending', 'active'].includes(r.status));
+      const consolidatedAgreedValue = activeAgreements.reduce((s: number, r: any) => s + Number(r.agreement_value || 0), 0);
+
+      multiCustomerSummary = {
+        total_allocations: totalAllocs,
+        allocation_counts: allocCounts,
+        available_allocations: allocCounts.available || 0,
+        allocated_allocations: (allocCounts.allocated || 0) + (allocCounts.reserved || 0) + (allocCounts.booked || 0) + (allocCounts.agreement_pending || 0),
+        active_customers_count: activeAgreements.length,
+        total_agreed_value: consolidatedAgreedValue,
+        consolidated_agreed_value: consolidatedAgreedValue,
+        consolidated_invoiced: netInvoiced,
+        consolidated_paid: totalPaid,
+        consolidated_outstanding: balanceDue,
+        consolidated_unbilled: Math.max(0, consolidatedAgreedValue - netInvoiced),
+      };
+    }
 
     return {
       project,
@@ -445,9 +545,11 @@ export class ProjectRepository {
       terms_templates: termsTemplates,
       selected_templates: termsTemplates,
       terms_snapshots: termsSnapshots,
+      multi_customer_summary: multiCustomerSummary,
       financials: {
         budget_amount: budgetAmount,
-        total_invoiced: totalInvoiced,
+        agreed_contract_value: multiCustomerSummary ? multiCustomerSummary.consolidated_agreed_value : Number((project as any).approved_quotation_value || budgetAmount),
+        total_invoiced: netInvoiced,
         total_paid: totalPaid,
         balance_due: balanceDue,
       },

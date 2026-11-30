@@ -1,4 +1,14 @@
-export type RoleName = 'Super Admin' | 'Admin' | 'Manager' | 'Employee';
+export type RoleName =
+  | 'Super Admin'
+  | 'Admin'
+  | 'Manager'
+  | 'Project Manager'
+  | 'Accounts Manager'
+  | 'Site Engineer'
+  | 'Store Keeper'
+  | 'Employee'
+  | 'Customer Portal'
+  | string;
 
 export interface User {
   employee_id: number;
@@ -9,6 +19,9 @@ export interface User {
   role_name: RoleName;
   permissions: string[];
   hourly_rate: number;
+  user_type?: 'staff' | 'customer_portal';
+  customer_id?: number;
+  portal_account_id?: number;
 }
 
 export interface Employee {
@@ -74,6 +87,7 @@ export interface Project {
   client_code?: string;
   customer_id?: number | null;
   customer_name?: string | null;
+  customer_management_type?: 'single_customer' | 'multiple_customers';
   country_id?: number | null;
   country_name?: string | null;
   community_name?: string | null;

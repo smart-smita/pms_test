@@ -29,6 +29,7 @@ export const PlanningLabourTab: React.FC<PlanningLabourTabProps> = ({
   onUpdateLabourList,
   isReadOnly = false,
 }) => {
+  const curSym = planning.currency_symbol || planning.currency_code || 'AED';
   const labourList = planning.labour || [];
   const wbsList = planning.wbs || [];
 
@@ -147,7 +148,7 @@ export const PlanningLabourTab: React.FC<PlanningLabourTabProps> = ({
             </h3>
             <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
               Total Planned Labour Cost:{' '}
-              <strong style={{ color: 'var(--success)' }}>₹{totalLabourAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
+              <strong style={{ color: 'var(--success)' }}>{curSym} {totalLabourAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong>
             </p>
           </div>
 
@@ -196,8 +197,8 @@ export const PlanningLabourTab: React.FC<PlanningLabourTabProps> = ({
               <th style={{ padding: '0.85rem 1rem' }}>Type</th>
               <th style={{ padding: '0.85rem 1rem' }}>Headcount</th>
               <th style={{ padding: '0.85rem 1rem' }}>Planned Hours</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Rate (₹/hr)</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Total Cost (₹)</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Rate ({curSym}/hr)</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Total Cost ({curSym})</th>
               <th style={{ padding: '0.85rem 1rem' }}>Planned Dates</th>
               {!isReadOnly && <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>}
             </tr>
@@ -312,13 +313,13 @@ export const PlanningLabourTab: React.FC<PlanningLabourTabProps> = ({
                         style={{ width: '70px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
                       />
                     ) : (
-                      <span>₹{Number(l.rate || 0).toLocaleString()}</span>
+                      <span>{curSym} {Number(l.rate || 0).toLocaleString()}</span>
                     )}
                   </td>
 
                   {/* Total Cost */}
                   <td style={{ padding: '0.85rem 1rem', fontWeight: 700, color: 'var(--success)' }}>
-                    ₹{Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0) * Number(l.worker_count || 1))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {curSym} {Number(l.amount || (Number(l.hours || 0) * Number(l.rate || 0) * Number(l.worker_count || 1))).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
 
                   {/* Dates */}
@@ -453,7 +454,7 @@ export const PlanningLabourTab: React.FC<PlanningLabourTabProps> = ({
               />
             </div>
             <div>
-              <label className="form-label">Rate (₹ / hour)</label>
+              <label className="form-label">Rate ({curSym} / hour)</label>
               <input
                 type="number"
                 className="form-input"

@@ -50,6 +50,8 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [expandedSlabIdx, setExpandedSlabIdx] = useState<Record<number, boolean>>({});
+  const [expandedDiscIdx, setExpandedDiscIdx] = useState<Record<number, boolean>>({});
 
   const fetchQuotation = async () => {
     setIsLoading(true);
@@ -497,6 +499,24 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
               <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                 Type: {quotation.project_type_name || 'General'}
               </div>
+              {((quotation as any).allocation_code || (quotation as any).allocation_name) && (
+                <div style={{ marginTop: '0.35rem' }}>
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      padding: '0.15rem 0.5rem',
+                      borderRadius: '999px',
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      color: 'var(--accent-primary)',
+                      border: '1px solid rgba(99, 102, 241, 0.25)',
+                    }}
+                  >
+                    Allocation: {(quotation as any).allocation_code || ''}
+                    {(quotation as any).allocation_name ? ` — ${(quotation as any).allocation_name}` : ''}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div>
@@ -769,7 +789,27 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                           {quotation.quotation_type === 'discipline' || d.wbs_type === 'discipline' ? (
                             <>
                               <span>Item: <strong style={{ color: 'var(--text-primary)' }}>{d.item_name || d.discipline_name}</strong></span>
-                              {d.description && <span>Specs: <strong style={{ color: 'var(--text-secondary)' }}>{d.description}</strong></span>}
+                              {d.description && (
+                                <span
+                                  style={{ cursor: 'pointer' }}
+                                  onClick={() => setExpandedDiscIdx(p => ({ ...p, [idx]: !p[idx] }))}
+                                  title="Click to expand/collapse full description"
+                                >
+                                  Specs:{' '}
+                                  <strong
+                                    style={{
+                                      color: 'var(--text-secondary)',
+                                      whiteSpace: expandedDiscIdx[idx] ? 'pre-wrap' : 'normal',
+                                      background: expandedDiscIdx[idx] ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                                      padding: expandedDiscIdx[idx] ? '0.2rem 0.45rem' : '0',
+                                      borderRadius: '4px',
+                                      display: expandedDiscIdx[idx] ? 'inline-block' : 'inline',
+                                    }}
+                                  >
+                                    {d.description}
+                                  </strong>
+                                </span>
+                              )}
                               <span>Quantity: <strong style={{ color: 'var(--text-primary)' }}>{d.quantity || 1} {d.unit || 'Nos'}</strong></span>
                               <span>Rate: <strong style={{ color: 'var(--text-primary)' }}>{currencySymbol} {Number(d.rate || 0).toFixed(2)}</strong></span>
                               <span>Amount: <strong style={{ color: 'var(--accent-primary)' }}>{currencySymbol} {Number(d.amount || 0).toFixed(2)}</strong></span>
@@ -822,32 +862,72 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', textAlign: 'left' }}>
                       <th style={{ padding: '0.4rem 0.5rem', width: '30px' }}>#</th>
-                      <th style={{ padding: '0.4rem 0.5rem' }}>Slab Name</th>
-                      <th style={{ padding: '0.4rem 0.5rem' }}>Description</th>
-                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Percentage</th>
-                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Calculated Amount</th>
+                      <th style={{ padding: '0.4rem 0.5rem' }}>Milestone / Slab Name</th>
+                      <th style={{ padding: '0.4rem 0.5rem' }}>Trigger Stage</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>% Share</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Main Amount ({currencySymbol})</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Tax / Disc ({currencySymbol})</th>
+                      <th style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>Total Amount ({currencySymbol})</th>
                       <th style={{ padding: '0.4rem 0.5rem', textAlign: 'center' }}>Billing Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {quotation.payment_slabs.map((s: any, idx: number) => (
-                      <tr key={s.id || idx} style={{ borderBottom: idx === quotation.payment_slabs.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
-                        <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>{idx + 1}</td>
-                        <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{s.slab_name}</td>
-                        <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-secondary)' }}>{s.description || s.milestone_name || 'Stage milestone'}</td>
-                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#4338ca' }}>
-                          {s.percentage != null ? `${Number(s.percentage).toFixed(1)}%` : '-'}
-                        </td>
-                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {currencySymbol} {Number(s.calculated_amount || s.fixed_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </td>
-                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
-                          <Badge variant={s.status === 'paid' ? 'success' : s.status === 'billed' ? 'info' : 'neutral'}>
-                            {(s.status || 'pending').toUpperCase()}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {quotation.payment_slabs.map((s: any, idx: number) => {
+                      const pct = Number(s.percentage || 0);
+                      const baseAmt = s.base_amount != null 
+                        ? Number(s.base_amount) 
+                        : (Number(quotation.subtotal_amount || 0) * pct) / 100;
+                      const totalAmt = Number(s.calculated_amount || s.fixed_amount || 0);
+                      const netAdj = s.tax_amount != null 
+                        ? (Number(s.tax_amount || 0) - Number(s.discount_amount || 0)) 
+                        : (totalAmt - baseAmt);
+
+                      return (
+                        <tr key={s.id || idx} style={{ borderBottom: idx === quotation.payment_slabs.length - 1 ? 'none' : '1px dashed var(--border-color)' }}>
+                          <td style={{ padding: '0.45rem 0.5rem', color: 'var(--text-muted)' }}>{idx + 1}</td>
+                          <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600, color: 'var(--text-primary)' }}>{s.slab_name}</td>
+                          <td
+                            style={{
+                              padding: '0.45rem 0.5rem',
+                              color: 'var(--text-secondary)',
+                              cursor: 'pointer',
+                            }}
+                            onClick={() => setExpandedSlabIdx(p => ({ ...p, [idx]: !p[idx] }))}
+                            title="Click to expand/collapse full description"
+                          >
+                            <div
+                              style={{
+                                whiteSpace: expandedSlabIdx[idx] ? 'pre-wrap' : 'normal',
+                                background: expandedSlabIdx[idx] ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                                padding: expandedSlabIdx[idx] ? '0.35rem 0.5rem' : '0',
+                                borderRadius: expandedSlabIdx[idx] ? '4px' : '0',
+                                lineHeight: '1.4',
+                                transition: 'all 0.2s ease',
+                              }}
+                            >
+                              {s.description || s.milestone_name || 'Stage milestone'}
+                            </div>
+                          </td>
+                          <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 600, color: '#4338ca' }}>
+                            {s.percentage != null ? `${Number(s.percentage).toFixed(1)}%` : '-'}
+                          </td>
+                          <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                            {currencySymbol} {baseAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: netAdj >= 0 ? 'var(--text-secondary)' : 'var(--danger)', fontSize: '0.78rem' }}>
+                            {netAdj >= 0 ? `+${currencySymbol} ` : `-${currencySymbol} `}{Math.abs(netAdj).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', fontWeight: 700, color: 'var(--text-primary)' }}>
+                            {currencySymbol} {totalAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: '0.45rem 0.5rem', textAlign: 'center' }}>
+                            <Badge variant={s.status === 'paid' ? 'success' : s.status === 'billed' ? 'info' : 'neutral'}>
+                              {(s.status || 'pending').toUpperCase()}
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

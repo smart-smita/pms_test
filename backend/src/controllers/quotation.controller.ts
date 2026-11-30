@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { QuotationService } from '../services/quotation.service';
 import { ProjectRepository } from '../repositories/project.repository';
+import { isCustomerPortalUser } from '../middleware/projectAccess.middleware';
 
 export class QuotationController {
   static async getAll(req: Request, res: Response, next: NextFunction) {
@@ -9,11 +10,12 @@ export class QuotationController {
       const roleName = user?.role_name || '';
       const roleId = user?.role_id;
       const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper || roleName === 'Accounts Manager' || roleId === 2543;
       const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const isCustPortal = isCustomerPortalUser(user);
 
       let allowedProjectIds: number[] | undefined = undefined;
-      if (!isAdm && isMgr) {
+      if (!isAdm && isMgr && !isCustPortal) {
         const projectRepo = new ProjectRepository();
         const projects = await projectRepo.findAll(undefined, undefined, user.employee_id);
         allowedProjectIds = projects.map(p => p.project_id);
@@ -22,8 +24,10 @@ export class QuotationController {
       const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
 
       const filters: any = {
-        customer_id: req.query.customer_id ? Number(req.query.customer_id) : undefined,
+        customer_id: isCustPortal ? Number(user.customer_id) : (req.query.customer_id ? Number(req.query.customer_id) : undefined),
         project_id: req.query.project_id ? Number(req.query.project_id) : undefined,
+        project_customer_id: req.query.project_customer_id ? Number(req.query.project_customer_id) : undefined,
+        allocation_id: req.query.allocation_id ? Number(req.query.allocation_id) : undefined,
         status: req.query.status ? String(req.query.status) : undefined,
       };
 
@@ -51,13 +55,16 @@ export class QuotationController {
       }
 
       const user = (req as any).user;
+      if (isCustomerPortalUser(user) && Number(quotation.customer_id) !== Number(user?.customer_id || 0)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: This quotation belongs to another customer.' });
+      }
       const roleName = user?.role_name || '';
       const roleId = user?.role_id;
       const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
+      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper || roleName === 'Accounts Manager' || roleId === 2543;
       const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
 
-      if (!isAdm && isMgr && quotation.project_id) {
+      if (!isAdm && isMgr && !isCustomerPortalUser(user) && quotation.project_id) {
         const projectRepo = new ProjectRepository();
         const project = await projectRepo.findById(quotation.project_id, user.employee_id);
         if (!project) {
@@ -132,6 +139,13 @@ export class QuotationController {
   static async downloadPdf(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
+      const user = (req as any).user;
+      if (isCustomerPortalUser(user)) {
+        const quotation = await QuotationService.getById(id);
+        if (Number(quotation?.customer_id) !== Number(user?.customer_id || 0)) {
+          return res.status(403).json({ success: false, message: 'Forbidden: Quotation does not belong to you.' });
+        }
+      }
       await QuotationService.generatePdf(id, res);
     } catch (err) {
       next(err);

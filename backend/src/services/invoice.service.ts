@@ -6,11 +6,13 @@ import { dbPool } from '../config/db';
 import { NumberSeriesService } from './numberSeries.service';
 import { TaxCalculationService } from './taxCalculation.service';
 import { ModuleBillingService } from './moduleBilling.service';
+import { InvoiceTemplateRepository } from '../repositories/invoiceTemplate.repository';
 
 export class InvoiceService {
   private repo = new InvoiceRepository();
   private projectRepo = new ProjectRepository();
   private taskRepo = new TaskRepository();
+  private templateRepo = new InvoiceTemplateRepository();
 
   // ── Billing Schedules ──────────────────────────────────────────────────
   async getSchedulesByProject(projectId?: number): Promise<BillingScheduleRow[]> {
@@ -116,7 +118,7 @@ export class InvoiceService {
   }
 
   // ── Invoices ─────────────────────────────────────────────────────────────
-  async getInvoices(projectId?: number, filters?: { module_type?: string; customer_id?: number; status?: string }): Promise<InvoiceRow[]> {
+  async getInvoices(projectId?: number, filters?: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string }): Promise<InvoiceRow[]> {
     if (projectId) {
       try {
         await this.syncCompletedTasksInvoicesForProject(projectId);
@@ -353,6 +355,8 @@ export class InvoiceService {
         taxId = q.tax_id || null;
         taxType = q.tax_type || null;
         taxPct = Number(q.tax_percentage || 0);
+      } else {
+        quotationId = null;
       }
     }
 
@@ -403,23 +407,52 @@ export class InvoiceService {
       // Schedule is optional
     }
 
-    const projectCode = (project.project_code || `PRJ${projectId}`).replace(/[^a-zA-Z0-9_-]/g, '');
     const now = new Date();
-    const monthPart = now.toISOString().slice(0, 7).replace(/-/g, '');
-    const invoiceNumber = `INV-${projectCode}-${monthPart}-T${taskId}`;
-
     const dueDate = new Date(now);
     dueDate.setDate(now.getDate() + 30);
 
-    const customerId = project.customer_id;
+    let customerId = project.customer_id;
+    let projectCustomerId: number | null = null;
+    const taskAllocId = (task as any).allocation_id || null;
+    if ((project as any).customer_management_type === 'multiple_customers') {
+      if (!taskAllocId) return null;
+      const [pcRows]: any = await dbPool.query(
+        `SELECT id, customer_id, quotation_id FROM project_customers
+         WHERE project_id = ? AND allocation_id = ? AND is_deleted = 0
+           AND status IN ('reserved', 'booked', 'agreement_pending', 'active')
+         LIMIT 1`,
+        [projectId, taskAllocId]
+      );
+      if (!pcRows.length) return null;
+      projectCustomerId = pcRows[0].id;
+      customerId = pcRows[0].customer_id;
+      if (!quotationId && pcRows[0].quotation_id) quotationId = pcRows[0].quotation_id;
+    }
     if (!customerId) return null;
 
-    const currencyId = project.currency_id || 2;
+    const [custCountryRows]: any = await dbPool.query(
+      `SELECT c.country_id FROM customers c WHERE c.customer_id = ?`,
+      [customerId]
+    );
+    const countryId = (custCountryRows && custCountryRows[0]?.country_id) || (project as any).country_id || 1;
+    const resolvedTemplate = await this.templateRepo.resolveTemplate(countryId, invoiceType);
+    let invoiceNumber: string;
+    try {
+      invoiceNumber = await this.templateRepo.generateNextInvoiceNumber(countryId, invoiceType);
+    } catch (_e) {
+      const projectCode = (project.project_code || `PRJ${projectId}`).replace(/[^a-zA-Z0-9_-]/g, '');
+      const monthPart = now.toISOString().slice(0, 7).replace(/-/g, '');
+      invoiceNumber = `INV-${projectCode}-${monthPart}-T${taskId}`;
+    }
+
+    const currencyId = project.currency_id || resolvedTemplate?.currency_id || 2;
 
     const id = await this.repo.createInvoice({
       invoice_number: invoiceNumber,
       customer_id: customerId,
       project_id: projectId,
+      project_customer_id: projectCustomerId,
+      allocation_id: taskAllocId,
       task_id: taskId,
       quotation_id: quotationId || 0,
       schedule_id: scheduleId || 0,
@@ -436,6 +469,8 @@ export class InvoiceService {
       total_amount: totalAmt,
       status: 'draft',
       invoice_type: invoiceType,
+      template_id: resolvedTemplate?.template_id || null,
+      template_snapshot: resolvedTemplate ? JSON.stringify(resolvedTemplate) : null,
       created_by: userId || null,
       approved_by: null,
     });
@@ -483,6 +518,8 @@ export class InvoiceService {
   async generateInvoice(data: {
     customer_id?: number;
     project_id?: number;
+    project_customer_id?: number | null;
+    allocation_id?: number | null;
     quotation_id?: number | null;
     schedule_id?: number | null;
     completed_work_id?: number | null;
@@ -525,8 +562,67 @@ export class InvoiceService {
     }
 
     const project = await this.projectRepo.findById(projectId);
-    let quotationId = data.quotation_id || schedule?.quotation_id || (project as any)?.source_quotation_id || null;
-    if (!quotationId) {
+    const isMultiCustomer = (project as any)?.customer_management_type === 'multiple_customers';
+
+    let projectCustomerId: number | null = data.project_customer_id ? Number(data.project_customer_id) : null;
+    let allocationId: number | null = data.allocation_id ? Number(data.allocation_id) : null;
+    let allocationSnapshot: string | null = null;
+    let quotationId = data.quotation_id || schedule?.quotation_id || (isMultiCustomer ? null : (project as any)?.source_quotation_id) || null;
+    const invoiceType = data.invoice_type || 'combined';
+    const currencyId = data.currency_id || (project as any)?.currency_id || 1;
+    let customerId = data.customer_id;
+
+    if (isMultiCustomer) {
+      let pcRow: any = null;
+      if (projectCustomerId) {
+        const [rows]: any = await dbPool.query(
+          `SELECT pc.*, pa.allocation_code, pa.allocation_name FROM project_customers pc
+           LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id
+           WHERE pc.id = ? AND pc.project_id = ? AND pc.is_deleted = 0`,
+          [projectCustomerId, projectId]
+        );
+        if (!rows.length) throw Object.assign(new Error('Selected customer agreement does not belong to this project.'), { statusCode: 400 });
+        pcRow = rows[0];
+      } else if (allocationId) {
+        const [rows]: any = await dbPool.query(
+          `SELECT pc.*, pa.allocation_code, pa.allocation_name FROM project_customers pc
+           LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id
+           WHERE pc.project_id = ? AND pc.allocation_id = ? AND pc.is_deleted = 0
+             AND pc.status IN ('reserved', 'booked', 'agreement_pending', 'active') LIMIT 1`,
+          [projectId, allocationId]
+        );
+        if (!rows.length) throw Object.assign(new Error('Selected allocation has no active customer agreement.'), { statusCode: 400 });
+        pcRow = rows[0];
+      } else if (customerId) {
+        const [rows]: any = await dbPool.query(
+          `SELECT pc.*, pa.allocation_code, pa.allocation_name FROM project_customers pc
+           LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id
+           WHERE pc.project_id = ? AND pc.customer_id = ? AND pc.is_deleted = 0
+             AND pc.status IN ('reserved', 'booked', 'agreement_pending', 'active')`,
+          [projectId, customerId]
+        );
+        if (rows.length === 1) pcRow = rows[0];
+        else if (rows.length > 1) throw Object.assign(new Error('Customer has multiple allocations in this project; specify project_customer_id or allocation_id.'), { statusCode: 400 });
+      }
+      if (!pcRow) {
+        throw Object.assign(new Error('Multi-customer project requires a valid project_customer_id or allocation_id to generate an invoice.'), { statusCode: 400 });
+      }
+      if (['cancelled', 'transferred'].includes(pcRow.status)) {
+        throw Object.assign(new Error(`Cannot generate invoice for a ${pcRow.status} customer agreement.`), { statusCode: 400 });
+      }
+      if (customerId && Number(pcRow.customer_id) !== Number(customerId)) {
+        throw Object.assign(new Error('Invoice customer_id does not match the selected allocation customer.'), { statusCode: 400 });
+      }
+      customerId = Number(pcRow.customer_id);
+      projectCustomerId = Number(pcRow.id);
+      allocationId = pcRow.allocation_id ? Number(pcRow.allocation_id) : null;
+      if (pcRow.allocation_code) {
+        allocationSnapshot = JSON.stringify({ allocation_id: allocationId, allocation_code: pcRow.allocation_code, allocation_name: pcRow.allocation_name || null });
+      }
+      if (!quotationId && pcRow.quotation_id) quotationId = Number(pcRow.quotation_id);
+    }
+
+    if (!quotationId && !isMultiCustomer) {
       try {
         const [qRows]: any = await dbPool.query(
           `SELECT quotation_id FROM quotations WHERE project_id = ? ORDER BY (status = 'approved') DESC, quotation_id DESC LIMIT 1`,
@@ -539,9 +635,6 @@ export class InvoiceService {
         console.error('Failed to lookup fallback quotation:', e);
       }
     }
-    const invoiceType = data.invoice_type || 'combined';
-    const currencyId = data.currency_id || (project as any)?.currency_id || 1;
-    let customerId = data.customer_id;
     if (!customerId) {
       if (project?.customer_id) {
         customerId = project.customer_id;
@@ -553,18 +646,39 @@ export class InvoiceService {
       }
     }
 
-    // Generate Invoice Number (e.g. INV-PRJ1-YYYYMM-01) - ensure no undefined
-    const projectCode = (project?.project_code || `PRJ${projectId}`).replace(/[^a-zA-Z0-9_-]/g, '');
-    const monthPart = (schedule?.billing_month ? String(schedule.billing_month) : (data.invoice_date || new Date().toISOString().slice(0, 10))).replace(/-/g, '').slice(0, 6);
-    const invoiceNumber = `INV-${projectCode}-${monthPart}-${Date.now().toString().slice(-4)}`;
+    const [custRows]: any = await dbPool.query(
+      `SELECT c.*, cntry.country_code FROM customers c LEFT JOIN countries cntry ON c.country_id = cntry.country_id WHERE c.customer_id = ?`,
+      [customerId]
+    );
+    const customerRecord = custRows[0] || project;
+
+    // Country-Wise Dynamic Template & Numbering Resolution
+    const countryId = (customerRecord && customerRecord.country_id) || (project && (project as any).country_id) || 1;
+    const resolvedModuleType = (data as any).module_type || invoiceType || 'all';
+    let resolvedTemplate = (data as any).template_id
+      ? await this.templateRepo.getTemplateById((data as any).template_id)
+      : await this.templateRepo.resolveTemplate(countryId, resolvedModuleType);
+
+    let invoiceNumber = (data as any).invoice_number;
+    if (!invoiceNumber) {
+      try {
+        invoiceNumber = await this.templateRepo.generateNextInvoiceNumber(countryId, resolvedModuleType);
+      } catch (_e) {
+        const projectCode = (project?.project_code || `PRJ${projectId}`).replace(/[^a-zA-Z0-9_-]/g, '');
+        const monthPart = (schedule?.billing_month ? String(schedule.billing_month) : (data.invoice_date || new Date().toISOString().slice(0, 10))).replace(/-/g, '').slice(0, 6);
+        invoiceNumber = `INV-${projectCode}-${monthPart}-${Date.now().toString().slice(-4)}`;
+      }
+    }
 
     const grossSubtotal = data.items.reduce((sum, item) => sum + Number(item.amount), 0);
     let calcFinancials: any = null;
+    let validatedQuotationId: number | null = null;
 
     if (quotationId) {
       try {
         const [qRows]: any = await dbPool.query(`SELECT * FROM quotations WHERE quotation_id = ?`, [quotationId]);
         if (qRows.length > 0) {
+          validatedQuotationId = Number(qRows[0].quotation_id);
           const [taxRows]: any = await dbPool.query(
             `SELECT qt.*, t.cgst_percentage, t.sgst_percentage, t.is_split, t.country_id
              FROM quotation_taxes qt
@@ -575,8 +689,9 @@ export class InvoiceService {
           calcFinancials = InvoiceService.resolveQuotationFinancials({
             quotation: qRows[0],
             qTaxes: taxRows,
-            customer: project,
+            customer: customerRecord,
             eligibleGrossAmount: grossSubtotal,
+            currency: project?.currency_code || (data as any).currency_code || 'AED',
           });
         }
       } catch (_e) {}
@@ -602,7 +717,10 @@ export class InvoiceService {
       invoice_number: invoiceNumber,
       customer_id: customerId,
       project_id: projectId,
-      quotation_id: quotationId,
+      project_customer_id: projectCustomerId,
+      allocation_id: allocationId,
+      allocation_snapshot: allocationSnapshot,
+      quotation_id: validatedQuotationId,
       schedule_id: schedule ? schedule.schedule_id : null,
       survey_id: data.survey_id || null,
       currency_id: currencyId,
@@ -623,6 +741,8 @@ export class InvoiceService {
       subtotal_amount: taxableSubtotal,
       tax_amount: taxAmt,
       total_amount: totalAmt,
+      template_id: resolvedTemplate?.template_id || (data as any).template_id || null,
+      template_snapshot: resolvedTemplate ? JSON.stringify(resolvedTemplate) : null,
       tax_snapshot: calcFinancials?.tax_snapshot ? JSON.stringify(calcFinancials.tax_snapshot) : null,
       status: initialStatus,
       created_by: data.created_by,
@@ -879,15 +999,19 @@ export class InvoiceService {
 
       const [res]: any = await conn.query(
         `INSERT INTO invoices (
-           invoice_number, customer_id, project_id, original_invoice_id, quotation_id,
+           invoice_number, customer_id, project_id, project_customer_id, allocation_id, allocation_snapshot,
+           original_invoice_id, quotation_id,
            schedule_id, currency_id, tax_id, tax_type, invoice_date, due_date,
            subtotal_amount, tax_amount, cgst_amount, sgst_amount, igst_amount, total_amount,
            invoice_type, is_credit_note, credit_note_reason, status, created_by, approved_by
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'credit_note', 1, ?, 'approved', ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'credit_note', 1, ?, 'approved', ?, ?)`,
         [
           cnNumber,
           original.customer_id,
           original.project_id,
+          original.project_customer_id || null,
+          original.allocation_id || null,
+          original.allocation_snapshot ? (typeof original.allocation_snapshot === 'string' ? original.allocation_snapshot : JSON.stringify(original.allocation_snapshot)) : null,
           original.invoice_id,
           original.quotation_id,
           original.schedule_id,
@@ -991,15 +1115,19 @@ export class InvoiceService {
 
       const [res]: any = await conn.query(
         `INSERT INTO invoices (
-           invoice_number, customer_id, project_id, original_invoice_id, quotation_id,
+           invoice_number, customer_id, project_id, project_customer_id, allocation_id, allocation_snapshot,
+           original_invoice_id, quotation_id,
            schedule_id, currency_id, tax_id, tax_type, invoice_date, due_date,
            subtotal_amount, tax_amount, cgst_amount, sgst_amount, igst_amount, total_amount,
            invoice_type, revision_number, status, created_by
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, ?, ?, 'draft', ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, ?, ?, 'draft', ?)`,
         [
           revNumber,
           original.customer_id,
           original.project_id,
+          original.project_customer_id || null,
+          original.allocation_id || null,
+          original.allocation_snapshot ? (typeof original.allocation_snapshot === 'string' ? original.allocation_snapshot : JSON.stringify(original.allocation_snapshot)) : null,
           original.invoice_id,
           original.quotation_id,
           original.schedule_id,
@@ -1120,7 +1248,7 @@ export class InvoiceService {
     // If linked to slab, reset slab status
     if (inv.slab_id) {
       await dbPool.query(
-        `UPDATE payment_slabs SET status = 'pending' WHERE id = ?`,
+        `UPDATE payment_slabs SET is_invoiced = 0, invoiced_at = NULL, status = 'pending' WHERE id = ?`,
         [inv.slab_id]
       );
     }
@@ -1157,6 +1285,7 @@ export class InvoiceService {
     qTaxes: any[];
     customer: any;
     eligibleGrossAmount: number;
+    currency?: string;
   }) {
     const { quotation, qTaxes, customer, eligibleGrossAmount } = params;
     const quotationSubtotal = Number(quotation?.subtotal_amount || eligibleGrossAmount || 0);
@@ -1181,7 +1310,24 @@ export class InvoiceService {
     allocatedDiscount = Math.min(eligibleGrossAmount, Math.max(0, allocatedDiscount));
     const taxableAmount = Math.max(0, Math.round((eligibleGrossAmount - allocatedDiscount) * 100) / 100);
 
-    // 2. Tax Calculation
+    // 2. Currency & Region Resolution
+    const rawCur = (
+      params.currency ||
+      quotation?.currency ||
+      quotation?.currency_code ||
+      customer?.currency_code ||
+      customer?.currency ||
+      ''
+    ).trim().toUpperCase();
+
+    const isExplicitForeignCurrency = ['AED', 'USD', 'EUR', 'GBP', 'SAR', 'QAR', 'OMR', 'KWD', 'BHD', 'SGD'].includes(rawCur);
+    const isIndianCurrency = rawCur === 'INR' || rawCur === '₹';
+    const isIndianCustomer = (customer?.country_code === 'IN' || customer?.country_id === 1) && !isExplicitForeignCurrency;
+
+    // Indian GST ONLY applies when currency is INR (or blank) and not an explicit foreign currency/country
+    const isIndia = (isIndianCurrency || (!rawCur && isIndianCustomer)) && !isExplicitForeignCurrency;
+
+    // 3. Tax Calculation
     let totalTax = 0;
     let cgstAmount = 0;
     let sgstAmount = 0;
@@ -1191,9 +1337,9 @@ export class InvoiceService {
     let primaryTaxType: string | null = null;
     let primaryTaxName: string | null = null;
     let primaryTaxRate = 0;
+    let hasVatOrSalesTax = rawCur === 'AED';
 
     const taxBreakdown: any[] = [];
-    const isIndia = !customer?.country_id || customer.country_id === 1 || customer.country_code === 'IN';
 
     if (qTaxes && qTaxes.length > 0 && taxableAmount > 0) {
       for (const t of qTaxes) {
@@ -1202,8 +1348,8 @@ export class InvoiceService {
 
         if (!primaryTaxId) {
           primaryTaxId = t.tax_id || null;
-          primaryTaxType = t.tax_type || null;
-          primaryTaxName = t.tax_name || null;
+          primaryTaxType = t.tax_type || (rawCur === 'AED' ? 'VAT' : null);
+          primaryTaxName = t.tax_name || (rawCur === 'AED' ? 'UAE VAT 5%' : null);
           primaryTaxRate = taxRate;
         }
 
@@ -1211,39 +1357,62 @@ export class InvoiceService {
         const cgstPct = Number(t.cgst_percentage !== undefined ? t.cgst_percentage : (tNameUpper.includes('CGST') && !tNameUpper.includes('SGST') ? taxRate : 0));
         const sgstPct = Number(t.sgst_percentage !== undefined ? t.sgst_percentage : (tNameUpper.includes('SGST') && !tNameUpper.includes('CGST') ? taxRate : 0));
 
-        if (isIndia) {
-          let lineCgst = 0;
-          let lineSgst = 0;
-          let lineIgst = 0;
+        const isVatType = t.tax_type === 'VAT' || tNameUpper.includes('VAT') || t.country_id === 2 || rawCur === 'AED';
+        const isSalesTaxType = t.tax_type === 'SALES_TAX' || tNameUpper.includes('SALES');
 
-          if (t.tax_type === 'IGST' || tNameUpper.includes('IGST')) {
-            lineIgst = Math.round(((taxableAmount * taxRate) / 100) * 100) / 100;
-            igstAmount += lineIgst;
-          } else if (cgstPct > 0 && sgstPct === 0) {
-            lineCgst = Math.round(((taxableAmount * cgstPct) / 100) * 100) / 100;
-            cgstAmount += lineCgst;
-          } else if (sgstPct > 0 && cgstPct === 0) {
-            lineSgst = Math.round(((taxableAmount * sgstPct) / 100) * 100) / 100;
-            sgstAmount += lineSgst;
-          } else if (cgstPct > 0 && sgstPct > 0) {
-            lineCgst = Math.round(((taxableAmount * cgstPct) / 100) * 100) / 100;
-            lineSgst = Math.round(((taxableAmount * sgstPct) / 100) * 100) / 100;
-            cgstAmount += lineCgst;
-            sgstAmount += lineSgst;
-          } else if (t.is_split || t.tax_type === 'CGST_SGST') {
-            const halfRate = taxRate / 2;
-            lineCgst = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
-            lineSgst = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
-            cgstAmount += lineCgst;
-            sgstAmount += lineSgst;
-          } else {
-            lineCgst = Math.round(((taxableAmount * (taxRate / 2)) / 100) * 100) / 100;
-            lineSgst = Math.round(((taxableAmount * (taxRate / 2)) / 100) * 100) / 100;
-            cgstAmount += lineCgst;
-            sgstAmount += lineSgst;
-          }
-
-          const lineTotal = lineCgst + lineSgst + lineIgst;
+        if (rawCur === 'AED' || isVatType || isSalesTaxType || !isIndia) {
+          hasVatOrSalesTax = true;
+          // Foreign / VAT / Sales Tax: single component, strictly NO Indian GST (CGST/SGST/IGST)
+          const foreignLineTax = Math.round(((taxableAmount * taxRate) / 100) * 100) / 100;
+          foreignTaxAmount += foreignLineTax;
+          totalTax += foreignLineTax;
+          taxBreakdown.push({
+            tax_id: t.tax_id,
+            tax_name: t.tax_name || (rawCur === 'AED' ? 'UAE VAT 5%' : 'VAT'),
+            tax_rate: taxRate,
+            foreign_tax_amount: foreignLineTax,
+            tax_amount: foreignLineTax,
+          });
+        } else if (t.tax_type === 'IGST' || tNameUpper.includes('IGST')) {
+          const lineIgst = Math.round(((taxableAmount * taxRate) / 100) * 100) / 100;
+          igstAmount += lineIgst;
+          totalTax += lineIgst;
+          taxBreakdown.push({
+            tax_id: t.tax_id,
+            tax_name: t.tax_name,
+            tax_rate: taxRate,
+            igst: lineIgst,
+            tax_amount: lineIgst,
+          });
+        } else if (cgstPct > 0 && sgstPct === 0) {
+          const lineCgst = Math.round(((taxableAmount * cgstPct) / 100) * 100) / 100;
+          cgstAmount += lineCgst;
+          totalTax += lineCgst;
+          taxBreakdown.push({
+            tax_id: t.tax_id,
+            tax_name: t.tax_name,
+            tax_rate: taxRate,
+            cgst: lineCgst,
+            tax_amount: lineCgst,
+          });
+        } else if (sgstPct > 0 && cgstPct === 0) {
+          const lineSgst = Math.round(((taxableAmount * sgstPct) / 100) * 100) / 100;
+          sgstAmount += lineSgst;
+          totalTax += lineSgst;
+          taxBreakdown.push({
+            tax_id: t.tax_id,
+            tax_name: t.tax_name,
+            tax_rate: taxRate,
+            sgst: lineSgst,
+            tax_amount: lineSgst,
+          });
+        } else if (t.is_split || t.tax_type === 'CGST_SGST' || tNameUpper.includes('GST')) {
+          const halfRate = (cgstPct > 0 && sgstPct > 0) ? cgstPct : taxRate / 2;
+          const lineCgst = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
+          const lineSgst = Math.round(((taxableAmount * halfRate) / 100) * 100) / 100;
+          cgstAmount += lineCgst;
+          sgstAmount += lineSgst;
+          const lineTotal = lineCgst + lineSgst;
           totalTax += lineTotal;
           taxBreakdown.push({
             tax_id: t.tax_id,
@@ -1251,20 +1420,19 @@ export class InvoiceService {
             tax_rate: taxRate,
             cgst: lineCgst,
             sgst: lineSgst,
-            igst: lineIgst,
             tax_amount: lineTotal,
           });
         } else {
-          // Foreign customer: no Indian GST components
-          const foreignLineTax = Math.round(((taxableAmount * taxRate) / 100) * 100) / 100;
-          foreignTaxAmount += foreignLineTax;
-          totalTax += foreignLineTax;
+          // Default single component tax if no split indicated
+          const lineTax = Math.round(((taxableAmount * taxRate) / 100) * 100) / 100;
+          foreignTaxAmount += lineTax;
+          totalTax += lineTax;
           taxBreakdown.push({
             tax_id: t.tax_id,
-            tax_name: t.tax_name || 'VAT / Sales Tax',
+            tax_name: t.tax_name || 'Applicable Tax',
             tax_rate: taxRate,
-            foreign_tax_amount: foreignLineTax,
-            tax_amount: foreignLineTax,
+            foreign_tax_amount: lineTax,
+            tax_amount: lineTax,
           });
         }
       }
@@ -1286,11 +1454,11 @@ export class InvoiceService {
       foreign_tax_amount: foreignTaxAmount,
       grand_total: grandTotal,
       tax_id: primaryTaxId,
-      tax_type: primaryTaxType,
-      tax_name: primaryTaxName,
+      tax_type: rawCur === 'AED' ? 'VAT' : primaryTaxType,
+      tax_name: primaryTaxName || (rawCur === 'AED' ? 'UAE VAT 5%' : null),
       tax_rate: primaryTaxRate,
       tax_snapshot: {
-        is_india: isIndia,
+        is_india: isIndia && rawCur !== 'AED' && !hasVatOrSalesTax,
         quotation_id: quotation?.quotation_id || null,
         quotation_code: quotation?.quotation_code || null,
         eligible_gross: eligibleGrossAmount,
@@ -1308,6 +1476,9 @@ export class InvoiceService {
   async generateAdvancedInvoices(params: {
     type: 'single' | 'multiple' | 'monthly' | 'yearly' | 'slab' | 'module' | 'one_time' | 'milestone';
     project_id: number;
+    project_customer_id?: number;
+    allocation_id?: number;
+    customer_id?: number;
     slab_ids?: number[];
     module_type?: 'all' | 'labour' | 'materials' | 'discipline';
     billing_period?: string;
@@ -1323,11 +1494,11 @@ export class InvoiceService {
     try {
       await conn.beginTransaction();
 
-      // Fetch project with lock
+      // Fetch project with lock (LEFT JOIN customers because multiple_customers projects have customer_id = NULL)
       const [projRows]: any = await conn.query(
-        `SELECT p.*, c.customer_name, c.customer_id, c.country_id, cntry.country_code, cur.currency_id, cur.currency_code
+        `SELECT p.*, c.customer_name, c.customer_id AS proj_customer_id, c.country_id, cntry.country_code, cur.currency_id, cur.currency_code
          FROM projects p
-         JOIN customers c ON p.customer_id = c.customer_id
+         LEFT JOIN customers c ON p.customer_id = c.customer_id
          LEFT JOIN countries cntry ON c.country_id = cntry.country_id
          LEFT JOIN currencies cur ON p.currency_id = cur.currency_id
          WHERE p.project_id = ? FOR UPDATE`,
@@ -1335,44 +1506,65 @@ export class InvoiceService {
       );
       if (projRows.length === 0) throw new Error(`Project ${params.project_id} not found`);
       const project = projRows[0];
+      const isMultiCustomer = project.customer_management_type === 'multiple_customers';
 
-      // Fetch linked quotation as single source of truth
-      const qId = project.source_quotation_id || project.quotation_id;
-      let quotation: any = null;
-      let qTaxes: any[] = [];
+      // Helper to resolve quotation, taxes & customer details for a given quotation/customer/project_customer scope
+      const loadFinancialContext = async (qId?: number | null, custId?: number | null, pcId?: number | null) => {
+        let quotation: any = null;
+        let qTaxes: any[] = [];
+        let pcRow: any = null;
 
-      if (qId) {
-        const [qRows]: any = await conn.query(
-          `SELECT q.*, c.country_id, cntry.country_code
-           FROM quotations q
-           JOIN customers c ON q.customer_id = c.customer_id
-           LEFT JOIN countries cntry ON c.country_id = cntry.country_id
-           WHERE q.quotation_id = ? FOR UPDATE`,
-          [qId]
-        );
-        if (qRows.length > 0) {
-          quotation = qRows[0];
-          const [taxRows]: any = await conn.query(
-            `SELECT qt.*, t.cgst_percentage, t.sgst_percentage, t.is_split, t.country_id
-             FROM quotation_taxes qt
-             LEFT JOIN taxes t ON qt.tax_id = t.tax_id
-             WHERE qt.quotation_id = ?`,
+        if (pcId) {
+          const [pcRows]: any = await conn.query(
+            `SELECT pc.*, pa.allocation_code, pa.allocation_name
+             FROM project_customers pc
+             LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id
+             WHERE pc.id = ? AND pc.is_deleted = 0`,
+            [pcId]
+          );
+          if (pcRows.length) {
+            pcRow = pcRows[0];
+            if (!qId && pcRow.quotation_id) qId = pcRow.quotation_id;
+            if (!custId && pcRow.customer_id) custId = pcRow.customer_id;
+          }
+        }
+
+        if (qId) {
+          const [qRows]: any = await conn.query(
+            `SELECT q.*, c.country_id, cntry.country_code
+             FROM quotations q
+             JOIN customers c ON q.customer_id = c.customer_id
+             LEFT JOIN countries cntry ON c.country_id = cntry.country_id
+             WHERE q.quotation_id = ? FOR UPDATE`,
             [qId]
           );
-          qTaxes = taxRows;
+          if (qRows.length > 0) {
+            quotation = qRows[0];
+            const [taxRows]: any = await conn.query(
+              `SELECT qt.*, t.cgst_percentage, t.sgst_percentage, t.is_split, t.country_id
+               FROM quotation_taxes qt
+               LEFT JOIN taxes t ON qt.tax_id = t.tax_id
+               WHERE qt.quotation_id = ?`,
+              [qId]
+            );
+            qTaxes = taxRows;
+          }
         }
-      }
 
-      // Check previously invoiced gross amounts
-      const [invSumRows]: any = await conn.query(
-        `SELECT COALESCE(SUM(gross_amount), 0) AS total_invoiced_gross
-         FROM invoices
-         WHERE project_id = ? AND status != 'cancelled'`,
-        [params.project_id]
-      );
-      const previouslyInvoicedGross = Number(invSumRows[0]?.total_invoiced_gross || 0);
-      const quotationSubtotal = Number(quotation?.subtotal_amount || 0);
+        let custRecord: any = project;
+        const resolvedCustomerId = custId || quotation?.customer_id || project.customer_id;
+        if (resolvedCustomerId) {
+          const [cRows]: any = await conn.query(
+            `SELECT c.*, cntry.country_code FROM customers c LEFT JOIN countries cntry ON c.country_id = cntry.country_id WHERE c.customer_id = ?`,
+            [resolvedCustomerId]
+          );
+          if (cRows.length) custRecord = cRows[0];
+        }
 
+        return { quotation, qTaxes, custRecord, resolvedCustomerId, pcRow, qId: quotation ? quotation.quotation_id : null };
+      };
+
+      const curCode = project.currency_code || project.currency_symbol || 'AED';
       const createdInvoices: any[] = [];
       const now = new Date();
       const dueDate = params.due_date || new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -1383,60 +1575,174 @@ export class InvoiceService {
         params.type === 'yearly' ? 'yearly' :
         params.type === 'monthly' ? 'monthly' : 'milestone';
 
-      if (billingFreq === 'milestone') {
-        let slabQuery = `SELECT * FROM payment_slabs WHERE project_id = ?`;
-        const queryParams: any[] = [params.project_id];
-        if (params.slab_ids && params.slab_ids.length > 0) {
-          slabQuery += ` AND id IN (?)`;
-          queryParams.push(params.slab_ids);
-        }
-        slabQuery += ` ORDER BY sort_order ASC, id ASC`;
-        let [slabs]: any = await conn.query(slabQuery, queryParams);
+      // Resolve project_customer_id if allocation_id passed for multi-customer
+      let scopedPcId = params.project_customer_id ? Number(params.project_customer_id) : undefined;
+      if (isMultiCustomer && !scopedPcId && params.allocation_id) {
+        const [pcLookup]: any = await conn.query(
+          `SELECT id FROM project_customers
+           WHERE project_id = ? AND allocation_id = ? AND is_deleted = 0
+             AND status IN ('reserved', 'booked', 'agreement_pending', 'active') LIMIT 1`,
+          [params.project_id, params.allocation_id]
+        );
+        if (pcLookup.length) scopedPcId = Number(pcLookup[0].id);
+      } else if (isMultiCustomer && !scopedPcId && params.customer_id && !params.slab_ids?.length) {
+        const [pcLookup]: any = await conn.query(
+          `SELECT id FROM project_customers
+           WHERE project_id = ? AND customer_id = ? AND is_deleted = 0
+             AND status IN ('reserved', 'booked', 'agreement_pending', 'active')`,
+          [params.project_id, params.customer_id]
+        );
+        if (pcLookup.length === 1) scopedPcId = Number(pcLookup[0].id);
+        else if (pcLookup.length > 1) throw Object.assign(new Error('Customer has multiple allocations; please specify project_customer_id or allocation_id.'), { statusCode: 400 });
+      }
 
-        if (slabs.length === 0 && qId) {
-          let qQuery = `SELECT * FROM payment_slabs WHERE quotation_id = ?`;
-          const qParams: any[] = [qId];
-          if (params.slab_ids && params.slab_ids.length > 0) {
-            qQuery += ` AND id IN (?)`;
-            qParams.push(params.slab_ids);
+      if (billingFreq === 'milestone') {
+        const slabConds = ['ps.is_deleted = 0'];
+        const slabParams: any[] = [];
+
+        if (scopedPcId) {
+          slabConds.push('ps.project_customer_id = ?');
+          slabParams.push(scopedPcId);
+        } else if (params.allocation_id) {
+          slabConds.push('ps.allocation_id = ?');
+          slabParams.push(params.allocation_id);
+        } else {
+          const defaultQId = project.source_quotation_id || project.quotation_id || null;
+          if (defaultQId) {
+            slabConds.push('(ps.project_id = ? OR ps.quotation_id = ?)');
+            slabParams.push(params.project_id, defaultQId);
+          } else {
+            slabConds.push('ps.project_id = ?');
+            slabParams.push(params.project_id);
           }
-          qQuery += ` ORDER BY sort_order ASC, id ASC`;
-          const [qSlabs]: any = await conn.query(qQuery, qParams);
-          slabs.push(...qSlabs);
         }
+
+        if (params.slab_ids && params.slab_ids.length > 0) {
+          slabConds.push('ps.id IN (?)');
+          slabParams.push(params.slab_ids);
+        }
+
+        const [slabs]: any = await conn.query(
+          `SELECT ps.*, pa.allocation_code, pa.allocation_name, q.customer_id AS q_customer_id
+           FROM payment_slabs ps
+           LEFT JOIN project_allocations pa ON ps.allocation_id = pa.id
+           LEFT JOIN quotations q ON ps.quotation_id = q.quotation_id
+           WHERE ${slabConds.join(' AND ')}
+           ORDER BY ps.sort_order ASC, ps.id ASC
+           FOR UPDATE`,
+          slabParams
+        );
 
         if (slabs.length === 0) {
-          throw new Error('No payment slabs configured for this project to generate invoices.');
+          throw new Error('No payment slabs configured for this project/customer scope to generate invoices.');
         }
 
+        // Track running invoiced gross per customer scope (project_customer_id or 0 for single-customer project)
+        const runningByScope = new Map<number, number>();
+
         for (const slab of slabs) {
+          const slabPcId = slab.project_customer_id ? Number(slab.project_customer_id) : 0;
           const eventKey = params.event_key || `SLAB_${slab.id}_PRJ${params.project_id}`;
 
-          // Check idempotency: prevent duplicate invoices for the same slab
+          // Check duplicate / concurrency lock: prevent duplicate invoices for the same slab
           const [existing]: any = await conn.query(
             `SELECT * FROM invoices WHERE (slab_id = ? AND status != 'cancelled') OR (slab_id = ? AND billing_event_key = ?)`,
             [slab.id, slab.id, eventKey]
           );
 
           if (existing.length > 0) {
+            if (params.slab_ids && params.slab_ids.length > 0) {
+              throw Object.assign(
+                new Error(`Payment slab "${slab.slab_name}" is already invoiced (Invoice #${existing[0].invoice_number}).`),
+                { statusCode: 409 }
+              );
+            }
             createdInvoices.push(existing[0]);
             continue;
           }
 
-          const slabAmt = Number(slab.calculated_amount || slab.fixed_amount || 0);
+          if (isMultiCustomer && !slab.project_customer_id && !slab.customer_id && !slab.q_customer_id) {
+            throw Object.assign(new Error(`Payment slab #${slab.id} is not linked to any customer in this multi-customer project.`), { statusCode: 400 });
+          }
 
-          // Validate remaining quotation balance
-          if (quotationSubtotal > 0 && previouslyInvoicedGross + slabAmt > quotationSubtotal + 0.05) {
-            throw new Error(`Invoice gross value (₹${slabAmt}) exceeds remaining unbilled quotation balance (₹${Math.max(0, quotationSubtotal - previouslyInvoicedGross)}).`);
+          const ctx = await loadFinancialContext(
+            slab.quotation_id || (!isMultiCustomer ? (project.source_quotation_id || project.quotation_id) : null),
+            slab.customer_id || slab.q_customer_id,
+            slab.project_customer_id
+          );
+
+          if (!ctx.resolvedCustomerId) {
+            throw new Error(`Unable to determine customer for payment slab #${slab.id}.`);
+          }
+
+          if (!runningByScope.has(slabPcId)) {
+            const [invSumRows]: any = await conn.query(
+              slabPcId > 0
+                ? `SELECT COALESCE(SUM(gross_amount), 0) AS total_invoiced_gross FROM invoices WHERE project_customer_id = ? AND status != 'cancelled' AND is_credit_note = 0`
+                : `SELECT COALESCE(SUM(gross_amount), 0) AS total_invoiced_gross FROM invoices WHERE project_id = ? AND status != 'cancelled' AND is_credit_note = 0`,
+              [slabPcId > 0 ? slabPcId : params.project_id]
+            );
+            runningByScope.set(slabPcId, Number(invSumRows[0]?.total_invoiced_gross || 0));
+          }
+
+          const scopeCap = Number(ctx.quotation?.subtotal_amount || ctx.pcRow?.base_amount || ctx.pcRow?.agreement_value || 0);
+          let runningInvoicedGross = runningByScope.get(slabPcId) || 0;
+
+          const slabGrossAmt = slab.base_amount != null
+            ? Number(slab.base_amount)
+            : (scopeCap > 0 && slab.percentage != null
+                ? (Number(slab.percentage) * scopeCap) / 100
+                : Number(slab.calculated_amount || slab.fixed_amount || 0));
+
+          if (scopeCap > 0 && runningInvoicedGross + slabGrossAmt > scopeCap + 0.05 && ctx.quotation) {
+            throw new Error(`Invoice gross value (${curCode} ${slabGrossAmt.toFixed(2)}) exceeds remaining unbilled quotation balance (${curCode} ${Math.max(0, scopeCap - runningInvoicedGross).toFixed(2)}).`);
           }
 
           // Calculate proportionate discount and exact tax components
-          const calc = InvoiceService.resolveQuotationFinancials({
-            quotation,
-            qTaxes,
-            customer: project,
-            eligibleGrossAmount: slabAmt,
-          });
+          let calc: any;
+          if (ctx.quotation || ctx.qTaxes.length > 0) {
+            calc = InvoiceService.resolveQuotationFinancials({
+              quotation: ctx.quotation,
+              qTaxes: ctx.qTaxes,
+              customer: ctx.custRecord,
+              eligibleGrossAmount: slabGrossAmt,
+              currency: project.currency_code || curCode || ctx.quotation?.currency || 'AED',
+            });
+          } else if (ctx.pcRow && Number(ctx.pcRow.base_amount || 0) > 0 && Number(ctx.pcRow.agreement_value || 0) > 0) {
+            // Standalone multi-customer agreement (without quotation): preserve proportionate tax/discount from agreement
+            const ratio = slabGrossAmt / Number(ctx.pcRow.base_amount);
+            const discAmt = Math.round(Number(ctx.pcRow.discount_amount || 0) * ratio * 100) / 100;
+            const taxableAmt = Math.max(0, Math.round((slabGrossAmt - discAmt) * 100) / 100);
+            const taxAmt = Math.round(Number(ctx.pcRow.tax_amount || 0) * ratio * 100) / 100;
+            const taxRate = taxableAmt > 0 ? Math.round((taxAmt / taxableAmt) * 10000) / 100 : 0;
+            calc = {
+              gross_amount: slabGrossAmt,
+              discount_amount: discAmt,
+              discount_percentage: Number(ctx.pcRow.base_amount) > 0 ? Math.round((Number(ctx.pcRow.discount_amount || 0) / Number(ctx.pcRow.base_amount)) * 10000) / 100 : 0,
+              taxable_amount: taxableAmt,
+              tax_amount: taxAmt,
+              tax_rate: taxRate,
+              tax_id: null,
+              tax_type: curCode === 'AED' ? 'VAT' : 'TAX',
+              tax_name: curCode === 'AED' ? 'UAE VAT' : 'Tax',
+              foreign_tax_amount: curCode === 'AED' ? taxAmt : 0,
+              cgst_amount: 0,
+              sgst_amount: 0,
+              igst_amount: 0,
+              grand_total: Math.round((taxableAmt + taxAmt) * 100) / 100,
+              tax_snapshot: { source: 'project_customer_agreement', rate: taxRate },
+            };
+          } else {
+            calc = InvoiceService.resolveQuotationFinancials({
+              quotation: null,
+              qTaxes: [],
+              customer: ctx.custRecord,
+              eligibleGrossAmount: slabGrossAmt,
+              currency: project.currency_code || curCode || 'AED',
+            });
+          }
+
+          runningByScope.set(slabPcId, runningInvoicedGross + calc.gross_amount);
 
           const invoiceNumber = await NumberSeriesService.getNextNumber('INVOICE', {
             scopeType: 'project',
@@ -1444,22 +1750,37 @@ export class InvoiceService {
             date: now,
           });
 
-          const safeModuleType = (params.module_type === 'labour' || params.module_type === 'materials' || params.module_type === 'discipline') ? params.module_type : ((slab.module_type === 'labour' || slab.module_type === 'materials' || slab.module_type === 'discipline') ? slab.module_type : 'discipline');
+          const safeModuleType = (params.module_type === 'labour' || params.module_type === 'materials' || params.module_type === 'discipline')
+            ? params.module_type
+            : ((slab.module_type === 'labour' || slab.module_type === 'materials' || slab.module_type === 'discipline') ? slab.module_type : 'discipline');
+
+          const allocCode = slab.allocation_code || ctx.pcRow?.allocation_code || null;
+          const allocName = slab.allocation_name || ctx.pcRow?.allocation_name || null;
+          const allocSnapshot = allocCode
+            ? JSON.stringify({ allocation_id: slab.allocation_id || ctx.pcRow?.allocation_id || null, allocation_code: allocCode, allocation_name: allocName })
+            : null;
+
+          const countryId = ctx.custRecord?.country_id || project?.country_id || 1;
+          const resolvedTemplate = await this.templateRepo.resolveTemplate(countryId, safeModuleType);
 
           const [ins]: any = await conn.query(
             `INSERT INTO invoices (
-              invoice_number, customer_id, project_id, quotation_id, currency_id, tax_id,
+              invoice_number, customer_id, project_id, project_customer_id, allocation_id, allocation_snapshot,
+              quotation_id, currency_id, tax_id,
               tax_type, tax_name, tax_rate, foreign_tax_amount, cgst_amount, sgst_amount, igst_amount,
               invoice_date, due_date, gross_amount, discount_amount, discount_percentage, taxable_amount,
               subtotal_amount, tax_amount, total_amount, invoice_type, module_type, slab_id,
-              billing_frequency, billing_period, billing_event_key, tax_snapshot, status, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
+              billing_frequency, billing_period, billing_event_key, template_id, template_snapshot, tax_snapshot, status, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
             [
               invoiceNumber,
-              project.customer_id,
+              ctx.resolvedCustomerId,
               params.project_id,
-              qId || null,
-              project.currency_id || 1,
+              slab.project_customer_id || ctx.pcRow?.id || null,
+              slab.allocation_id || ctx.pcRow?.allocation_id || null,
+              allocSnapshot,
+              ctx.qId || null,
+              project.currency_id || resolvedTemplate?.currency_id || 1,
               calc.tax_id,
               calc.tax_type,
               calc.tax_name,
@@ -1483,6 +1804,8 @@ export class InvoiceService {
               'milestone',
               period,
               eventKey,
+              resolvedTemplate?.template_id || null,
+              resolvedTemplate ? JSON.stringify(resolvedTemplate) : null,
               JSON.stringify(calc.tax_snapshot),
               params.user_id || null,
             ]
@@ -1498,7 +1821,7 @@ export class InvoiceService {
             ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'milestone', ?)`,
             [
               newInvoiceId,
-              `Milestone Slab: ${slab.slab_name}${slab.milestone_name ? ` - ${slab.milestone_name}` : ''}`,
+              `${allocCode ? `[${allocCode}] ` : ''}Milestone Slab: ${slab.slab_name}${slab.milestone_name ? ` - ${slab.milestone_name}` : ''}`,
               calc.taxable_amount,
               calc.taxable_amount,
               calc.discount_amount,
@@ -1520,6 +1843,8 @@ export class InvoiceService {
           createdInvoices.push({
             invoice_id: newInvoiceId,
             invoice_number: invoiceNumber,
+            project_customer_id: slab.project_customer_id || ctx.pcRow?.id || null,
+            allocation_id: slab.allocation_id || ctx.pcRow?.allocation_id || null,
             gross_amount: calc.gross_amount,
             discount_amount: calc.discount_amount,
             taxable_amount: calc.taxable_amount,
@@ -1530,11 +1855,40 @@ export class InvoiceService {
         }
       } else {
         // ── CASE 2: ONE-TIME, YEARLY, OR MONTHLY PROGRESS BILLING ─────────────
-        const eventKey = params.event_key || `${billingFreq.toUpperCase()}_${period}_PRJ${params.project_id}`;
+        if (isMultiCustomer && !scopedPcId) {
+          throw Object.assign(new Error('Multi-customer projects require project_customer_id or allocation_id for one-time, yearly, or monthly billing.'), { statusCode: 400 });
+        }
 
-        // Idempotency check:
+        const ctx = await loadFinancialContext(
+          isMultiCustomer ? null : (project.source_quotation_id || project.quotation_id),
+          params.customer_id,
+          scopedPcId
+        );
+        if (!ctx.resolvedCustomerId) {
+          throw new Error(`Project ${params.project_id} has no resolved customer for billing.`);
+        }
+
+        const quotation = ctx.quotation;
+        const qTaxes = ctx.qTaxes;
+        const quotationSubtotal = Number(quotation?.subtotal_amount || ctx.pcRow?.base_amount || 0);
+
+        const [invSumRows]: any = await conn.query(
+          scopedPcId
+            ? `SELECT COALESCE(SUM(gross_amount), 0) AS total_invoiced_gross FROM invoices WHERE project_customer_id = ? AND status != 'cancelled' AND is_credit_note = 0`
+            : `SELECT COALESCE(SUM(gross_amount), 0) AS total_invoiced_gross FROM invoices WHERE project_id = ? AND status != 'cancelled' AND is_credit_note = 0`,
+          [scopedPcId || params.project_id]
+        );
+        const previouslyInvoicedGross = Number(invSumRows[0]?.total_invoiced_gross || 0);
+
+        const eventKey = params.event_key || `${billingFreq.toUpperCase()}_${period}_PRJ${params.project_id}${scopedPcId ? `_PC${scopedPcId}` : ''}`;
+
+        // Idempotency check (scoped per customer agreement if multi-customer):
         let idempQuery = `SELECT * FROM invoices WHERE project_id = ? AND status != 'cancelled'`;
         const idempParams: any[] = [params.project_id];
+        if (scopedPcId) {
+          idempQuery += ` AND project_customer_id = ?`;
+          idempParams.push(scopedPcId);
+        }
 
         if (billingFreq === 'one_time') {
           idempQuery += ` AND billing_frequency = 'one_time'`;
@@ -1549,7 +1903,7 @@ export class InvoiceService {
 
         const [existingInvs]: any = await conn.query(idempQuery, idempParams);
         if (existingInvs.length > 0) {
-          throw new Error(`An active ${billingFreq.replace('_', '-')} invoice already exists for this project/period (#${existingInvs[0].invoice_number}). Duplicate generation prevented.`);
+          throw Object.assign(new Error(`An active ${billingFreq.replace('_', '-')} invoice already exists for this project/period (#${existingInvs[0].invoice_number}). Duplicate generation prevented.`), { statusCode: 409 });
         }
 
         // Determine eligible gross amount
@@ -1557,21 +1911,22 @@ export class InvoiceService {
         if (params.items && Array.isArray(params.items) && params.items.length > 0) {
           eligibleGross = params.items.reduce((s, it) => s + Number(it.amount || 0), 0);
         } else if (billingFreq === 'one_time') {
-          eligibleGross = quotationSubtotal || Number(project.budget_amount || 0);
+          eligibleGross = quotationSubtotal || Number(ctx.pcRow?.agreement_value || project.budget_amount || 0);
         } else {
-          eligibleGross = Number(project.budget_amount || 1000);
+          eligibleGross = Number(ctx.pcRow?.agreement_value || project.budget_amount || 1000);
         }
 
         if (quotationSubtotal > 0 && previouslyInvoicedGross + eligibleGross > quotationSubtotal + 0.05) {
-          throw new Error(`Invoice gross value (₹${eligibleGross}) exceeds remaining unbilled quotation balance (₹${Math.max(0, quotationSubtotal - previouslyInvoicedGross)}).`);
+          throw new Error(`Invoice gross value (${curCode} ${eligibleGross.toFixed(2)}) exceeds remaining unbilled quotation balance (${curCode} ${Math.max(0, quotationSubtotal - previouslyInvoicedGross).toFixed(2)}).`);
         }
 
         // Calculate proportionate discount and exact tax components
         const calc = InvoiceService.resolveQuotationFinancials({
           quotation,
           qTaxes,
-          customer: project,
+          customer: ctx.custRecord,
           eligibleGrossAmount: eligibleGross,
+          currency: project.currency_code || curCode || quotation?.currency || 'AED',
         });
 
         const invoiceNumber = await NumberSeriesService.getNextNumber('INVOICE', {
@@ -1584,20 +1939,28 @@ export class InvoiceService {
         const periodStart = params.period_start_date || (billingFreq === 'yearly' ? `${billingYear}-01-01` : (billingFreq === 'monthly' ? `${period}-01` : now.toISOString().split('T')[0]));
         const periodEnd = params.period_end_date || (billingFreq === 'yearly' ? `${billingYear}-12-31` : dueDate);
 
+        const allocSnapshot = ctx.pcRow?.allocation_code
+          ? JSON.stringify({ allocation_id: ctx.pcRow.allocation_id, allocation_code: ctx.pcRow.allocation_code, allocation_name: ctx.pcRow.allocation_name || null })
+          : null;
+
         const [ins]: any = await conn.query(
           `INSERT INTO invoices (
-            invoice_number, customer_id, project_id, quotation_id, currency_id, tax_id,
+            invoice_number, customer_id, project_id, project_customer_id, allocation_id, allocation_snapshot,
+            quotation_id, currency_id, tax_id,
             tax_type, tax_name, tax_rate, foreign_tax_amount, cgst_amount, sgst_amount, igst_amount,
             invoice_date, due_date, gross_amount, discount_amount, discount_percentage, taxable_amount,
             subtotal_amount, tax_amount, total_amount, invoice_type, module_type,
             billing_frequency, billing_year, period_start_date, period_end_date,
             billing_period, billing_event_key, tax_snapshot, status, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
           [
             invoiceNumber,
-            project.customer_id,
+            ctx.resolvedCustomerId,
             params.project_id,
-            qId || null,
+            scopedPcId || null,
+            ctx.pcRow?.allocation_id || params.allocation_id || null,
+            allocSnapshot,
+            ctx.qId || null,
             project.currency_id || 1,
             calc.tax_id,
             calc.tax_type,

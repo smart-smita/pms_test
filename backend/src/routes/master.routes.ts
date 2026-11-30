@@ -72,4 +72,10 @@ router.get('/time-zones', ctrl.getTimeZones);
 router.get('/exchange-rates', ctrl.getExchangeRates);
 router.post('/exchange-rates', requirePermission('currencies', 'manage'), ctrl.createExchangeRate);
 
+// Allocation Categories Master
+router.get('/allocation-categories', ctrl.getAllocationCategories);
+router.post('/allocation-categories', requirePermission('masters', 'manage'), ctrl.createAllocationCategory);
+router.put('/allocation-categories/:id', requirePermission('masters', 'manage'), ctrl.updateAllocationCategory);
+router.delete('/allocation-categories/:id', requirePermission('masters', 'manage'), ctrl.deleteAllocationCategory);
+
 export default router;

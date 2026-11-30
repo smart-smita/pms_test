@@ -20,6 +20,9 @@ export interface UserPayload {
   role_id: number;
   role_name: RoleName;
   hourly_rate?: number;
+  user_type?: 'staff' | 'customer';
+  customer_id?: number | null;
+  portal_account_id?: number | null;
   permissions: string[];
 }
 
@@ -76,6 +79,7 @@ export interface ProjectRow {
   client_name?: string;
   client_code?: string;
   customer_id?: number | null;
+  customer_management_type?: 'single_customer' | 'multiple_customers';
   customer_name?: string | null;
   project_type_id?: number | null;
   project_type_name?: string | null;

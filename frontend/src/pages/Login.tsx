@@ -53,7 +53,7 @@ export const Login: React.FC<LoginProps> = ({ onForgotPassword }) => {
             PMS Builder ERP
           </h2>
           <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '0.35rem' }}>
-            Internal Company Portal — Authorized Staff Access
+            Internal ERP & Customer Portal Access
           </p>
           <div
             style={{
@@ -70,7 +70,7 @@ export const Login: React.FC<LoginProps> = ({ onForgotPassword }) => {
               marginTop: '0.65rem',
             }}
           >
-            🏢 Builders & Staff Only • No External Access
+            🏢 Staff, Accounts & Customer Portal Login
           </div>
         </div>
 
@@ -177,9 +177,9 @@ export const Login: React.FC<LoginProps> = ({ onForgotPassword }) => {
 
         <form noValidate onSubmit={handleSubmit}>
           <FormInput
-            label="Employee Code"
+            label="Employee Code or Customer Portal ID"
             type="text"
-            placeholder="e.g. ADMIN001, MGR001, EMP001"
+            placeholder="e.g. ADMIN001, MGR001, or customer@email.com"
             value={employeeCode}
             onChange={(e) => setEmployeeCode(e.target.value)}
             required

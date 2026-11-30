@@ -26,9 +26,52 @@ export class TimesheetService {
     const plannedHours = Number(task.estimated_hours || 0);
     const remainingHours = Math.max(0, plannedHours - totalLoggedHours);
 
+    // Fetch payments & labour/contractor costs used under this task
+    let paymentLogs: any[] = [];
+    try {
+      const { dbPool } = await import('../config/db');
+      const [wlRows]: any = await dbPool.query(
+        `SELECT wl.work_log_id AS id, 'labour_work_log' AS source_type, wl.work_date AS log_date,
+                l.name AS payee_name, l.labour_type, wl.total_working_hours AS hours,
+                wl.rate, wl.amount, wl.payment_status AS status, wl.work_description AS remarks
+         FROM labour_work_logs wl
+         JOIN labours l ON wl.labour_id = l.labour_id
+         WHERE wl.task_id = ? AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL)
+         ORDER BY wl.work_date DESC, wl.work_log_id DESC`,
+        [taskId]
+      );
+      const [lpRows]: any = await dbPool.query(
+        `SELECT lp.payment_id AS id, COALESCE(lp.payment_category, 'direct_labour') AS source_type,
+                lp.payment_date AS log_date, l.name AS payee_name, l.labour_type,
+                lp.total_hours AS hours, lp.contract_rate AS rate, lp.total_amount AS amount,
+                lp.status, COALESCE(lp.bill_number, lp.payment_code) AS reference_no, lp.remarks
+         FROM labour_payments lp
+         JOIN labours l ON lp.labour_id = l.labour_id
+         WHERE lp.task_id = ? AND lp.status != 'cancelled'
+         ORDER BY lp.payment_date DESC, lp.payment_id DESC`,
+        [taskId]
+      );
+      const [tsRows]: any = await dbPool.query(
+        `SELECT ts.timesheet_id AS id, 'employee_timesheet' AS source_type, ts.log_date,
+                e.name AS payee_name, 'employee' AS labour_type, ts.working_hours AS hours,
+                0 AS rate, COALESCE(ts.cost, 0) AS amount, 'logged' AS status, ts.comment AS remarks
+         FROM timesheets ts
+         JOIN employees e ON ts.employee_id = e.employee_id
+         WHERE ts.task_id = ? AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL) AND COALESCE(ts.cost, 0) > 0
+         ORDER BY ts.log_date DESC`,
+        [taskId]
+      );
+      paymentLogs = [...lpRows, ...wlRows, ...tsRows];
+    } catch (_err) {
+      paymentLogs = [];
+    }
+
+    const totalPaymentCost = paymentLogs.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
     return {
       task: {
         task_id: task.task_id,
+        task_code: (task as any).task_code || null,
         task_name: task.task_name,
         project_id: task.project_id,
         project_name: task.project_name,
@@ -40,6 +83,8 @@ export class TimesheetService {
       },
       total_logged_hours: totalLoggedHours,
       remaining_hours: remainingHours,
+      total_payment_cost: Math.round(totalPaymentCost * 100) / 100,
+      payment_logs: paymentLogs,
       logs,
     };
   }
@@ -52,6 +97,7 @@ export class TimesheetService {
     employee_id: number;
     log_date: string;
     working_hours: number;
+    cost?: number | null;
     comment?: string | null;
   }): Promise<TimesheetRow> {
     if (!data.employee_id) throw new Error('Employee ID is required');
@@ -134,6 +180,7 @@ export class TimesheetService {
       employee_id: data.employee_id,
       log_date: data.log_date,
       working_hours: data.working_hours,
+      cost: data.cost,
       comment: data.comment,
     });
 

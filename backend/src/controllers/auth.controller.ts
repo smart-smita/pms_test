@@ -19,9 +19,16 @@ export class AuthController {
         parseResult.data.password
       );
       
-      // Inject user for audit log
-      (req as any).user = { id: result.user.employee_id };
-      await AuditService.log(req, 'auth', 'login', `User logged in: ${result.user.employee_code}`, result.user.employee_id);
+      // Inject user for audit log (audit_logs.user_id is for staff employees; null for Customer Portal logins)
+      const isCustomer = result.user.user_type === 'customer';
+      (req as any).user = { id: isCustomer ? null : result.user.employee_id };
+      await AuditService.log(
+        req,
+        'auth',
+        'login',
+        `${isCustomer ? 'Customer Portal' : 'User'} logged in: ${result.user.employee_code}`,
+        isCustomer ? (result.user.customer_id || undefined) : result.user.employee_id
+      );
       
       return sendSuccess(res, 'Login successful', result);
     } catch (error: any) {
@@ -66,7 +73,11 @@ export class AuthController {
 
   updateProfile = async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user.employee_id || (req as any).user.userId || (req as any).user.id;
+      const user = (req as any).user;
+      if (user?.user_type === 'customer' && user?.customer_id) {
+        return sendError(res, 'Customer profile updates must be requested through project administration.', [], 403);
+      }
+      const userId = user.employee_id || user.userId || user.id;
       const { name } = req.body;
       const result = await this.authService.updateProfile(userId, name);
       return sendSuccess(res, 'Profile updated successfully', result);
@@ -77,8 +88,13 @@ export class AuthController {
 
   updatePassword = async (req: Request, res: Response) => {
     try {
-      const userId = (req as any).user.employee_id || (req as any).user.userId || (req as any).user.id;
+      const user = (req as any).user;
       const { currentPassword, newPassword } = req.body;
+      if (user?.user_type === 'customer' && user?.portal_account_id) {
+        await this.authService.updatePortalPassword(user.portal_account_id, currentPassword, newPassword);
+        return sendSuccess(res, 'Password updated successfully');
+      }
+      const userId = user.employee_id || user.userId || user.id;
       await this.authService.updatePassword(userId, currentPassword, newPassword);
       return sendSuccess(res, 'Password updated successfully');
     } catch (error: any) {

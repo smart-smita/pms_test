@@ -6,7 +6,103 @@ import { Response } from 'express';
 import { dbPool } from '../config/db';
 
 export class QuotationService {
-  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string; allowed_project_ids?: number[] } = {}) {
+  private static async validateMultiCustomerLink(
+    projectId: number | null | undefined,
+    customerId: number,
+    projectCustomerId?: number | null,
+    allocationId?: number | null
+  ): Promise<{ project_customer_id?: number | null; allocation_id?: number | null }> {
+    if (!projectId) {
+      return { project_customer_id: projectCustomerId ?? null, allocation_id: allocationId ?? null };
+    }
+    const [projRows]: any = await dbPool.execute(
+      `SELECT customer_management_type FROM projects WHERE project_id = ?`,
+      [projectId]
+    );
+    if (!projRows.length || projRows[0].customer_management_type !== 'multiple_customers') {
+      return { project_customer_id: null, allocation_id: null };
+    }
+
+    let resolvedPcId = projectCustomerId ? Number(projectCustomerId) : null;
+    let resolvedAllocId = allocationId ? Number(allocationId) : null;
+
+    if (resolvedPcId) {
+      const [pcRows]: any = await dbPool.execute(
+        `SELECT id, customer_id, allocation_id, status
+         FROM project_customers
+         WHERE id = ? AND project_id = ? AND is_deleted = 0`,
+        [resolvedPcId, projectId]
+      );
+      if (!pcRows.length) {
+        throw Object.assign(new Error('Selected customer agreement does not belong to this project.'), { statusCode: 400 });
+      }
+      const pc = pcRows[0];
+      if (['cancelled', 'transferred'].includes(pc.status)) {
+        throw Object.assign(new Error(`Cannot attach quotation to a ${pc.status} customer agreement.`), { statusCode: 400 });
+      }
+      if (Number(pc.customer_id) !== Number(customerId)) {
+        throw Object.assign(new Error('Quotation customer must match the selected customer agreement.'), { statusCode: 400 });
+      }
+      if (resolvedAllocId && pc.allocation_id && Number(pc.allocation_id) !== resolvedAllocId) {
+        throw Object.assign(new Error('Selected allocation does not match the customer agreement.'), { statusCode: 400 });
+      }
+      resolvedAllocId = resolvedAllocId || (pc.allocation_id ? Number(pc.allocation_id) : null);
+      return { project_customer_id: resolvedPcId, allocation_id: resolvedAllocId };
+    }
+
+    if (resolvedAllocId) {
+      const [allocRows]: any = await dbPool.execute(
+        `SELECT id, status FROM project_allocations WHERE id = ? AND project_id = ? AND is_deleted = 0`,
+        [resolvedAllocId, projectId]
+      );
+      if (!allocRows.length) {
+        throw Object.assign(new Error('Selected allocation does not exist in this project.'), { statusCode: 400 });
+      }
+      if (allocRows[0].status === 'cancelled') {
+        throw Object.assign(new Error('Cannot create quotation for a cancelled allocation.'), { statusCode: 400 });
+      }
+      const [activePcRows]: any = await dbPool.execute(
+        `SELECT id, customer_id FROM project_customers
+         WHERE project_id = ? AND allocation_id = ? AND is_deleted = 0
+           AND status IN ('reserved', 'booked', 'agreement_pending', 'active')
+         LIMIT 1`,
+        [projectId, resolvedAllocId]
+      );
+      if (activePcRows.length) {
+        if (Number(activePcRows[0].customer_id) !== Number(customerId)) {
+          throw Object.assign(new Error('Selected allocation is already assigned to a different customer.'), { statusCode: 409 });
+        }
+        resolvedPcId = Number(activePcRows[0].id);
+      }
+      return { project_customer_id: resolvedPcId, allocation_id: resolvedAllocId };
+    }
+
+    // Neither specified: auto-resolve if customer holds exactly one active agreement in this project
+    const [custAgreements]: any = await dbPool.execute(
+      `SELECT id, allocation_id FROM project_customers
+       WHERE project_id = ? AND customer_id = ? AND is_deleted = 0
+         AND status IN ('reserved', 'booked', 'agreement_pending', 'active')`,
+      [projectId, customerId]
+    );
+    if (custAgreements.length === 1) {
+      return {
+        project_customer_id: Number(custAgreements[0].id),
+        allocation_id: custAgreements[0].allocation_id ? Number(custAgreements[0].allocation_id) : null
+      };
+    }
+    if (custAgreements.length > 1) {
+      throw Object.assign(
+        new Error('Customer has multiple allocations in this project. Please select a specific Allocation / Unit.'),
+        { statusCode: 400 }
+      );
+    }
+    throw Object.assign(
+      new Error('Multi-customer projects require selecting an Allocation / Unit for the quotation.'),
+      { statusCode: 400 }
+    );
+  }
+
+  static async getAll(filters: { customer_id?: number; project_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
     return QuotationRepository.getAll(filters);
   }
 
@@ -21,6 +117,17 @@ export class QuotationService {
   static async create(data: CreateQuotationDTO, disciplines: QuotationDisciplineDTO[], userId?: number, ipAddress?: string) {
     if (!data.customer_id) throw new Error('Customer ID is required');
     if (!data.quotation_date) throw new Error('Quotation date is required');
+
+    if (data.project_id) {
+      const link = await this.validateMultiCustomerLink(
+        data.project_id,
+        Number(data.customer_id),
+        data.project_customer_id,
+        data.allocation_id
+      );
+      data.project_customer_id = link.project_customer_id;
+      data.allocation_id = link.allocation_id;
+    }
 
     // Validate quotation type against project's enabled modules
     if (data.project_id) {
@@ -49,7 +156,7 @@ export class QuotationService {
       let cTotal = 0;
       let eqTotal = 0;
       let othTotal = 0;
-      
+
       if (d.labours && d.labours.length > 0) {
         for (const l of d.labours) {
           const amt = Number(l.amount !== undefined ? l.amount : (Number(l.hours || 0) * Number(l.rate || 0)));
@@ -57,7 +164,7 @@ export class QuotationService {
           lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: amt });
         }
       }
-      
+
       if (d.materials && d.materials.length > 0) {
         for (const m of d.materials) {
           const amt = Number(m.amount !== undefined ? m.amount : (Number(m.quantity || 0) * Number(m.rate || 0)));
@@ -122,12 +229,12 @@ export class QuotationService {
     const taxInputs = data.taxes && data.taxes.length > 0
       ? data.taxes
       : (data.tax_percentage ? [{
-          tax_id: data.tax_id || 1,
-          tax_name: data.tax_type || 'Tax',
-          tax_code: null,
-          tax_type: data.tax_type || null,
-          tax_percentage: Number(data.tax_percentage),
-        }] : []);
+        tax_id: data.tax_id || 1,
+        tax_name: data.tax_type || 'Tax',
+        tax_code: null,
+        tax_type: data.tax_type || null,
+        tax_percentage: Number(data.tax_percentage),
+      }] : []);
 
     const calcResult = CalculationService.calculate({
       lineItems,
@@ -157,7 +264,18 @@ export class QuotationService {
       throw new Error('Approved quotations cannot be directly edited. Create a revision instead.');
     }
 
-    const checkProjectId = data.project_id || existing.project_id;
+    const checkProjectId = data.project_id !== undefined ? data.project_id : existing.project_id;
+    const checkCustomerId = Number(data.customer_id || existing.customer_id);
+    if (checkProjectId) {
+      const link = await this.validateMultiCustomerLink(
+        checkProjectId,
+        checkCustomerId,
+        data.project_customer_id !== undefined ? data.project_customer_id : existing.project_customer_id,
+        data.allocation_id !== undefined ? data.allocation_id : existing.allocation_id
+      );
+      data.project_customer_id = link.project_customer_id;
+      data.allocation_id = link.allocation_id;
+    }
     const checkQType = (data.quotation_type || existing.quotation_type || 'discipline') as string;
     if (checkProjectId) {
       const [pMods]: any = await dbPool.execute(
@@ -184,7 +302,7 @@ export class QuotationService {
         let cTotal = 0;
         let eqTotal = 0;
         let othTotal = 0;
-        
+
         if (d.labours && d.labours.length > 0) {
           for (const l of d.labours) {
             const amt = Number(l.amount !== undefined ? l.amount : (Number(l.hours || 0) * Number(l.rate || 0)));
@@ -192,7 +310,7 @@ export class QuotationService {
             lineItems.push({ wbs_type: 'labour', hours: l.hours, rate: l.rate, amount: amt });
           }
         }
-        
+
         if (d.materials && d.materials.length > 0) {
           for (const m of d.materials) {
             const amt = Number(m.amount !== undefined ? m.amount : (Number(m.quantity || 0) * Number(m.rate || 0)));
@@ -224,7 +342,7 @@ export class QuotationService {
             lineItems.push({ wbs_type: 'other_expenses', quantity: oth.quantity || 1, rate: oth.rate, amount: amt });
           }
         }
-  
+
         if (lTotal === 0 && mTotal === 0 && cTotal === 0 && eqTotal === 0 && othTotal === 0 && (Number(d.amount || 0) > 0 || (Number(d.quantity || 0) > 0 && Number(d.rate || 0) > 0) || d.wbs_type === 'discipline')) {
           const lineAmt = Number(d.amount !== undefined && d.amount !== null ? d.amount : (Number(d.quantity || 1) * Number(d.rate || 0)));
           d.amount = lineAmt;
@@ -257,12 +375,12 @@ export class QuotationService {
       const taxInputs = data.taxes && data.taxes.length > 0
         ? data.taxes
         : (data.tax_percentage !== undefined ? [{
-            tax_id: data.tax_id || existing.tax_id || 1,
-            tax_name: data.tax_type || existing.tax_type || 'Tax',
-            tax_code: null,
-            tax_type: data.tax_type || existing.tax_type || null,
-            tax_percentage: Number(data.tax_percentage),
-          }] : (existing.taxes || []));
+          tax_id: data.tax_id || existing.tax_id || 1,
+          tax_name: data.tax_type || existing.tax_type || 'Tax',
+          tax_code: null,
+          tax_type: data.tax_type || existing.tax_type || null,
+          tax_percentage: Number(data.tax_percentage),
+        }] : (existing.taxes || []));
 
       const calcResult = CalculationService.calculate({
         lineItems,

@@ -1,22 +1,19 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  IndianRupee,
   TrendingUp,
   TrendingDown,
   Building2,
-  DollarSign,
   Wallet,
   Receipt,
   Scale,
-  ArrowRight,
   Download,
   ChevronDown,
   ChevronUp,
   Layers,
-  Clock,
-  Briefcase,
+  DollarSign,
 } from 'lucide-react';
 import { apiService, API_BASE_URL } from '../services/api';
+import { useModuleFilter } from '../context/ModuleFilterContext';
 import { ReportHeader, ReportSummaryCards, ReportActionFooter } from '../components/reports';
 import { exportReportToCSV, printReport } from '../utils/reportExport';
 import { Badge } from '../components/common/Badge';
@@ -37,6 +34,8 @@ interface ProjectProfitLossRow {
   project_id: number;
   project_name: string;
   customer_name?: string;
+  currency_code?: string;
+  currency_symbol?: string;
   contract_value: number;
   invoice_value: number;
   collected_value: number;
@@ -51,6 +50,9 @@ interface ProjectProfitLossRow {
 }
 
 export const ProjectProfitLossReport: React.FC = () => {
+  const { moduleFilter } = useModuleFilter();
+  const isLabour = moduleFilter === 'labour';
+
   const [data, setData] = useState<ProjectProfitLossRow[]>([]);
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>('');
@@ -58,6 +60,25 @@ export const ProjectProfitLossReport: React.FC = () => {
   const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null);
   const [disciplineData, setDisciplineData] = useState<Record<number, any>>({});
   const [loadingDiscipline, setLoadingDiscipline] = useState<number | null>(null);
+
+  // Derive portfolio-level currency (use first project's currency, or mixed if different)
+  const portfolioCurrencySymbol = useMemo(() => {
+    if (!data.length) return '₹';
+    const symbols = [...new Set(data.map((r) => r.currency_symbol || '₹'))];
+    return symbols.length === 1 ? symbols[0] : '₹'; // fallback to ₹ if mixed
+  }, [data]);
+
+  // Get per-row currency symbol
+  const getRowCurrency = (row: ProjectProfitLossRow) => row.currency_symbol || portfolioCurrencySymbol;
+
+  // Format amount with per-row currency
+  const fmtRow = (val: number, row: ProjectProfitLossRow) => {
+    const sym = getRowCurrency(row);
+    return `${sym}${val.toLocaleString()}`;
+  };
+
+  // Format portfolio total
+  const fmtTotal = (val: number) => `${portfolioCurrencySymbol}${val.toLocaleString()}`;
 
   const toggleProjectDiscipline = async (projectId: number) => {
     if (expandedProjectId === projectId) {
@@ -82,7 +103,7 @@ export const ProjectProfitLossReport: React.FC = () => {
 
   useEffect(() => {
     fetchData();
-  }, [selectedProject]);
+  }, [selectedProject, moduleFilter]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -94,6 +115,7 @@ export const ProjectProfitLossReport: React.FC = () => {
 
       const res = await apiService.get<ProjectProfitLossRow[]>('/reports/project-profit-loss', {
         project_id: selectedProject || undefined,
+        module_type: moduleFilter !== 'all' ? moduleFilter : undefined,
       });
 
       if (res.data) {
@@ -131,16 +153,17 @@ export const ProjectProfitLossReport: React.FC = () => {
 
   // Export handlers
   const handleExportCsv = () => {
+    const sym = portfolioCurrencySymbol;
     const exportColumns = [
       { label: 'Project Name', key: 'project_name' },
       { label: 'Customer', key: 'customer_name' },
-      { label: 'Contract Value (₹)', accessor: (r: any) => Number(r.contract_value || 0) },
-      { label: 'Invoiced Value (₹)', accessor: (r: any) => Number(r.invoice_value || 0) },
-      { label: 'Cash Collected (₹)', accessor: (r: any) => Number(r.collected_value || 0) },
-      { label: 'Labour Cost (₹)', accessor: (r: any) => Number(r.actual_labour_cost || 0) },
-      { label: 'Material Cost (₹)', accessor: (r: any) => Number(r.actual_material_cost || 0) },
-      { label: 'Total Recognized Cost (₹)', accessor: (r: any) => Number(r.total_actual_cost || 0) },
-      { label: 'Net Profit/Loss (₹)', accessor: (r: any) => Number(r.profit_loss || 0) },
+      { label: `Contract Value (${sym})`, accessor: (r: any) => Number(r.contract_value || 0) },
+      { label: `Invoiced Value (${sym})`, accessor: (r: any) => Number(r.invoice_value || 0) },
+      { label: `Cash Collected (${sym})`, accessor: (r: any) => Number(r.collected_value || 0) },
+      { label: `Labour Cost (${sym})`, accessor: (r: any) => Number(r.actual_labour_cost || 0) },
+      ...(!isLabour ? [{ label: `Material Cost (${sym})`, accessor: (r: any) => Number(r.actual_material_cost || 0) }] : []),
+      { label: `Total Recognized Cost (${sym})`, accessor: (r: any) => Number(r.total_actual_cost || 0) },
+      { label: `Net Profit/Loss (${sym})`, accessor: (r: any) => Number(r.profit_loss || 0) },
       { label: 'Margin %', accessor: (r: any) => `${r.profit_margin_percentage || 0}%` },
     ];
 
@@ -151,11 +174,11 @@ export const ProjectProfitLossReport: React.FC = () => {
       columns: exportColumns,
       data,
       summaryMetrics: [
-        { label: 'Total Contract Value', value: `₹${totalContract.toLocaleString('en-IN')}` },
-        { label: 'Total Invoiced', value: `₹${totalInvoiced.toLocaleString('en-IN')}` },
-        { label: 'Cash Collected', value: `₹${totalCollected.toLocaleString('en-IN')}` },
-        { label: 'Total Cost Recognized', value: `₹${totalCost.toLocaleString('en-IN')}` },
-        { label: 'Net Profit/Loss', value: `₹${totalProfit.toLocaleString('en-IN')} (${overallMargin}%)` },
+        { label: 'Total Contract Value', value: fmtTotal(totalContract) },
+        { label: 'Total Invoiced', value: fmtTotal(totalInvoiced) },
+        { label: 'Cash Collected', value: fmtTotal(totalCollected) },
+        { label: 'Total Cost Recognized', value: fmtTotal(totalCost) },
+        { label: 'Net Profit/Loss', value: `${fmtTotal(totalProfit)} (${overallMargin}%)` },
       ],
       filtersApplied: {
         Project: projects.find((p) => String(p.id) === String(selectedProject))?.name || 'All Projects',
@@ -164,14 +187,15 @@ export const ProjectProfitLossReport: React.FC = () => {
   };
 
   const handlePrintPdf = () => {
+    const sym = portfolioCurrencySymbol;
     const printColumns = [
       { label: 'Project', key: 'project_name' },
       { label: 'Customer', key: 'customer_name' },
-      { label: 'Contract (₹)', accessor: (r: any) => `₹${Number(r.contract_value || 0).toLocaleString('en-IN')}` },
-      { label: 'Invoiced (₹)', accessor: (r: any) => `₹${Number(r.invoice_value || 0).toLocaleString('en-IN')}` },
-      { label: 'Collected (₹)', accessor: (r: any) => `₹${Number(r.collected_value || 0).toLocaleString('en-IN')}` },
-      { label: 'Cost (₹)', accessor: (r: any) => `₹${Number(r.total_actual_cost || 0).toLocaleString('en-IN')}` },
-      { label: 'Margin (₹)', accessor: (r: any) => `₹${Number(r.profit_loss || 0).toLocaleString('en-IN')} (${r.profit_margin_percentage}%)` },
+      { label: `Contract (${sym})`, accessor: (r: any) => `${r.currency_symbol || sym}${Number(r.contract_value || 0).toLocaleString()}` },
+      { label: `Invoiced (${sym})`, accessor: (r: any) => `${r.currency_symbol || sym}${Number(r.invoice_value || 0).toLocaleString()}` },
+      { label: `Collected (${sym})`, accessor: (r: any) => `${r.currency_symbol || sym}${Number(r.collected_value || 0).toLocaleString()}` },
+      { label: `Cost (${sym})`, accessor: (r: any) => `${r.currency_symbol || sym}${Number(r.total_actual_cost || 0).toLocaleString()}` },
+      { label: `Margin (${sym})`, accessor: (r: any) => `${r.currency_symbol || sym}${Number(r.profit_loss || 0).toLocaleString()} (${r.profit_margin_percentage}%)` },
     ];
 
     printReport({
@@ -181,11 +205,11 @@ export const ProjectProfitLossReport: React.FC = () => {
       columns: printColumns,
       data,
       summaryMetrics: [
-        { label: 'Contract Value', value: `₹${totalContract.toLocaleString('en-IN')}` },
-        { label: 'Total Invoiced', value: `₹${totalInvoiced.toLocaleString('en-IN')}` },
-        { label: 'Cash Collected', value: `₹${totalCollected.toLocaleString('en-IN')}` },
-        { label: 'Total Cost', value: `₹${totalCost.toLocaleString('en-IN')}` },
-        { label: 'Net Profit', value: `₹${totalProfit.toLocaleString('en-IN')}` },
+        { label: 'Contract Value', value: fmtTotal(totalContract) },
+        { label: 'Total Invoiced', value: fmtTotal(totalInvoiced) },
+        { label: 'Cash Collected', value: fmtTotal(totalCollected) },
+        { label: 'Total Cost', value: fmtTotal(totalCost) },
+        { label: 'Net Profit', value: fmtTotal(totalProfit) },
       ],
     });
   };
@@ -234,7 +258,7 @@ export const ProjectProfitLossReport: React.FC = () => {
       <ReportHeader
         title="Project Profit & Loss Report"
         subtitle="Audited financial margins based on verified invoice payments and full labor & material costs."
-        icon={IndianRupee}
+        icon={DollarSign}
         badgeText="Financial Health"
         onResetFilters={resetFilters}
         onExportCsv={handleExportCsv}
@@ -270,37 +294,37 @@ export const ProjectProfitLossReport: React.FC = () => {
         cards={[
           {
             title: 'Total Contract Value',
-            value: `₹${totalContract.toLocaleString('en-IN')}`,
+            value: fmtTotal(totalContract),
             subtitle: `${data.length} projects analyzed`,
             icon: Building2,
             variant: 'primary',
           },
           {
             title: 'Billed Invoices',
-            value: `₹${totalInvoiced.toLocaleString('en-IN')}`,
+            value: fmtTotal(totalInvoiced),
             subtitle: `${totalContract > 0 ? Math.round((totalInvoiced / totalContract) * 100) : 0}% of contract value billed`,
             icon: Receipt,
             variant: 'info',
           },
           {
             title: 'Verified Collections',
-            value: `₹${totalCollected.toLocaleString('en-IN')}`,
-            subtitle: `₹${Math.max(0, uncollected).toLocaleString('en-IN')} uncollected receivables`,
+            value: fmtTotal(totalCollected),
+            subtitle: `${fmtTotal(Math.max(0, uncollected))} uncollected receivables`,
             icon: Wallet,
             variant: 'success',
-            trendText: uncollected > 0 ? `₹${(uncollected / 1000).toFixed(0)}k pending` : 'Fully collected',
+            trendText: uncollected > 0 ? `${fmtTotal(Math.round(uncollected / 1000))}k pending` : 'Fully collected',
             trendType: uncollected > 0 ? 'negative' : 'positive',
           },
           {
             title: 'Total Recognized Cost',
-            value: `₹${totalCost.toLocaleString('en-IN')}`,
-            subtitle: 'Labour, Materials, Equipment & Vendors',
+            value: fmtTotal(totalCost),
+            subtitle: isLabour ? 'Direct Employee & Contractor Labour' : 'Labour, Materials, Equipment & Vendors',
             icon: Scale,
             variant: 'warning',
           },
           {
             title: 'Net Profit / Loss',
-            value: `₹${totalProfit.toLocaleString('en-IN')}`,
+            value: fmtTotal(totalProfit),
             subtitle: `Overall margin: ${overallMargin}%`,
             icon: totalProfit >= 0 ? TrendingUp : TrendingDown,
             variant: totalProfit >= 0 ? 'success' : 'danger',
@@ -339,7 +363,7 @@ export const ProjectProfitLossReport: React.FC = () => {
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={(val) => `${portfolioCurrencySymbol}${(val / 1000).toFixed(0)}k`}
                 />
                 <Tooltip
                   contentStyle={{
@@ -349,7 +373,7 @@ export const ProjectProfitLossReport: React.FC = () => {
                     color: 'var(--text-primary)',
                     fontSize: '12px',
                   }}
-                  formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, '']}
+                  formatter={(val: any) => [`${portfolioCurrencySymbol}${Number(val).toLocaleString()}`, '']}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
                 <Bar dataKey="Invoiced" fill="#3b82f6" radius={[4, 4, 0, 0]} />
@@ -408,15 +432,15 @@ export const ProjectProfitLossReport: React.FC = () => {
                 <tr style={{ borderBottom: '2px solid var(--border-color)' }}>
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'left', color: 'var(--text-secondary)' }}>Project Name</th>
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'left', color: 'var(--text-secondary)' }}>Customer</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Contract (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Invoiced (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Collected (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Labour (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Material (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Total Cost (₹)</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Net Profit (₹)</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Contract</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Invoiced</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Collected</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Labour</th>
+                  {!isLabour && <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Material</th>}
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Total Cost</th>
+                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>Net Profit</th>
                   <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Margin %</th>
-                  <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Action</th>
+                  {!isLabour && <th style={{ padding: '0.75rem 0.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Action</th>}
                 </tr>
               </thead>
               <tbody>
@@ -444,22 +468,24 @@ export const ProjectProfitLossReport: React.FC = () => {
                           {r.customer_name || 'Standard Client'}
                         </td>
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
-                          ₹{Number(r.contract_value || 0).toLocaleString('en-IN')}
+                          {fmtRow(Number(r.contract_value || 0), r)}
                         </td>
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)' }}>
-                          ₹{Number(r.invoice_value || 0).toLocaleString('en-IN')}
+                          {fmtRow(Number(r.invoice_value || 0), r)}
                         </td>
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>
-                          ₹{Number(r.collected_value || 0).toLocaleString('en-IN')}
+                          {fmtRow(Number(r.collected_value || 0), r)}
                         </td>
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                          ₹{Number(r.actual_labour_cost || 0).toLocaleString('en-IN')}
+                          {fmtRow(Number(r.actual_labour_cost || 0), r)}
                         </td>
-                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                          ₹{Number(r.actual_material_cost || 0).toLocaleString('en-IN')}
-                        </td>
+                        {!isLabour && (
+                          <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                            {fmtRow(Number(r.actual_material_cost || 0), r)}
+                          </td>
+                        )}
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'right', color: 'var(--text-primary)', fontWeight: 600 }}>
-                          ₹{Number(r.total_actual_cost || 0).toLocaleString('en-IN')}
+                          {fmtRow(Number(r.total_actual_cost || 0), r)}
                         </td>
                         <td
                           style={{
@@ -469,41 +495,43 @@ export const ProjectProfitLossReport: React.FC = () => {
                             color: isProfit ? '#10b981' : '#ef4444',
                           }}
                         >
-                          {isProfit ? '+' : ''}₹{Number(r.profit_loss || 0).toLocaleString('en-IN')}
+                          {isProfit ? '+' : ''}{fmtRow(Number(r.profit_loss || 0), r)}
                         </td>
                         <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
                           <Badge variant={isProfit ? 'success' : 'danger'}>
                             {r.profit_margin_percentage || 0}%
                           </Badge>
                         </td>
-                        <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{
-                              padding: '0.25rem 0.55rem',
-                              fontSize: '0.75rem',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.3rem',
-                              borderRadius: '6px',
-                              border: '1px solid var(--border-color)',
-                              background: isExpanded ? 'rgba(99, 102, 241, 0.15)' : 'var(--bg-primary)',
-                              color: isExpanded ? '#6366f1' : 'var(--text-secondary)',
-                              cursor: 'pointer',
-                              fontWeight: 600,
-                            }}
-                            onClick={() => toggleProjectDiscipline(r.project_id)}
-                          >
-                            <Layers size={12} />
-                            {isExpanded ? 'Hide' : 'Drilldown'}
-                            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                          </button>
-                        </td>
+                        {!isLabour && (
+                          <td style={{ padding: '0.75rem 0.5rem', textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{
+                                padding: '0.25rem 0.55rem',
+                                fontSize: '0.75rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                borderRadius: '6px',
+                                border: '1px solid var(--border-color)',
+                                background: isExpanded ? 'rgba(99, 102, 241, 0.15)' : 'var(--bg-primary)',
+                                color: isExpanded ? '#6366f1' : 'var(--text-secondary)',
+                                cursor: 'pointer',
+                                fontWeight: 600,
+                              }}
+                              onClick={() => toggleProjectDiscipline(r.project_id)}
+                            >
+                              <Layers size={12} />
+                              {isExpanded ? 'Hide' : 'Drilldown'}
+                              {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                            </button>
+                          </td>
+                        )}
                       </tr>
 
                       {/* Expandable Discipline Drill-Down Row */}
-                      {isExpanded && (
+                      {!isLabour && isExpanded && (
                         <tr style={{ background: 'rgba(99, 102, 241, 0.02)', borderBottom: '2px solid rgba(99, 102, 241, 0.2)' }}>
                           <td colSpan={11} style={{ padding: '1rem 1.25rem' }}>
                             <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem' }}>
@@ -515,7 +543,7 @@ export const ProjectProfitLossReport: React.FC = () => {
                                   </span>
                                 </div>
                                 <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                                  Selling Value: <strong>₹{Number(r.contract_value || 0).toLocaleString('en-IN')}</strong> | Total Incurred: <strong>₹{Number(r.total_actual_cost || 0).toLocaleString('en-IN')}</strong>
+                                  Selling Value: <strong>{fmtRow(Number(r.contract_value || 0), r)}</strong> | Total Incurred: <strong>{fmtRow(Number(r.total_actual_cost || 0), r)}</strong>
                                 </span>
                               </div>
 
@@ -533,12 +561,12 @@ export const ProjectProfitLossReport: React.FC = () => {
                                     <tr style={{ background: 'var(--bg-primary)', borderBottom: '1px solid var(--border-color)' }}>
                                       <th style={{ padding: '0.4rem 0.6rem', textAlign: 'left' }}>Discipline & Code</th>
                                       <th style={{ padding: '0.4rem 0.6rem', textAlign: 'left' }}>Unit & Qty</th>
-                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Selling Budget (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Selling Budget</th>
                                       <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Logged Hrs</th>
-                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Employee Cost (₹)</th>
-                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Material Cost (₹)</th>
-                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Actual Cost (₹)</th>
-                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Discipline Profit (₹)</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Emp. Cost</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Mat. Cost</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Actual Cost</th>
+                                      <th style={{ padding: '0.4rem 0.6rem', textAlign: 'right' }}>Discipline Profit</th>
                                       <th style={{ padding: '0.4rem 0.6rem', textAlign: 'center' }}>Margin</th>
                                     </tr>
                                   </thead>
@@ -555,19 +583,19 @@ export const ProjectProfitLossReport: React.FC = () => {
                                             {dw.quantity ? `${dw.quantity} ${dw.unit_of_measure || ''}` : '—'}
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>
-                                            ₹{Number(dw.selling_budget || 0).toLocaleString('en-IN')}
+                                            {getRowCurrency(r)}{Number(dw.selling_budget || 0).toLocaleString()}
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right' }}>
                                             {Number(dw.actual_hours || 0).toFixed(1)}h
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                                            ₹{Number(dw.actual_employee_cost || 0).toLocaleString('en-IN')}
+                                            {getRowCurrency(r)}{Number(dw.actual_employee_cost || 0).toLocaleString()}
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                                            ₹{Number(dw.actual_material_cost || 0).toLocaleString('en-IN')}
+                                            {getRowCurrency(r)}{Number(dw.actual_material_cost || 0).toLocaleString()}
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>
-                                            ₹{Number(dw.total_actual_cost || 0).toLocaleString('en-IN')}
+                                            {getRowCurrency(r)}{Number(dw.total_actual_cost || 0).toLocaleString()}
                                           </td>
                                           <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right', fontWeight: 700, color: dwIsProfit ? '#10b981' : '#ef4444' }}>
                                             {dwIsProfit ? '+' : ''}₹{dwProfit.toLocaleString('en-IN')}

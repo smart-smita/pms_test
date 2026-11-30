@@ -386,6 +386,47 @@ export class MasterService {
     await this.repo.deleteHoliday(id);
     return true;
   }
+
+  // ── Allocation Categories Master ───────────────────────────────────────────
+  async getAllocationCategories(activeOnly = false) {
+    return this.repo.findAllAllocationCategories(activeOnly);
+  }
+
+  async createAllocationCategory(data: any, userId?: number) {
+    const name = data.category_name?.trim();
+    if (!name) throw new Error('Allocation category name is required');
+    const code = (data.category_code?.trim() || generateMasterShortCode(name, 'CAT')).toUpperCase();
+    const existing = await this.repo.findAllAllocationCategories(false);
+    if (existing.some(c => c.category_code.toUpperCase() === code)) {
+      throw new Error(`Allocation category code '${code}' already exists`);
+    }
+    const id = await this.repo.createAllocationCategory({
+      category_code: code,
+      category_name: name,
+      project_type_id: data.project_type_id ? Number(data.project_type_id) : null,
+      default_unit_id: data.default_unit_id ? Number(data.default_unit_id) : null,
+      description: data.description || null,
+      attributes_schema: data.attributes_schema || null,
+      status: data.status || 'active',
+      created_by: userId || null,
+    });
+    const all = await this.repo.findAllAllocationCategories(false);
+    return all.find(c => c.id === id) || null;
+  }
+
+  async updateAllocationCategory(id: number, data: any) {
+    await this.repo.updateAllocationCategory(id, {
+      ...data,
+      category_code: data.category_code ? String(data.category_code).trim().toUpperCase() : undefined,
+      category_name: data.category_name ? String(data.category_name).trim() : undefined,
+    });
+    const all = await this.repo.findAllAllocationCategories(false);
+    return all.find(c => c.id === id) || null;
+  }
+
+  async deleteAllocationCategory(id: number) {
+    return this.repo.softDeleteAllocationCategory(id);
+  }
 }
 
 

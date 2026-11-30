@@ -143,6 +143,15 @@ export class QuotationFormatTemplateController {
         project_type_id,
         description,
         layout_type,
+        print_layout_type,
+        show_header,
+        show_footer,
+        reserve_header_space,
+        reserve_footer_space,
+        header_space_mm,
+        footer_space_mm,
+        left_margin_mm,
+        right_margin_mm,
         show_company_profile,
         show_customer_details,
         show_project_details,
@@ -163,7 +172,33 @@ export class QuotationFormatTemplateController {
         return res.status(400).json({ success: false, message: 'Template name is required' });
       }
 
-      const companyProfile = show_company_profile !== undefined ? show_company_profile : req.body.show_company_header;
+      const pLayout = print_layout_type === 'without_header_footer' ? 'without_header_footer' : 'with_header_footer';
+      const isPreprinted = pLayout === 'without_header_footer';
+
+      const sHeader = show_header !== undefined ? (show_header ? 1 : 0) : (isPreprinted ? 0 : 1);
+      const sFooter = show_footer !== undefined ? (show_footer ? 1 : 0) : (isPreprinted ? 0 : 1);
+      const rHeaderSpace = reserve_header_space !== undefined ? (reserve_header_space ? 1 : 0) : (isPreprinted ? 1 : 0);
+      const rFooterSpace = reserve_footer_space !== undefined ? (reserve_footer_space ? 1 : 0) : (isPreprinted ? 1 : 0);
+
+      const hSpace = Math.max(0, Number(header_space_mm ?? 45.00));
+      const fSpace = Math.max(0, Number(footer_space_mm ?? 30.00));
+      const lMargin = Math.max(0, Number(left_margin_mm ?? 15.00));
+      const rMargin = Math.max(0, Number(right_margin_mm ?? 15.00));
+
+      if (hSpace + fSpace > 230) {
+        return res.status(400).json({
+          success: false,
+          message: 'Combined header and footer spacing exceeds allowable A4 dimensions (maximum 230mm total).'
+        });
+      }
+      if (lMargin + rMargin > 150) {
+        return res.status(400).json({
+          success: false,
+          message: 'Combined left and right margins exceed allowable A4 dimensions (maximum 150mm total).'
+        });
+      }
+
+      const companyProfile = show_company_profile !== undefined ? show_company_profile : (req.body.show_company_header ?? (isPreprinted ? 0 : 1));
       const projectDetails = show_project_details !== undefined ? show_project_details : req.body.show_project_summary;
       const termsCond = show_terms_conditions !== undefined ? show_terms_conditions : req.body.show_terms_and_conditions;
       const signatures = show_signatures !== undefined ? show_signatures : req.body.show_signature_block;
@@ -172,16 +207,27 @@ export class QuotationFormatTemplateController {
       const [resHeader] = await dbPool.query<ResultSetHeader>(
         `INSERT INTO quotation_format_templates (
           template_name, project_type_id, description, layout_type,
+          print_layout_type, show_header, show_footer, reserve_header_space, reserve_footer_space,
+          header_space_mm, footer_space_mm, left_margin_mm, right_margin_mm,
           sections_config, page_settings, payment_cycle_config, default_terms,
           show_company_profile, show_customer_details, show_project_details,
           show_discipline_summary, show_itemized_breakdown, show_terms_conditions,
           show_payment_slabs, show_signatures, header_text, footer_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           template_name,
           project_type_id ? Number(project_type_id) : null,
           description || null,
           layout_type || 'standard',
+          pLayout,
+          sHeader,
+          sFooter,
+          rHeaderSpace,
+          rFooterSpace,
+          hSpace,
+          fSpace,
+          lMargin,
+          rMargin,
           safeStringify(sections_config),
           safeStringify(page_settings),
           safeStringify(payment_cycle_config),
@@ -217,6 +263,37 @@ export class QuotationFormatTemplateController {
       if (body.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(body.project_type_id ? Number(body.project_type_id) : null); }
       if (body.description !== undefined) { fields.push('description = ?'); params.push(body.description || null); }
       if (body.layout_type !== undefined) { fields.push('layout_type = ?'); params.push(body.layout_type); }
+
+      if (body.print_layout_type !== undefined) {
+        const pLayout = body.print_layout_type === 'without_header_footer' ? 'without_header_footer' : 'with_header_footer';
+        fields.push('print_layout_type = ?');
+        params.push(pLayout);
+      }
+      if (body.show_header !== undefined) { fields.push('show_header = ?'); params.push(body.show_header ? 1 : 0); }
+      if (body.show_footer !== undefined) { fields.push('show_footer = ?'); params.push(body.show_footer ? 1 : 0); }
+      if (body.reserve_header_space !== undefined) { fields.push('reserve_header_space = ?'); params.push(body.reserve_header_space ? 1 : 0); }
+      if (body.reserve_footer_space !== undefined) { fields.push('reserve_footer_space = ?'); params.push(body.reserve_footer_space ? 1 : 0); }
+
+      if (body.header_space_mm !== undefined) {
+        const val = Math.max(0, Number(body.header_space_mm));
+        fields.push('header_space_mm = ?');
+        params.push(val);
+      }
+      if (body.footer_space_mm !== undefined) {
+        const val = Math.max(0, Number(body.footer_space_mm));
+        fields.push('footer_space_mm = ?');
+        params.push(val);
+      }
+      if (body.left_margin_mm !== undefined) {
+        const val = Math.max(0, Number(body.left_margin_mm));
+        fields.push('left_margin_mm = ?');
+        params.push(val);
+      }
+      if (body.right_margin_mm !== undefined) {
+        const val = Math.max(0, Number(body.right_margin_mm));
+        fields.push('right_margin_mm = ?');
+        params.push(val);
+      }
 
       if (body.sections_config !== undefined) { fields.push('sections_config = ?'); params.push(safeStringify(body.sections_config)); }
       if (body.page_settings !== undefined) { fields.push('page_settings = ?'); params.push(safeStringify(body.page_settings)); }
@@ -278,16 +355,27 @@ export class QuotationFormatTemplateController {
       const [resHeader] = await dbPool.query<ResultSetHeader>(
         `INSERT INTO quotation_format_templates (
           template_name, project_type_id, description, layout_type,
+          print_layout_type, show_header, show_footer, reserve_header_space, reserve_footer_space,
+          header_space_mm, footer_space_mm, left_margin_mm, right_margin_mm,
           sections_config, page_settings, payment_cycle_config, default_terms,
           show_company_profile, show_customer_details, show_project_details,
           show_discipline_summary, show_itemized_breakdown, show_terms_conditions,
           show_payment_slabs, show_signatures, header_text, footer_text, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           newName,
           orig.project_type_id,
           orig.description,
           orig.layout_type,
+          orig.print_layout_type || 'with_header_footer',
+          orig.show_header !== undefined ? orig.show_header : 1,
+          orig.show_footer !== undefined ? orig.show_footer : 1,
+          orig.reserve_header_space !== undefined ? orig.reserve_header_space : 0,
+          orig.reserve_footer_space !== undefined ? orig.reserve_footer_space : 0,
+          orig.header_space_mm || 45.00,
+          orig.footer_space_mm || 30.00,
+          orig.left_margin_mm || 15.00,
+          orig.right_margin_mm || 15.00,
           orig.sections_config,
           orig.page_settings,
           orig.payment_cycle_config,

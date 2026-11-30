@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import {
   FileText,
   Calendar,
@@ -16,6 +16,8 @@ import {
   ShieldAlert,
   FolderKanban,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
@@ -35,6 +37,8 @@ interface PlanningHeaderProps {
   onReject: () => void;
   onOpenDiffModal: () => void;
   onSyncSlabs?: () => void;
+  onSyncTasks?: () => void;
+  onSyncAllBudgets?: () => void;
   isSaving: boolean;
   isAdminOrManager: boolean;
 }
@@ -52,6 +56,8 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
   onReject,
   onOpenDiffModal,
   onSyncSlabs,
+  onSyncTasks,
+  onSyncAllBudgets,
   isSaving,
   isAdminOrManager,
 }) => {
@@ -67,6 +73,12 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
     moduleFilter === 'discipline' ||
     clientModuleConfiguration === 'discipline_only';
 
+  const isLabourOnly =
+    planning.quotation_type === 'labour' ||
+    planning.module_type === 'labour' ||
+    moduleFilter === 'labour' ||
+    clientModuleConfiguration === 'labour_only';
+
   const curSym = planning.currency_symbol || planning.currency_code || 'AED';
 
   const tabs = isDisciplineOnly
@@ -81,9 +93,22 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
         { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
         { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
       ]
+    : isLabourOnly
+    ? [
+        { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
+        { id: 'wbs', label: 'Work Breakdown (WBS)', icon: <Layers size={15} /> },
+        { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
+        { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
+        { id: 'labour', label: 'Labour Roles & Crew', icon: <Briefcase size={15} /> },
+        { id: 'slabs', label: 'Payment Slabs & Milestones', icon: <DollarSign size={15} /> },
+        { id: 'terms', label: 'Terms & Conditions', icon: <FileText size={15} /> },
+        { id: 'calendar', label: 'Calendar Rules', icon: <Calendar size={15} /> },
+        { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
+        { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
+      ]
     : [
         { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
-        { id: 'wbs', label: 'Discipline Planning', icon: <Layers size={15} /> },
+        { id: 'wbs', label: 'Work Breakdown (WBS)', icon: <Layers size={15} /> },
         { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
         { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
         { id: 'labour', label: 'Labour', icon: <Briefcase size={15} /> },
@@ -94,6 +119,35 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
         { id: 'gantt', label: 'Interactive Gantt', icon: <Calendar size={15} /> },
         { id: 'revisions', label: 'Change History', icon: <History size={15} /> },
       ];
+
+  const tabsScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkScrollability = () => {
+    if (tabsScrollRef.current) {
+      const { scrollLeft, scrollWidth, clientWidth } = tabsScrollRef.current;
+      setCanScrollLeft(scrollLeft > 4);
+      setCanScrollRight(scrollLeft + clientWidth < scrollWidth - 4);
+    }
+  };
+
+  useEffect(() => {
+    checkScrollability();
+    const handleResize = () => checkScrollability();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [tabs]);
+
+  const handleScroll = (direction: 'left' | 'right') => {
+    if (tabsScrollRef.current) {
+      const distance = 240;
+      tabsScrollRef.current.scrollBy({
+        left: direction === 'left' ? -distance : distance,
+        behavior: 'smooth',
+      });
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -484,8 +538,37 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
         })()}
 
         {/* ── TABS NAVIGATION BAR ────────────────────────────────────── */}
-        <div className="procurement-tabs-wrapper" style={{ marginTop: '1.25rem', marginBottom: 0 }}>
-          <div className="procurement-tabs-track" style={{ border: 'none', background: 'var(--bg-secondary)', padding: '0.25rem 0.35rem' }}>
+        <div className="procurement-tabs-wrapper" style={{ marginTop: '1.25rem', marginBottom: 0, position: 'relative' }}>
+          {canScrollLeft && (
+            <button
+              type="button"
+              onClick={() => handleScroll('left')}
+              className="procurement-scroll-btn left"
+              title="Scroll tabs left"
+              aria-label="Scroll tabs left"
+            >
+              <ChevronLeft size={16} />
+            </button>
+          )}
+
+          <div
+            ref={tabsScrollRef}
+            onScroll={checkScrollability}
+            className="procurement-tabs-track no-scrollbar"
+            style={{
+              border: 'none',
+              background: 'var(--bg-secondary)',
+              padding: '0.25rem 0.35rem',
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              scrollbarWidth: 'none',
+              msOverflowStyle: 'none',
+              width: '100%',
+              minWidth: 0,
+            }}
+          >
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -493,6 +576,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   className={`procurement-tab-btn ${isActive ? 'active' : ''}`}
+                  style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
                 >
                   {tab.icon}
                   <span>{tab.label}</span>
@@ -500,6 +584,18 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
               );
             })}
           </div>
+
+          {canScrollRight && (
+            <button
+              type="button"
+              onClick={() => handleScroll('right')}
+              className="procurement-scroll-btn right"
+              title="Scroll tabs right"
+              aria-label="Scroll tabs right"
+            >
+              <ChevronRight size={16} />
+            </button>
+          )}
         </div>
       </div>
     </div>

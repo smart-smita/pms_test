@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiRequest } from '../services/api';
+import { downloadWithAuth } from '../utils/authenticatedDownload';
 import { showSuccess, showError } from '../utils/toast';
 import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
+import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { DemandReceiptModal } from '../components/demands/DemandReceiptModal';
 import { DemandSurveyModal } from '../components/demands/DemandSurveyModal';
 import { DemandEmailModal } from '../components/demands/DemandEmailModal';
+import { DemandLivePreviewModal } from '../components/demands/DemandLivePreviewModal';
 import {
   FileSpreadsheet, Plus, Download, Mail, CheckCircle2,
   Clock, AlertCircle, Building2, Camera, FileText, Search, RefreshCw
@@ -34,7 +37,26 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [isSurveyModalOpen, setIsSurveyModalOpen] = useState(false);
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [previewDemandId, setPreviewDemandId] = useState<number | null>(null);
+  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState<boolean>(false);
   const [selectedDemand, setSelectedDemand] = useState<any | null>(null);
+
+  // Responsive Payment Modal State
+  const [payingDemand, setPayingDemand] = useState<any | null>(null);
+  const [paymentForm, setPaymentForm] = useState({
+    received_amount: 0,
+    payment_date: new Date().toISOString().split('T')[0],
+    payment_method: 'bank_transfer',
+    reference_number: '',
+    bank_name: '',
+    notes: '',
+  });
+  const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
+
+  // Responsive Cancellation Confirmation Modal State
+  const [cancellingDemand, setCancellingDemand] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [isSubmittingCancel, setIsSubmittingCancel] = useState(false);
 
   useEffect(() => {
     if (propProjectId) {
@@ -136,50 +158,71 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
     }
   };
 
-  const handleCancelDemand = async (demandId: number) => {
-    const reason = window.prompt('Please enter the reason for cancelling this Demand:');
-    if (reason === null) return;
+  const openCancelDemandModal = (demand: any) => {
+    setCancellingDemand(demand);
+    setCancelReason('');
+  };
+
+  const submitCancelDemand = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancellingDemand) return;
+    setIsSubmittingCancel(true);
     try {
-      const res = await apiRequest<any>(`/demands/${demandId}/cancel`, {
+      const res = await apiRequest<any>(`/demands/${cancellingDemand.demand_id}/cancel`, {
         method: 'POST',
-        body: JSON.stringify({ reason: reason.trim() || 'User requested cancellation' }),
+        body: JSON.stringify({ reason: cancelReason.trim() || 'User requested cancellation' }),
       });
       if (res.success) {
         showSuccess(res.message || 'Demand cancelled successfully');
+        setCancellingDemand(null);
         fetchDemands();
       } else {
         showError(res.message || 'Failed to cancel demand');
       }
     } catch (err: any) {
       showError(err.message || 'Error cancelling demand');
+    } finally {
+      setIsSubmittingCancel(false);
     }
   };
 
-  const handleRecordPayment = async (demand: any) => {
-    const defaultAmount = Number(demand.pending_balance_amount || demand.now_pay_amount || 0);
-    const amountStr = window.prompt(
-      `Record Customer Payment Receipt for Demand #${demand.demand_number}\nPending Balance: ₹${defaultAmount.toLocaleString('en-IN')}\n\nEnter amount received:`,
-      String(defaultAmount)
-    );
-    if (!amountStr) return;
-    const amount = parseFloat(amountStr);
+  const openRecordPaymentModal = (demand: any) => {
+    const bal = Number(demand.pending_balance_amount ?? demand.now_pay_amount ?? 0);
+    setPayingDemand(demand);
+    setPaymentForm({
+      received_amount: bal,
+      payment_date: new Date().toISOString().split('T')[0],
+      payment_method: 'bank_transfer',
+      reference_number: `REC-${Date.now().toString().slice(-6)}`,
+      bank_name: '',
+      notes: `Payment received against Demand #${demand.demand_number}`,
+    });
+  };
+
+  const submitRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingDemand) return;
+    const amount = Number(paymentForm.received_amount);
     if (isNaN(amount) || amount <= 0) {
       showError('Please enter a valid received amount');
       return;
     }
-    const ref = window.prompt('Enter Reference / Cheque / UTR Number:', `REC-${Date.now().toString().slice(-6)}`);
+    setIsSubmittingPayment(true);
     try {
-      const res = await apiRequest<any>(`/demands/${demand.demand_id}/record-payment`, {
+      const res = await apiRequest<any>(`/demands/${payingDemand.demand_id}/record-payment`, {
         method: 'POST',
         body: JSON.stringify({
           received_amount: amount,
-          payment_method: 'bank_transfer',
-          reference_number: ref || `REC-${Date.now().toString().slice(-6)}`,
-          notes: `Payment received against Demand #${demand.demand_number}`,
+          payment_method: paymentForm.payment_method,
+          reference_number: paymentForm.reference_number || `REC-${Date.now().toString().slice(-6)}`,
+          bank_name: paymentForm.bank_name || undefined,
+          notes: paymentForm.notes || `Payment received against Demand #${payingDemand.demand_number}`,
         }),
       });
       if (res.success) {
-        showSuccess(`Payment of ₹${amount.toLocaleString('en-IN')} recorded successfully. Status: ${res.data?.new_status}`);
+        const curSym = activeProject?.currency_symbol || '₹';
+        showSuccess(`Payment of ${curSym} ${amount.toLocaleString()} recorded successfully! Status: ${res.data?.new_status || 'Updated'}`);
+        setPayingDemand(null);
         fetchDemands();
         fetchProjectStats();
       } else {
@@ -187,6 +230,8 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
       }
     } catch (err: any) {
       showError(err.message || 'Error recording payment');
+    } finally {
+      setIsSubmittingPayment(false);
     }
   };
 
@@ -521,30 +566,42 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
                   <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                       
-                      {/* 1. Download Demand Note PDF */}
-                      <a
-                        href={`/api/v1/demands/${d.demand_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      {/* Live Preview Demand Note */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewDemandId(d.demand_id);
+                          setIsPreviewModalOpen(true);
+                        }}
                         className="btn btn-outline"
-                        style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-                        title="Download Demand Note / Receipt PDF"
+                        style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#4f46e5', borderColor: '#4f46e5' }}
+                        title="Live Preview Demand Note with Country Design"
+                      >
+                        <FileText size={12} color="#4f46e5" /> Preview
+                      </button>
+
+                      {/* 1. Download Demand Note PDF */}
+                      <button
+                        type="button"
+                        onClick={() => downloadWithAuth(`/demands/${d.demand_id}/pdf`, { filename: `Demand-${d.demand_number || d.demand_id}.pdf` })}
+                        className="btn btn-outline"
+                        style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                        title="Download Demand Payment & Tax Details PDF"
                       >
                         <Download size={12} color="#2563eb" /> Demand PDF
-                      </a>
+                      </button>
 
-                      {/* 2. Download Survey Report PDF */}
+                      {/* 2. Download Survey Report PDF (Invoice + Survey Report when invoiced) */}
                       {d.survey_id && (
-                        <a
-                          href={`/api/v1/demands/${d.demand_id}/survey-pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => downloadWithAuth(`/demands/${d.demand_id}/survey-pdf`, { filename: `${d.invoice_id ? `Invoice-${d.invoice_number || d.invoice_id}-Survey` : `Survey-${d.demand_number || d.demand_id}`}.pdf` })}
                           className="btn btn-outline"
-                          style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-                          title="Download Photographic Site Survey Report PDF"
+                          style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                          title={d.invoice_id ? 'Download Invoice with Survey Report PDF' : 'Download Photographic Site Survey Report PDF'}
                         >
                           <Camera size={12} color="#6366f1" /> Survey PDF
-                        </a>
+                        </button>
                       )}
 
                       {/* 3. Generate Tax Invoice */}
@@ -562,16 +619,15 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
 
                       {/* 4. Download Invoice PDF */}
                       {d.invoice_id && (
-                        <a
-                          href={`/api/v1/invoices/${d.invoice_id}/pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => downloadWithAuth(`/invoices/${d.invoice_id}/pdf`, { filename: `Invoice-${d.invoice_number || d.invoice_id}.pdf` })}
                           className="btn btn-outline"
-                          style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                          style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
                           title={`Download Invoice #${d.invoice_number} PDF`}
                         >
                           <FileText size={12} color="#10b981" /> Inv PDF
-                        </a>
+                        </button>
                       )}
 
                       {/* 5. Dispatch Email */}
@@ -592,7 +648,7 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
                       {d.status !== 'paid' && d.status !== 'cancelled' && (
                         <button
                           type="button"
-                          onClick={() => handleRecordPayment(d)}
+                          onClick={() => openRecordPaymentModal(d)}
                           className="btn btn-outline"
                           style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#0d9488', borderColor: '#99f6e4' }}
                           title="Record Customer Payment Receipt"
@@ -605,7 +661,7 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
                       {d.status !== 'cancelled' && d.status !== 'paid' && (
                         <button
                           type="button"
-                          onClick={() => handleCancelDemand(d.demand_id)}
+                          onClick={() => openCancelDemandModal(d)}
                           className="btn btn-outline"
                           style={{ padding: '0.3rem 0.55rem', fontSize: '0.74rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#ef4444', borderColor: '#fca5a5' }}
                           title="Cancel this demand"
@@ -623,15 +679,247 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
         )}
       </div>
 
+      {/* Responsive Record Customer Payment Modal */}
+      {payingDemand && (
+        <Modal
+          isOpen={!!payingDemand}
+          onClose={() => setPayingDemand(null)}
+          size="lg"
+          title={
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <CheckCircle2 size={20} color="#0d9488" />
+              <span>Record Customer Payment Receipt</span>
+              <Badge variant="info">#{payingDemand.demand_number}</Badge>
+            </div>
+          }
+        >
+          <form onSubmit={submitRecordPayment}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              {/* Demand Financial Summary Strip */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                gap: '0.75rem',
+                background: 'var(--bg-secondary)',
+                padding: '0.85rem 1rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+              }}>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Customer</div>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {payingDemand.customer_name || activeProject?.client_name || 'Client'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Demand Total</div>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {activeProject?.currency_symbol || '₹'} {Number(payingDemand.now_pay_amount || 0).toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Already Paid</div>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#10b981' }}>
+                    {activeProject?.currency_symbol || '₹'} {Number(payingDemand.paid_amount || 0).toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Pending Balance</div>
+                  <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#ef4444' }}>
+                    {activeProject?.currency_symbol || '₹'} {Number(payingDemand.pending_balance_amount ?? payingDemand.now_pay_amount ?? 0).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Input Fields in Responsive Grid */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                gap: '1rem',
+              }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Received Amount ({activeProject?.currency_symbol || '₹'}) *
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      className="form-input"
+                      value={paymentForm.received_amount || ''}
+                      onChange={(e) => setPaymentForm({ ...paymentForm, received_amount: Number(e.target.value) })}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPaymentForm({
+                        ...paymentForm,
+                        received_amount: Number(payingDemand.pending_balance_amount ?? payingDemand.now_pay_amount ?? 0),
+                      })}
+                      style={{
+                        padding: '0.35rem 0.65rem',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: '#6366f1',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title="Set to full pending balance"
+                    >
+                      Pay Full
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Payment Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    className="form-input"
+                    value={paymentForm.payment_date}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Payment Method *
+                  </label>
+                  <select
+                    className="form-input"
+                    value={paymentForm.payment_method}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_method: e.target.value })}
+                  >
+                    <option value="bank_transfer">Bank Transfer / NEFT / RTGS</option>
+                    <option value="cheque">Cheque</option>
+                    <option value="credit_card">Credit / Debit Card</option>
+                    <option value="upi">UPI / Net Banking</option>
+                    <option value="cash">Cash</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Reference / Cheque / UTR Number
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. UTR-982341 / CHQ-1029"
+                    value={paymentForm.reference_number}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Bank Name / Branch (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. HDFC Bank, Emirates NBD"
+                    value={paymentForm.bank_name}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, bank_name: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                    Receipt Notes / Remarks
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Notes or milestone payment description"
+                    value={paymentForm.notes}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, notes: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                <Button type="button" variant="secondary" onClick={() => setPayingDemand(null)} disabled={isSubmittingPayment}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" disabled={isSubmittingPayment} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', backgroundColor: '#0d9488' }}>
+                  {isSubmittingPayment ? <RefreshCw size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                  <span>{isSubmittingPayment ? 'Processing...' : 'Record Payment & Issue Receipt'}</span>
+                </Button>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Responsive Cancel Demand Confirmation Modal */}
+      {cancellingDemand && (
+        <Modal
+          isOpen={!!cancellingDemand}
+          onClose={() => setCancellingDemand(null)}
+          title={`Cancel Demand #${cancellingDemand.demand_number}`}
+        >
+          <form onSubmit={submitCancelDemand}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{
+                padding: '0.85rem 1rem',
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                borderRadius: '8px',
+                color: '#dc2626',
+                fontSize: '0.84rem',
+              }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.25rem' }}>Confirm Demand Cancellation</div>
+                Are you sure you want to cancel Demand <strong>#{cancellingDemand.demand_number}</strong> for amount{' '}
+                <strong>{activeProject?.currency_symbol || '₹'} {Number(cancellingDemand.now_pay_amount || 0).toLocaleString()}</strong>?
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                  Cancellation Reason *
+                </label>
+                <textarea
+                  className="form-input"
+                  rows={3}
+                  required
+                  placeholder="State the reason for cancelling this customer demand..."
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  style={{ width: '100%', resize: 'vertical' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+                <Button type="button" variant="secondary" onClick={() => setCancellingDemand(null)} disabled={isSubmittingCancel}>
+                  Close
+                </Button>
+                <Button type="submit" variant="primary" disabled={isSubmittingCancel} style={{ backgroundColor: '#ef4444' }}>
+                  {isSubmittingCancel ? 'Cancelling...' : 'Confirm Cancellation'}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {/* Modals */}
       {isReceiptModalOpen && activeProject && (
         <DemandReceiptModal
           isOpen={isReceiptModalOpen}
           onClose={() => setIsReceiptModalOpen(false)}
           projectId={activeProject.project_id}
-          customerId={activeProject.customer_id}
+          customerId={activeProject.customer_id || 0}
           projectName={activeProject.project_name}
-          customerName={activeProject.client_name || activeProject.customer_name}
+          customerName={activeProject.client_name || activeProject.customer_name || 'Client'}
+          currencySymbol={activeProject.currency_symbol || 'INR'}
           onSuccess={() => fetchDemands()}
         />
       )}
@@ -641,9 +929,10 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
           isOpen={isSurveyModalOpen}
           onClose={() => setIsSurveyModalOpen(false)}
           projectId={activeProject.project_id}
-          customerId={activeProject.customer_id}
+          customerId={activeProject.customer_id || 0}
           projectName={activeProject.project_name}
-          customerName={activeProject.client_name || activeProject.customer_name}
+          customerName={activeProject.client_name || activeProject.customer_name || 'Client'}
+          currencySymbol={activeProject.currency_symbol || 'INR'}
           onSuccess={() => fetchDemands()}
         />
       )}
@@ -654,6 +943,17 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
           onClose={() => setIsEmailModalOpen(false)}
           demand={selectedDemand}
           onSuccess={() => fetchDemands()}
+        />
+      )}
+
+      {isPreviewModalOpen && previewDemandId && (
+        <DemandLivePreviewModal
+          isOpen={isPreviewModalOpen}
+          onClose={() => {
+            setIsPreviewModalOpen(false);
+            setPreviewDemandId(null);
+          }}
+          demandId={previewDemandId}
         />
       )}
     </div>

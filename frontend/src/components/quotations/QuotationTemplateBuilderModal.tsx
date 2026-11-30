@@ -315,9 +315,36 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
   const [canvasViewMode, setCanvasViewMode] = useState<'visual_drag' | 'compact_flow' | 'preview_clean'>('visual_drag');
   const [paperTheme, setPaperTheme] = useState<'white_paper' | 'dark_paper'>('white_paper');
   const [zoomLevel, setZoomLevel] = useState<number>(0.85); // 85% default fits standard screens without horizontal overflow
-  const [activeInspectorTab, setActiveInspectorTab] = useState<'branding' | 'meta' | 'items' | 'format' | 'slabs'>('items');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<'branding' | 'meta' | 'items' | 'format' | 'slabs' | 'letterhead'>('items');
   const [isLeftPanelOpen, setIsLeftPanelOpen] = useState<boolean>(true);
   const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(true);
+
+  // Print Layout & Letterhead Spacing State
+  const [printLayoutType, setPrintLayoutType] = useState<'with_header_footer' | 'without_header_footer'>('with_header_footer');
+  const [reserveHeaderSpace, setReserveHeaderSpace] = useState<boolean>(true);
+  const [reserveFooterSpace, setReserveFooterSpace] = useState<boolean>(true);
+  const [headerSpaceMm, setHeaderSpaceMm] = useState<number>(45);
+  const [footerSpaceMm, setFooterSpaceMm] = useState<number>(30);
+  const [leftMarginMm, setLeftMarginMm] = useState<number>(15);
+  const [rightMarginMm, setRightMarginMm] = useState<number>(15);
+  const [spacingPreset, setSpacingPreset] = useState<'both' | 'header_only' | 'footer_only' | 'none'>('both');
+
+  const handleSelectSpacingPreset = (preset: 'both' | 'header_only' | 'footer_only' | 'none') => {
+    setSpacingPreset(preset);
+    if (preset === 'both') {
+      setReserveHeaderSpace(true);
+      setReserveFooterSpace(true);
+    } else if (preset === 'header_only') {
+      setReserveHeaderSpace(true);
+      setReserveFooterSpace(false);
+    } else if (preset === 'footer_only') {
+      setReserveHeaderSpace(false);
+      setReserveFooterSpace(true);
+    } else {
+      setReserveHeaderSpace(false);
+      setReserveFooterSpace(false);
+    }
+  };
 
   // Discipline Master Integration State
   const [disciplineMasterList, setDisciplineMasterList] = useState<DisciplineMasterItem[]>(DEFAULT_DISCIPLINE_MASTER_FALLBACK);
@@ -498,6 +525,21 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
             setProjectTypeId(d.project_type_id || '');
             setDescription(d.description || '');
             setFooterNote(d.footer_text || d.footer_note || 'Thank you for your business!');
+
+            const isNoHdr = d.print_layout_type === 'without_header_footer' || d.show_header === 0;
+            setPrintLayoutType(isNoHdr ? 'without_header_footer' : 'with_header_footer');
+            const resH = d.reserve_header_space !== undefined ? Boolean(d.reserve_header_space) : isNoHdr;
+            const resF = d.reserve_footer_space !== undefined ? Boolean(d.reserve_footer_space) : isNoHdr;
+            setReserveHeaderSpace(resH);
+            setReserveFooterSpace(resF);
+            setHeaderSpaceMm(Number(d.header_space_mm ?? 45));
+            setFooterSpaceMm(Number(d.footer_space_mm ?? 30));
+            setLeftMarginMm(Number(d.left_margin_mm ?? 15));
+            setRightMarginMm(Number(d.right_margin_mm ?? 15));
+            if (resH && resF) setSpacingPreset('both');
+            else if (resH) setSpacingPreset('header_only');
+            else if (resF) setSpacingPreset('footer_only');
+            else setSpacingPreset('none');
 
             if (d.page_settings) {
               const ps = typeof d.page_settings === 'string' ? JSON.parse(d.page_settings) : d.page_settings;
@@ -880,6 +922,15 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
         project_type_id: projectTypeId !== '' ? Number(projectTypeId) : null,
         description: description.trim() || null,
         layout_type: designPreset,
+        print_layout_type: printLayoutType,
+        show_header: printLayoutType === 'without_header_footer' ? 0 : 1,
+        show_footer: printLayoutType === 'without_header_footer' ? 0 : 1,
+        reserve_header_space: reserveHeaderSpace ? 1 : 0,
+        reserve_footer_space: reserveFooterSpace ? 1 : 0,
+        header_space_mm: Number(headerSpaceMm || 45),
+        footer_space_mm: Number(footerSpaceMm || 30),
+        left_margin_mm: Number(leftMarginMm || 15),
+        right_margin_mm: Number(rightMarginMm || 15),
         sections_config: sectionsWithResolvedPages,
         payment_cycle_config: paymentSlabs,
         default_terms: terms,
@@ -895,6 +946,13 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
           meta,
           bankInfo,
           disciplineItems,
+          print_layout_type: printLayoutType,
+          header_space_mm: Number(headerSpaceMm || 45),
+          footer_space_mm: Number(footerSpaceMm || 30),
+          left_margin_mm: Number(leftMarginMm || 15),
+          right_margin_mm: Number(rightMarginMm || 15),
+          reserve_header_space: reserveHeaderSpace,
+          reserve_footer_space: reserveFooterSpace,
         },
       };
 
@@ -1152,8 +1210,35 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Right: View Mode Toggle & Save */}
+        {/* Right: Print Layout Toggle, View Mode Toggle & Save */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+          {/* Quick Print Layout Switcher */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = printLayoutType === 'with_header_footer' ? 'without_header_footer' : 'with_header_footer';
+              setPrintLayoutType(next);
+              setActiveInspectorTab('letterhead');
+            }}
+            title="Toggle between Complete Digital and Pre-Printed Letterhead Stationery"
+            style={{
+              padding: '0.25rem 0.55rem',
+              borderRadius: '6px',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              background: printLayoutType === 'without_header_footer' ? 'rgba(234, 88, 12, 0.15)' : 'rgba(59, 130, 246, 0.12)',
+              color: printLayoutType === 'without_header_footer' ? '#ea580c' : '#2563eb',
+              border: `1px solid ${printLayoutType === 'without_header_footer' ? '#ea580c' : '#2563eb'}`,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+            }}
+          >
+            <Layout size={13} />
+            <span>{printLayoutType === 'without_header_footer' ? '📄 Pre-Printed Letterhead' : '🖨️ Digital Complete'}</span>
+          </button>
+
           <div style={{ display: 'flex', background: 'var(--bg-secondary)', padding: '0.15rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
             <button
               type="button"
@@ -1489,7 +1574,9 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                         boxShadow: isDarkPaper ? '0 12px 40px rgba(0, 0, 0, 0.6)' : '0 10px 35px rgba(0, 0, 0, 0.12)',
                         borderRadius: '6px',
                         border: `1px solid ${paperBorder}`,
-                        padding: '40px 40px 32px 40px',
+                        padding: printLayoutType === 'without_header_footer'
+                          ? `28px ${Math.max(20, leftMarginMm * 3.78)}px 28px ${Math.max(20, rightMarginMm * 3.78)}px`
+                          : '40px 40px 32px 40px',
                         fontFamily: 'Inter, Helvetica, Arial, sans-serif',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1499,8 +1586,38 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                         flexShrink: 0,
                       }}
                     >
-                      {/* Continuation Header on Page 2+ */}
-                      {!isFirstPage && (
+                      {/* Top Pre-Printed Reserved Space Guide (In Without Header & Footer mode) */}
+                      {printLayoutType === 'without_header_footer' && reserveHeaderSpace && (
+                        <div
+                          style={{
+                            height: `${Math.max(42, headerSpaceMm * 3.78)}px`,
+                            width: '100%',
+                            border: '2px dashed #ea580c',
+                            background: isDarkPaper ? 'rgba(234, 88, 12, 0.08)' : 'rgba(234, 88, 12, 0.04)',
+                            borderRadius: '4px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '0.4rem 1rem',
+                            boxSizing: 'border-box',
+                            marginBottom: '0.4rem',
+                            flexShrink: 0,
+                            userSelect: 'none',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#ea580c', fontWeight: 800, fontSize: '0.76rem', textTransform: 'uppercase' }}>
+                            <Layout size={14} />
+                            <span>Reserved Pre-Printed Letterhead Space ({headerSpaceMm} mm)</span>
+                          </div>
+                          <div style={{ fontSize: '0.66rem', color: paperSubtext, marginTop: '0.15rem', textAlign: 'center' }}>
+                            Physical stationery paper already contains company header & logo. Printable content starts below this line.
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Continuation Header on Page 2+ (Hidden in without_header_footer mode) */}
+                      {!isFirstPage && printLayoutType !== 'without_header_footer' && (
                         <div
                           style={{
                             display: 'flex',
@@ -1783,6 +1900,25 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                     )}
 
                     {sec.type === 'company_header' && (
+                      printLayoutType === 'without_header_footer' ? (
+                        showInteractiveControls ? (
+                          <div
+                            style={{
+                              padding: '0.45rem 0.65rem',
+                              borderRadius: '4px',
+                              background: isDarkPaper ? 'rgba(234, 88, 12, 0.08)' : '#fff7ed',
+                              border: '1px dashed #ea580c',
+                              color: '#ea580c',
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              textAlign: 'center',
+                              margin: '0.2rem 0',
+                            }}
+                          >
+                            Digital Company Header is hidden because <strong>Without Header & Footer (Pre-Printed Letterhead)</strong> is active.
+                          </div>
+                        ) : null
+                      ) : (
                       <div>
                         {designPreset === 'modern_geometric' ? (
                           /* REF 1: ANGULAR GEOMETRIC ACCENT BANNER (FULLY EDITABLE) */
@@ -1818,19 +1954,38 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                             </div>
                           </div>
                         ) : designPreset === 'curved_wave' ? (
-                          /* REF 2: CURVED ORGANIC WAVE HEADER (FULLY EDITABLE) */
-                          <div style={{ width: '100%', position: 'relative' }}>
-                            <svg viewBox="0 0 500 85" preserveAspectRatio="none" style={{ width: '100%', height: '85px', display: 'block' }}>
-                              <path d="M0,0 L500,0 L500,45 Q350,85 200,40 Q100,10 0,65 Z" fill={accentColor} />
-                              <path d="M0,0 L200,0 Q100,50 0,20 Z" fill="#1e293b" opacity="0.85" />
+                          /* REF 2: CURVED ORGANIC WAVE HEADER (HIGH RESOLUTION, POLISHED ALIGNMENT) */
+                          <div style={{ width: '100%', position: 'relative', overflow: 'hidden', borderRadius: '4px', minHeight: '105px' }}>
+                            <svg viewBox="0 0 600 110" preserveAspectRatio="none" style={{ width: '100%', height: '105px', display: 'block' }}>
+                              <defs>
+                                <linearGradient id="waveHeaderGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                  <stop offset="0%" stopColor={accentColor} stopOpacity={1} />
+                                  <stop offset="100%" stopColor={accentColor} stopOpacity={0.9} />
+                                </linearGradient>
+                              </defs>
+                              {/* Dark background contrast wave */}
+                              <path d="M0,0 L600,0 L600,78 C480,106 350,78 220,98 C130,110 50,92 0,105 Z" fill="#0f172a" opacity="0.8" />
+                              {/* Main vibrant accent wave */}
+                              <path d="M0,0 L600,0 L600,68 C460,98 320,68 180,88 C100,100 40,82 0,94 Z" fill="url(#waveHeaderGradient)" />
+                              {/* Decorative top sheen */}
+                              <path d="M0,0 L320,0 C220,38 100,42 0,28 Z" fill="#ffffff" opacity="0.12" />
                             </svg>
-                            <div style={{ position: 'absolute', top: '15px', left: '25px', right: '25px', display: 'flex', justifyContent: 'space-between', color: '#ffffff' }}>
+                            <div style={{ position: 'absolute', top: '16px', left: '28px', right: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', color: '#ffffff', zIndex: 2 }}>
                               <div style={{ maxWidth: '65%' }}>
-                                <div style={{ fontSize: '1.1rem', fontWeight: 800 }}>{branding.companyName || 'YOUR COMPANY NAME'}</div>
-                                <div style={{ fontSize: '0.7rem', opacity: 0.9 }}>{branding.taglineOrTrade || 'Engineering & Contracting Solutions'}</div>
+                                <div style={{ fontSize: '1.25rem', fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.25, textShadow: '0 1px 3px rgba(0,0,0,0.35)' }}>
+                                  {branding.companyName || 'YOUR COMPANY NAME'}
+                                </div>
+                                <div style={{ fontSize: '0.76rem', opacity: 0.95, marginTop: '4px', lineHeight: 1.3, textShadow: '0 1px 2px rgba(0,0,0,0.25)' }}>
+                                  {branding.taglineOrTrade || 'Turnkey Engineering & Contracting Solutions'}
+                                </div>
                               </div>
-                              <div style={{ textAlign: 'right' }}>
-                                <div style={{ fontSize: '1.45rem', fontWeight: 900 }}>{meta.documentTitle || 'QUOTATION'}</div>
+                              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                <div style={{ fontSize: '1.5rem', fontWeight: 900, letterSpacing: '1px', textShadow: '0 1px 3px rgba(0,0,0,0.35)' }}>
+                                  {meta.documentTitle || 'QUOTATION'}
+                                </div>
+                                <div style={{ fontSize: '0.72rem', opacity: 0.9, letterSpacing: '0.5px', marginTop: '2px', textShadow: '0 1px 2px rgba(0,0,0,0.2)' }}>
+                                  {meta.documentSubtitle || 'OFFICIAL PROPOSAL'}
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -1872,6 +2027,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                           </div>
                         )}
                       </div>
+                      )
                     )}
 
                     {sec.type === 'meta_grid' && (() => {
@@ -2557,7 +2713,36 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
               })}
 
               {/* Multi-Page Bottom Footer */}
-              {!isLastPage ? (
+              {printLayoutType === 'without_header_footer' ? (
+                reserveFooterSpace ? (
+                  <div
+                    style={{
+                      marginTop: 'auto',
+                      height: `${Math.max(38, footerSpaceMm * 3.78)}px`,
+                      width: '100%',
+                      border: '2px dashed #64748b',
+                      background: isDarkPaper ? 'rgba(100, 116, 139, 0.08)' : 'rgba(100, 116, 139, 0.04)',
+                      borderRadius: '4px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '0.4rem 1rem',
+                      boxSizing: 'border-box',
+                      flexShrink: 0,
+                      userSelect: 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#64748b', fontWeight: 800, fontSize: '0.74rem', textTransform: 'uppercase' }}>
+                      <Building2 size={13} />
+                      <span>Reserved Pre-Printed Stationery Footer Space ({footerSpaceMm} mm)</span>
+                    </div>
+                    <div style={{ fontSize: '0.65rem', color: paperSubtext, marginTop: '0.15rem', textAlign: 'center' }}>
+                      Physical stationery paper already contains company footer & legal note. Printable content stops above this line.
+                    </div>
+                  </div>
+                ) : null
+              ) : !isLastPage ? (
                 <div
                   style={{
                     marginTop: 'auto',
@@ -2625,6 +2810,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
           {/* Inspector Tabs Bar */}
           <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
             {[
+              { id: 'letterhead', label: 'Print Layout', icon: Layout },
               { id: 'branding', label: 'Company', icon: Building2 },
               { id: 'meta', label: 'Quote Meta', icon: Calendar },
               { id: 'items', label: 'Discipline', icon: Layers },
@@ -2663,6 +2849,294 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
 
           {/* Inspector Tab Content Area (Clean scrolling without freeze) */}
           <div style={{ flex: 1, overflowY: 'auto', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {/* TAB: PRINT LAYOUT & LETTERHEAD SPACING */}
+            {activeInspectorTab === 'letterhead' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: accentColor, textTransform: 'uppercase' }}>
+                  Print Layout & Letterhead Spacing
+                </div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  Configure whether this quotation template prints with digital branding or onto physical pre-printed company stationery paper.
+                </div>
+
+                {/* Print Layout Type Selection */}
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.35rem' }}>
+                    Print Layout Type *
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                    <div
+                      onClick={() => setPrintLayoutType('with_header_footer')}
+                      style={{
+                        padding: '0.6rem 0.75rem',
+                        borderRadius: '6px',
+                        border: `1.5px solid ${printLayoutType === 'with_header_footer' ? accentColor : 'var(--border-color)'}`,
+                        background: printLayoutType === 'with_header_footer' ? 'rgba(79, 70, 229, 0.08)' : 'var(--bg-secondary)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        checked={printLayoutType === 'with_header_footer'}
+                        onChange={() => setPrintLayoutType('with_header_footer')}
+                        style={{ marginTop: '0.15rem' }}
+                      />
+                      <div>
+                        <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          With Header & Footer (Digital Complete)
+                        </div>
+                        <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)', marginTop: '0.1rem' }}>
+                          Standard digital quotation with generated company banner, logo, contact info, and digital footer.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() => setPrintLayoutType('without_header_footer')}
+                      style={{
+                        padding: '0.6rem 0.75rem',
+                        borderRadius: '6px',
+                        border: `1.5px solid ${printLayoutType === 'without_header_footer' ? '#ea580c' : 'var(--border-color)'}`,
+                        background: printLayoutType === 'without_header_footer' ? 'rgba(234, 88, 12, 0.08)' : 'var(--bg-secondary)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        checked={printLayoutType === 'without_header_footer'}
+                        onChange={() => setPrintLayoutType('without_header_footer')}
+                        style={{ marginTop: '0.15rem' }}
+                      />
+                      <div>
+                        <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#ea580c' }}>
+                          Without Header & Footer (Pre-Printed Letterhead)
+                        </div>
+                        <div style={{ fontSize: '0.66rem', color: 'var(--text-secondary)', marginTop: '0.1rem' }}>
+                          Suppresses digital header/footer and reserves exact blank margin space for physical pre-printed stationery.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* When without_header_footer is chosen, show spacing controls */}
+                {printLayoutType === 'without_header_footer' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.25rem', padding: '0.65rem', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <Sliders size={13} color="#ea580c" />
+                      <span>Reserved Spacing Presets</span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSpacingPreset('both')}
+                        style={{
+                          padding: '0.35rem 0.4rem',
+                          borderRadius: '4px',
+                          border: `1px solid ${spacingPreset === 'both' ? '#ea580c' : 'var(--border-color)'}`,
+                          background: spacingPreset === 'both' ? '#ea580c' : 'var(--bg-card)',
+                          color: spacingPreset === 'both' ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Header + Footer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSpacingPreset('header_only')}
+                        style={{
+                          padding: '0.35rem 0.4rem',
+                          borderRadius: '4px',
+                          border: `1px solid ${spacingPreset === 'header_only' ? '#ea580c' : 'var(--border-color)'}`,
+                          background: spacingPreset === 'header_only' ? '#ea580c' : 'var(--bg-card)',
+                          color: spacingPreset === 'header_only' ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Header Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSpacingPreset('footer_only')}
+                        style={{
+                          padding: '0.35rem 0.4rem',
+                          borderRadius: '4px',
+                          border: `1px solid ${spacingPreset === 'footer_only' ? '#ea580c' : 'var(--border-color)'}`,
+                          background: spacingPreset === 'footer_only' ? '#ea580c' : 'var(--bg-card)',
+                          color: spacingPreset === 'footer_only' ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Footer Only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSpacingPreset('none')}
+                        style={{
+                          padding: '0.35rem 0.4rem',
+                          borderRadius: '4px',
+                          border: `1px solid ${spacingPreset === 'none' ? '#ea580c' : 'var(--border-color)'}`,
+                          background: spacingPreset === 'none' ? '#ea580c' : 'var(--bg-card)',
+                          color: spacingPreset === 'none' ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        No Reserved Space
+                      </button>
+                    </div>
+
+                    {/* Numeric Measurement Inputs in Millimetres (mm) */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.2rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.15rem' }}>
+                          Top Header Space
+                        </label>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            max="150"
+                            step="1"
+                            disabled={!reserveHeaderSpace}
+                            value={headerSpaceMm}
+                            onChange={(e) => setHeaderSpaceMm(Math.max(0, Number(e.target.value)))}
+                            style={{
+                              width: '100%',
+                              padding: '0.35rem 1.8rem 0.35rem 0.5rem',
+                              borderRadius: '4px',
+                              border: '1px solid var(--input-border)',
+                              background: reserveHeaderSpace ? 'var(--input-bg)' : 'var(--bg-secondary)',
+                              color: reserveHeaderSpace ? 'var(--input-text)' : 'var(--text-muted)',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                            }}
+                          />
+                          <span style={{ position: 'absolute', right: '0.45rem', fontSize: '0.65rem', color: 'var(--text-muted)', pointerEvents: 'none' }}>
+                            mm
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.15rem' }}>
+                          Bottom Footer Space
+                        </label>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            max="120"
+                            step="1"
+                            disabled={!reserveFooterSpace}
+                            value={footerSpaceMm}
+                            onChange={(e) => setFooterSpaceMm(Math.max(0, Number(e.target.value)))}
+                            style={{
+                              width: '100%',
+                              padding: '0.35rem 1.8rem 0.35rem 0.5rem',
+                              borderRadius: '4px',
+                              border: '1px solid var(--input-border)',
+                              background: reserveFooterSpace ? 'var(--input-bg)' : 'var(--bg-secondary)',
+                              color: reserveFooterSpace ? 'var(--input-text)' : 'var(--text-muted)',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                            }}
+                          />
+                          <span style={{ position: 'absolute', right: '0.45rem', fontSize: '0.65rem', color: 'var(--text-muted)', pointerEvents: 'none' }}>
+                            mm
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Page Margins (Left & Right) */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.15rem' }}>
+                          Left Margin
+                        </label>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min="5"
+                            max="60"
+                            step="1"
+                            value={leftMarginMm}
+                            onChange={(e) => setLeftMarginMm(Math.max(5, Number(e.target.value)))}
+                            style={{
+                              width: '100%',
+                              padding: '0.35rem 1.8rem 0.35rem 0.5rem',
+                              borderRadius: '4px',
+                              border: '1px solid var(--input-border)',
+                              background: 'var(--input-bg)',
+                              color: 'var(--input-text)',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                            }}
+                          />
+                          <span style={{ position: 'absolute', right: '0.45rem', fontSize: '0.65rem', color: 'var(--text-muted)', pointerEvents: 'none' }}>
+                            mm
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.15rem' }}>
+                          Right Margin
+                        </label>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            min="5"
+                            max="60"
+                            step="1"
+                            value={rightMarginMm}
+                            onChange={(e) => setRightMarginMm(Math.max(5, Number(e.target.value)))}
+                            style={{
+                              width: '100%',
+                              padding: '0.35rem 1.8rem 0.35rem 0.5rem',
+                              borderRadius: '4px',
+                              border: '1px solid var(--input-border)',
+                              background: 'var(--input-bg)',
+                              color: 'var(--input-text)',
+                              fontSize: '0.78rem',
+                              fontWeight: 700,
+                            }}
+                          />
+                          <span style={{ position: 'absolute', right: '0.45rem', fontSize: '0.65rem', color: 'var(--text-muted)', pointerEvents: 'none' }}>
+                            mm
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Printable Area Calculator Summary */}
+                    <div style={{ padding: '0.45rem 0.6rem', borderRadius: '4px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', fontSize: '0.68rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.15rem' }}>
+                        📐 A4 Printable Bounds:
+                      </div>
+                      <div>Available Height: <strong>{(297 - (reserveHeaderSpace ? headerSpaceMm : 0) - (reserveFooterSpace ? footerSpaceMm : 0)).toFixed(1)} mm</strong> (of 297mm)</div>
+                      <div>Printable Width: <strong>{(210 - leftMarginMm - rightMarginMm).toFixed(1)} mm</strong> (of 210mm)</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* TAB 1: EDITABLE COMPANY & BRANDING INFO */}
             {activeInspectorTab === 'branding' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

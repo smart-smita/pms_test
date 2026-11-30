@@ -6,6 +6,7 @@ import { Login } from './pages/Login';
 import { ForgotPassword } from './pages/ForgotPassword';
 import { MainLayout } from './components/layout/MainLayout';
 import { Dashboard } from './pages/Dashboard';
+import { CustomerPortalDashboard } from './pages/CustomerPortalDashboard';
 import { Employees } from './pages/Employees';
 import { Projects } from './pages/Projects';
 import { ProjectForm } from './pages/ProjectForm';
@@ -36,8 +37,10 @@ import { Quotations } from './pages/Quotations';
 import { QuotationForm } from './pages/QuotationForm';
 import { QuotationView } from './pages/QuotationView';
 import { SiteSurveys } from './pages/SiteSurveys';
+import { SiteSurveyTemplates } from './pages/SiteSurveyTemplates';
 import { Invoices } from './pages/Invoices';
 import { DisciplineInvoices } from './pages/DisciplineInvoices';
+import { InvoiceManagement } from './pages/InvoiceManagement';
 import { DisciplineDemands } from './pages/DisciplineDemands';
 import { Receipts } from './pages/Receipts';
 import { PlannedVsActualReport } from './pages/PlannedVsActualReport';
@@ -61,11 +64,14 @@ const AppContent: React.FC = () => {
   const isDisciplineActive = moduleFilter === 'discipline' || clientModuleConfiguration === 'discipline_only';
 
   const roleName = (user?.role_name || '').toLowerCase();
-  const isSuperAdmin = roleName.includes('super admin') || roleName.includes('superadmin') || user?.role_id === 4;
-  const isAdmin = !isSuperAdmin && (roleName.includes('admin') || user?.role_id === 1);
-  const isManager = roleName.includes('manager') || user?.role_id === 2;
-  const isEmployee = roleName.includes('employee') || roleName.includes('field staff') || user?.role_id === 3;
+  const isCustomerPortal = roleName.includes('customer portal') || user?.user_type === 'customer_portal';
+  const isSuperAdmin = !isCustomerPortal && (roleName.includes('super admin') || roleName.includes('superadmin') || user?.role_id === 4);
+  const isAdmin = !isCustomerPortal && !isSuperAdmin && (roleName.includes('admin') || user?.role_id === 1);
+  const isAccounts = !isCustomerPortal && roleName.includes('accounts manager');
+  const isManager = !isCustomerPortal && !isAccounts && (roleName.includes('manager') || user?.role_id === 2);
+  const isEmployee = !isCustomerPortal && !isAccounts && (roleName.includes('employee') || roleName.includes('field staff') || user?.role_id === 3);
   const isSuperOrAdmin = isSuperAdmin || isAdmin;
+  const isAdminOrAccounts = isSuperOrAdmin || isAccounts;
   
   // Initialize page from URL Path or Session Storage
   const getInitialPage = () => {
@@ -171,6 +177,14 @@ const AppContent: React.FC = () => {
     );
 
     const nav = (page: string) => setCurrentPage(page);
+
+    // ── Customer Portal Isolation ──
+    if (isCustomerPortal) {
+      if (currentPage === 'profile' || currentPage === 'change-password') {
+        return <Settings initialTab={currentPage === 'change-password' ? 'security' : 'profile'} />;
+      }
+      return <CustomerPortalDashboard currentPage={currentPage} onNavigate={nav} />;
+    }
 
     // ── 1. Dynamic Task Routes inside Project Workspace ──
     // Route: project/workspace/:projectId/tasks/new
@@ -324,12 +338,12 @@ const AppContent: React.FC = () => {
 
     // ── 3. Quotation Routes ──
     if (currentPage.startsWith('quotations/edit/')) {
-      if (!isSuperOrAdmin) return fallback;
+      if (!isAdminOrAccounts) return fallback;
       const id = parseInt(currentPage.split('/').pop() || '0', 10);
       return <RequirePermission module="quotations" action="update" fallback={fallback}><QuotationForm quotationId={id} onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
     }
     if (currentPage.startsWith('quotations/view/')) {
-      if (!isSuperOrAdmin) return fallback;
+      if (!isAdminOrAccounts && !isManager) return fallback;
       const id = parseInt(currentPage.split('/').pop() || '0', 10);
       return <RequirePermission module="quotations" action="view" fallback={fallback}><QuotationView quotationId={id} onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
     }
@@ -349,7 +363,9 @@ const AppContent: React.FC = () => {
 
       const segments = parts[0].split('/');
       if (segments.length >= 2 && segments[1]) {
-        if (!initialTab) initialTab = segments[1];
+        if (!initialTab) {
+          initialTab = segments[1] === 'allocation-categories' ? 'allocation_categories' : segments[1];
+        }
         if (segments.length >= 3 && segments[2]) {
           initialAction = segments[2];
         }
@@ -387,6 +403,22 @@ const AppContent: React.FC = () => {
         }
         return <RequirePermission module="invoices" action="view" fallback={fallback}><Invoices /></RequirePermission>;
 
+      // Country-Wise Dynamic Invoice Management (Nested under Master)
+      case 'invoice-management':
+      case 'invoice-management/templates':
+      case 'invoice-management/countries':
+      case 'invoice-management/settings':
+        if (isEmployee) return fallback;
+        return (
+          <RequirePermission module="masters" action="manage" fallback={fallback}>
+            <Masters initialTab="invoice_templates" onNavigate={nav} />
+          </RequirePermission>
+        );
+
+      case 'invoice-management/history':
+        if (isEmployee) return fallback;
+        return <RequirePermission module="invoices" action="view" fallback={fallback}><ProjectWorkspace onNavigate={nav} initialTab="invoices" /></RequirePermission>;
+
       case 'demands':
         if (isEmployee) return fallback;
         return (
@@ -416,10 +448,10 @@ const AppContent: React.FC = () => {
       case 'vendors':
         return <RequirePermission module="vendors" action="view" fallback={fallback}><Vendors /></RequirePermission>;
       case 'quotations':
-        if (!isSuperOrAdmin) return fallback;
+        if (!isAdminOrAccounts && !isManager) return fallback;
         return <RequirePermission module="quotations" action="view" fallback={fallback}><Quotations onNavigate={nav} /></RequirePermission>;
       case 'quotations/create':
-        if (!isSuperOrAdmin) return fallback;
+        if (!isAdminOrAccounts) return fallback;
         return <RequirePermission module="quotations" action="create" fallback={fallback}><QuotationForm onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
       case 'employees': 
         if (!isSuperOrAdmin) return fallback;
@@ -509,6 +541,8 @@ const AppContent: React.FC = () => {
           </RequirePermission>
         );
 
+      case 'site-survey-templates':
+        return <RequirePermission module="site_surveys" action="view" fallback={fallback}><SiteSurveyTemplates /></RequirePermission>;
       case 'materials':
         return <RequirePermission module="materials" action="view" fallback={fallback}><Materials /></RequirePermission>;
       case 'material-quotations':
@@ -545,9 +579,12 @@ const AppContent: React.FC = () => {
 
       case 'profile':
       case 'change-password':
-        return <Settings initialTab="profile" />;
+        return <Settings initialTab={currentPage === 'change-password' ? 'security' : 'profile'} />;
 
       case 'settings':
+        if (!isSuperOrAdmin) return fallback;
+        return <Settings initialTab={isSuperAdmin ? undefined : 'profile'} />;
+
       case 'settings/work-category':
       case 'settings/modules':
       case 'settings/notifications':

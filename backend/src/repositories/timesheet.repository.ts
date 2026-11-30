@@ -55,7 +55,7 @@ export class TimesheetRepository {
              ts.task_id, t.task_name,
              ts.employee_id, e.name AS employee_name, e.employee_code,
              DATE_FORMAT(ts.log_date, '%Y-%m-%d') AS log_date,
-             ts.working_hours, ts.comment, ts.created_at
+             ts.working_hours, COALESCE(ts.cost, 0) AS cost, ts.comment, ts.created_at
       FROM timesheets ts
       JOIN projects p ON ts.project_id = p.project_id
       LEFT JOIN project_wbs pw ON (ts.wbs_id = pw.id OR (ts.wbs_id = pw.wbs_id AND pw.project_id = ts.project_id AND pw.deleted_at IS NULL))
@@ -97,7 +97,7 @@ export class TimesheetRepository {
               ts.task_id, t.task_name,
               ts.employee_id, e.name AS employee_name, e.employee_code,
               DATE_FORMAT(ts.log_date, '%Y-%m-%d') AS log_date,
-              ts.working_hours, ts.comment, ts.created_at
+              ts.working_hours, COALESCE(ts.cost, 0) AS cost, ts.comment, ts.created_at
        FROM timesheets ts
        JOIN projects p ON ts.project_id = p.project_id
        LEFT JOIN project_wbs pw ON (ts.wbs_id = pw.id OR (ts.wbs_id = pw.wbs_id AND pw.project_id = ts.project_id AND pw.deleted_at IS NULL))
@@ -120,6 +120,7 @@ export class TimesheetRepository {
     employee_id: number;
     log_date: string;
     working_hours: number;
+    cost?: number | null;
     comment?: string | null;
   }): Promise<number> {
     // Snapshot the employee's hourly rate at the moment of logging — rate changes
@@ -129,7 +130,9 @@ export class TimesheetRepository {
       [data.employee_id]
     );
     const rateSnapshot = empRows.length > 0 ? Number(empRows[0].hourly_rate || 0) : 0;
-    const cost = Math.round(data.working_hours * rateSnapshot * 100) / 100;
+    const cost = (data.cost !== undefined && data.cost !== null && !isNaN(Number(data.cost)))
+      ? Math.round(Number(data.cost) * 100) / 100
+      : Math.round(data.working_hours * rateSnapshot * 100) / 100;
 
     const [result] = await dbPool.execute<ResultSetHeader>(
       `INSERT INTO timesheets (project_id, wbs_id, task_id, employee_id, log_date, working_hours, comment, rate_snapshot, cost)
@@ -160,6 +163,10 @@ export class TimesheetRepository {
     if (data.employee_id !== undefined) { fields.push('employee_id = ?'); params.push(data.employee_id); }
     if (data.log_date !== undefined) { fields.push('log_date = ?'); params.push(data.log_date); }
     if (data.working_hours !== undefined) { fields.push('working_hours = ?'); params.push(data.working_hours); }
+    if ((data as any).cost !== undefined && (data as any).cost !== null && !isNaN(Number((data as any).cost))) {
+      fields.push('cost = ?');
+      params.push(Math.round(Number((data as any).cost) * 100) / 100);
+    }
     if (data.comment !== undefined) { fields.push('comment = ?'); params.push(data.comment || null); }
 
     if (fields.length === 0) return false;

@@ -14,20 +14,6 @@ export function authenticateJwt(req: AuthenticatedRequest, res: Response, next: 
   }
 
   if (!token) {
-    if (req.originalUrl?.includes('pdf') || req.originalUrl?.includes('preview') || req.originalUrl?.includes('survey-pdf')) {
-      req.user = {
-        employee_id: 1,
-        company_id: 1,
-        first_name: 'System',
-        last_name: 'Administrator',
-        email: 'admin@pms.local',
-        role_id: 1,
-        role_name: 'Super Admin',
-        department_name: 'Executive',
-        permissions: ['*'],
-      } as any;
-      return next();
-    }
     return sendError(res, 'Authorization token missing or malformed', [], 401);
   }
 

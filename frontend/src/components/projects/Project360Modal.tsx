@@ -4,6 +4,7 @@ import { Badge } from '../common/Badge';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import { apiRequest } from '../../services/api';
 import { Project360Data } from '../../types';
+import { downloadWithAuth } from '../../utils/authenticatedDownload';
 import {
   Building2,
   FolderKanban,
@@ -67,9 +68,7 @@ export const Project360Modal: React.FC<Project360ModalProps> = ({ isOpen, onClos
   const termsSnapshots: any[] = (data as any)?.terms_snapshots || [];
 
   const handleDownloadPdf = (quotationId: number, code: string) => {
-    const token = localStorage.getItem('access_token') || localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || '';
-    const apiUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL || '/api/v1';
-    window.open(`${apiUrl}/quotations/${quotationId}/pdf?token=${encodeURIComponent(token)}`, '_blank');
+    downloadWithAuth(`/quotations/${quotationId}/pdf`, { filename: `Quotation-${code || quotationId}.pdf`, openInNewTab: true });
   };
 
   const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
@@ -144,7 +143,7 @@ export const Project360Modal: React.FC<Project360ModalProps> = ({ isOpen, onClos
           </div>
 
           {/* Tab Navigation */}
-          <div style={{ display: 'flex', gap: '0.4rem', borderBottom: '1px solid var(--border-color)', marginBottom: '1.25rem', overflowX: 'auto', paddingBottom: '0.4rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', borderBottom: '1px solid var(--border-color)', marginBottom: '1.25rem', paddingBottom: '0.5rem' }}>
             <button
               onClick={() => setActiveTab('overview')}
               style={{
@@ -282,60 +281,92 @@ export const Project360Modal: React.FC<Project360ModalProps> = ({ isOpen, onClos
 
           {/* TAB 1: OVERVIEW & LOCATION */}
           {activeTab === 'overview' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div style={{ background: 'var(--border-color)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Building2 size={16} color="#6366f1" /> Client & Account Details
-                </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
-                  <div>
-                    <span style={{ color: '#94a3b8' }}>Client Name: </span>
-                    <strong style={{ color: 'var(--text-primary)' }}>{customer?.customer_name || project.client_name || 'N/A'}</strong>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {(project as any)?.customer_management_type === 'multiple_customers' && (data as any)?.multi_customer_summary && (
+                <div style={{ background: 'rgba(99, 102, 241, 0.06)', padding: '1rem', borderRadius: '10px', border: '1px solid rgba(99, 102, 241, 0.22)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Building2 size={16} color="#6366f1" /> Multi-Customer Portfolio Overview
+                    </h4>
+                    <Badge variant="info">
+                      {(data as any).multi_customer_summary.active_customers_count || 0} Active Customer Agreements
+                    </Badge>
                   </div>
-                  <div>
-                    <span style={{ color: '#94a3b8' }}>Client Code: </span>
-                    <strong style={{ color: '#818cf8' }}>{customer?.customer_code || project.client_code || 'N/A'}</strong>
-                  </div>
-                  {customer?.contact_person && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <User size={13} color="#cbd5e1" /> Contact: {customer.contact_person}
-                    </div>
-                  )}
-                  {customer?.email && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Mail size={13} color="#38bdf8" /> Email: {customer.email}
-                    </div>
-                  )}
-                  {customer?.contact_number && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Phone size={13} color="#4ade80" /> Phone: {customer.contact_number}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ background: 'var(--border-color)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <MapPin size={16} color="#f43f5e" /> Project Location & Geofence
-                </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
-                  <div>
-                    <span style={{ color: '#94a3b8' }}>Country / State: </span>
-                    <strong style={{ color: 'var(--text-primary)' }}>{project.country_name || 'N/A'} {project.community_name ? `(${project.community_name})` : ''}</strong>
-                  </div>
-                  <div>
-                    <span style={{ color: '#94a3b8' }}>Site Address: </span>
-                    <span style={{ color: 'var(--text-primary)' }}>{project.project_address || 'No specific address configured'}</span>
-                  </div>
-                  {project.latitude && project.longitude && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.65rem', fontSize: '0.8rem' }}>
                     <div>
-                      <span style={{ color: '#94a3b8' }}>GPS Coordinates: </span>
-                      <strong style={{ color: '#38bdf8' }}>{project.latitude}, {project.longitude}</strong>
+                      <span style={{ color: 'var(--text-secondary)' }}>Total Allocations</span>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{(data as any).multi_customer_summary.total_allocations || 0}</div>
                     </div>
-                  )}
-                  <div>
-                    <span style={{ color: '#94a3b8' }}>Allowed Radius: </span>
-                    <strong style={{ color: '#4ade80' }}>{project.radius_meters || 500} meters</strong>
+                    <div>
+                      <span style={{ color: 'var(--text-secondary)' }}>Available</span>
+                      <div style={{ fontWeight: 700, color: '#10b981' }}>{(data as any).multi_customer_summary.available_allocations || 0}</div>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-secondary)' }}>Allocated / Booked</span>
+                      <div style={{ fontWeight: 700, color: '#6366f1' }}>{(data as any).multi_customer_summary.allocated_allocations || 0}</div>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-secondary)' }}>Total Agreed</span>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{Number((data as any).multi_customer_summary.total_agreed_value || 0).toLocaleString()}</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div style={{ background: 'var(--border-color)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                  <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Building2 size={16} color="#6366f1" /> Client & Account Details
+                  </h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>Client Name: </span>
+                      <strong style={{ color: 'var(--text-primary)' }}>{customer?.customer_name || project.client_name || 'N/A'}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>Client Code: </span>
+                      <strong style={{ color: '#818cf8' }}>{customer?.customer_code || project.client_code || 'N/A'}</strong>
+                    </div>
+                    {customer?.contact_person && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <User size={13} color="#cbd5e1" /> Contact: {customer.contact_person}
+                      </div>
+                    )}
+                    {customer?.email && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <Mail size={13} color="#38bdf8" /> Email: {customer.email}
+                      </div>
+                    )}
+                    {customer?.contact_number && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <Phone size={13} color="#4ade80" /> Phone: {customer.contact_number}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ background: 'var(--border-color)', padding: '1rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                  <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <MapPin size={16} color="#f43f5e" /> Project Location & Geofence
+                  </h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>Country / State: </span>
+                      <strong style={{ color: 'var(--text-primary)' }}>{project.country_name || 'N/A'} {project.community_name ? `(${project.community_name})` : ''}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>Site Address: </span>
+                      <span style={{ color: 'var(--text-primary)' }}>{project.project_address || 'No specific address configured'}</span>
+                    </div>
+                    {project.latitude && project.longitude && (
+                      <div>
+                        <span style={{ color: '#94a3b8' }}>GPS Coordinates: </span>
+                        <strong style={{ color: '#38bdf8' }}>{project.latitude}, {project.longitude}</strong>
+                      </div>
+                    )}
+                    <div>
+                      <span style={{ color: '#94a3b8' }}>Allowed Radius: </span>
+                      <strong style={{ color: '#4ade80' }}>{project.radius_meters || 500} meters</strong>
+                    </div>
                   </div>
                 </div>
               </div>

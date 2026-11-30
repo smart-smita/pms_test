@@ -446,6 +446,47 @@ export class MasterController {
       return sendError(res, e.message, [], 400);
     }
   };
+
+  // ── Allocation Categories Master ───────────────────────────────────────────
+  getAllocationCategories = async (req: Request, res: Response) => {
+    try {
+      const activeOnly = req.query.active === 'true';
+      const data = await this.svc.getAllocationCategories(activeOnly);
+      return sendSuccess(res, 'Allocation categories retrieved', data);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 500);
+    }
+  };
+
+  createAllocationCategory = async (req: Request, res: Response) => {
+    try {
+      const userId = (req as any).user?.employee_id || null;
+      const data = await this.svc.createAllocationCategory(req.body, userId);
+      return sendSuccess(res, 'Allocation category created', data, 201);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 400);
+    }
+  };
+
+  updateAllocationCategory = async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const data = await this.svc.updateAllocationCategory(id, req.body);
+      return sendSuccess(res, 'Allocation category updated', data);
+    } catch (e: any) {
+      return sendError(res, e.message, [], 400);
+    }
+  };
+
+  deleteAllocationCategory = async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      await this.svc.deleteAllocationCategory(id);
+      return sendSuccess(res, 'Allocation category deleted');
+    } catch (e: any) {
+      return sendError(res, e.message, [], e.message?.includes('Cannot delete') ? 409 : 400);
+    }
+  };
 }
 
 

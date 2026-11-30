@@ -12,6 +12,7 @@ router.get('/', requirePermission('customers', 'view'), ctrl.getAll);
 router.get('/:id', requirePermission('customers', 'view'), ctrl.getById);
 router.post('/', requirePermission('customers', 'create'), ctrl.create);
 router.put('/:id', requirePermission('customers', 'update'), ctrl.update);
+router.post('/:id/portal-account', requirePermission('customers', 'update'), ctrl.upsertPortalAccount);
 router.delete('/:id', requirePermission('customers', 'delete'), ctrl.delete);
 
 // Customer Statement of Account Ledger & PDF

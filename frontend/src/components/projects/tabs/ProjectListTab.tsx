@@ -383,12 +383,33 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
 
                   {/* Project Name & Client */}
                   <td style={{ padding: '0.9rem 1rem' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
-                      {proj.project_name}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
+                        {proj.project_name}
+                      </span>
+                      {proj.customer_management_type === 'multiple_customers' && (
+                        <span
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            padding: '0.1rem 0.45rem',
+                            borderRadius: '999px',
+                            background: 'rgba(99,102,241,0.14)',
+                            color: '#6366f1',
+                            border: '1px solid rgba(99,102,241,0.3)',
+                          }}
+                        >
+                          Multi-Customer
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.15rem' }}>
                       <Building2 size={12} color="#6366f1" />
-                      <span>{proj.customer_name || proj.client_name || 'N/A'}</span>
+                      <span>
+                        {proj.customer_management_type === 'multiple_customers'
+                          ? (proj.customer_name || 'Multiple Customers')
+                          : (proj.customer_name || proj.client_name || 'N/A')}
+                      </span>
                     </div>
                     {/* Module Tags */}
                     {((proj.modules && proj.modules.length > 0) || proj.module_types) && (

@@ -22,6 +22,15 @@ interface QuotationFormatTemplate {
   project_type_name?: string;
   description?: string;
   layout_type: string;
+  print_layout_type?: 'with_header_footer' | 'without_header_footer';
+  show_header?: number;
+  show_footer?: number;
+  reserve_header_space?: number;
+  reserve_footer_space?: number;
+  header_space_mm?: number;
+  footer_space_mm?: number;
+  left_margin_mm?: number;
+  right_margin_mm?: number;
   sections_config?: any;
   show_company_header: number;
   show_customer_details: number;
@@ -310,8 +319,17 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
                   {t.description || 'Standard layout template for customer quotations.'}
                 </p>
 
-                {/* Section toggles summary */}
+                {/* Section toggles and print layout summary */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '1.25rem' }}>
+                  {t.print_layout_type === 'without_header_footer' ? (
+                    <span style={{ fontSize: '0.725rem', padding: '0.2rem 0.5rem', background: 'rgba(234, 88, 12, 0.12)', color: '#ea580c', borderRadius: '4px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      📄 Pre-Printed (Top: {Number(t.header_space_mm ?? 45)}mm, Btm: {Number(t.footer_space_mm ?? 30)}mm)
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: '0.725rem', padding: '0.2rem 0.5rem', background: 'rgba(59, 130, 246, 0.12)', color: '#2563eb', borderRadius: '4px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      🖨️ Digital Header & Footer
+                    </span>
+                  )}
                   {t.show_company_header === 1 && <span style={{ fontSize: '0.725rem', padding: '0.2rem 0.5rem', background: 'rgba(79, 70, 229, 0.12)', color: 'var(--primary-color, #4f46e5)', borderRadius: '4px', fontWeight: 600 }}>Header</span>}
                   {t.show_customer_details === 1 && <span style={{ fontSize: '0.725rem', padding: '0.2rem 0.5rem', background: 'rgba(79, 70, 229, 0.12)', color: 'var(--primary-color, #4f46e5)', borderRadius: '4px', fontWeight: 600 }}>Customer</span>}
                   {t.show_discipline_summary === 1 && <span style={{ fontSize: '0.725rem', padding: '0.2rem 0.5rem', background: 'rgba(79, 70, 229, 0.12)', color: 'var(--primary-color, #4f46e5)', borderRadius: '4px', fontWeight: 600 }}>Disciplines</span>}

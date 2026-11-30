@@ -718,6 +718,25 @@ export class ReportRepository {
       WHERE (p.is_deleted = 0 OR p.is_deleted IS NULL)
     `;
     const params: any[] = [];
+    if (filters?.module_type === 'labour') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'labour') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'labour') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'labour')
+      )`;
+    } else if (filters?.module_type === 'discipline') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'discipline') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'discipline') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'discipline')
+      )`;
+    } else if (filters?.module_type === 'materials') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+      )`;
+    }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
     sql += ` ORDER BY p.project_name ASC`;
     const [rows] = await dbPool.execute<RowDataPacket[]>(sql, params);
@@ -769,6 +788,25 @@ export class ReportRepository {
       WHERE (p.is_deleted = 0 OR p.is_deleted IS NULL)
     `;
     const params: any[] = [];
+    if (filters?.module_type === 'labour') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'labour') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'labour') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'labour')
+      )`;
+    } else if (filters?.module_type === 'discipline') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'discipline') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'discipline') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'discipline')
+      )`;
+    } else if (filters?.module_type === 'materials') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+      )`;
+    }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
     if (filters?.manager_id) {
       sql += ` AND (
@@ -822,15 +860,33 @@ export class ReportRepository {
         p.project_id,
         p.project_name,
         p.project_code,
-        c.customer_name,
+        COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
+        CASE
+          WHEN p.customer_management_type = 'multiple_customers' THEN CONCAT(
+            'Multiple Customers (',
+            (SELECT COUNT(*) FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.is_deleted = 0 AND pc.status IN ('reserved','booked','agreement_pending','active')),
+            ')'
+          )
+          ELSE c.customer_name
+        END AS customer_name,
+        COALESCE(cur.currency_code, 'INR') AS currency_code,
+        COALESCE(cur.symbol, '₹') AS currency_symbol,
         COALESCE(p.budget_amount, 0) AS budget,
-        COALESCE(
-          (SELECT SUM(total_amount) FROM quotations WHERE (project_id = p.project_id OR quotation_id = p.source_quotation_id) AND status='approved'),
-          p.approved_quotation_value,
-          p.budget_amount,
-          0
-        ) AS contract_value,
-        COALESCE((SELECT SUM(total_amount) FROM invoices WHERE project_id = p.project_id AND status != 'cancelled'), 0) AS invoice_value,
+        CASE
+          WHEN p.customer_management_type = 'multiple_customers' THEN COALESCE(
+            NULLIF((SELECT SUM(pc.agreement_value) FROM project_customers pc WHERE pc.project_id = p.project_id AND pc.is_deleted = 0 AND pc.status IN ('reserved','booked','agreement_pending','active')), 0),
+            p.approved_quotation_value,
+            p.budget_amount,
+            0
+          )
+          ELSE COALESCE(
+            (SELECT SUM(total_amount) FROM quotations WHERE (project_id = p.project_id OR quotation_id = p.source_quotation_id) AND status='approved'),
+            p.approved_quotation_value,
+            p.budget_amount,
+            0
+          )
+        END AS contract_value,
+        COALESCE((SELECT SUM(CASE WHEN is_credit_note = 1 THEN -ABS(total_amount) ELSE total_amount END) FROM invoices WHERE project_id = p.project_id AND status != 'cancelled'), 0) AS invoice_value,
         COALESCE(
           (SELECT SUM(ip.amount) FROM invoice_payments ip JOIN invoices inv ON ip.invoice_id = inv.invoice_id WHERE inv.project_id = p.project_id AND ip.status = 'completed'),
           0
@@ -855,9 +911,29 @@ export class ReportRepository {
         COALESCE((SELECT SUM(payable_amount) FROM vendor_invoices WHERE project_id = p.project_id), 0) AS actual_vendor_cost
       FROM projects p
       LEFT JOIN customers c ON p.customer_id = c.customer_id
+      LEFT JOIN currencies cur ON p.currency_id = cur.currency_id
       WHERE (p.is_deleted = 0 OR p.is_deleted IS NULL)
     `;
     const params: any[] = [];
+    if (filters?.module_type === 'labour') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'labour') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'labour') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'labour')
+      )`;
+    } else if (filters?.module_type === 'discipline') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'discipline') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'discipline') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'discipline')
+      )`;
+    } else if (filters?.module_type === 'materials') {
+      sql += ` AND (
+        p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+      )`;
+    }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
     if (filters?.manager_id) {
       sql += ` AND (
@@ -890,14 +966,15 @@ export class ReportRepository {
       const sellingAmount = contractRev > 0 ? contractRev : (budgetRev > 0 ? budgetRev : invoiceRev);
       const revenue = sellingAmount;
       
+      const isLabourFilter = filters?.module_type === 'labour';
       const empCost = Number(r.actual_employee_cost || 0);
       const contractorCost = Number(r.actual_contractor_cost || 0);
       const labour = empCost + contractorCost;
-      const material = Number(r.actual_material_cost || 0);
-      const equipment = Number(r.actual_equipment_cost || 0);
-      const vendor = Number(r.actual_vendor_cost || 0);
+      const material = isLabourFilter ? 0 : Number(r.actual_material_cost || 0);
+      const equipment = isLabourFilter ? 0 : Number(r.actual_equipment_cost || 0);
+      const vendor = isLabourFilter ? 0 : Number(r.actual_vendor_cost || 0);
       
-      const actualCost = empCost + contractorCost + material + equipment + vendor;
+      const actualCost = isLabourFilter ? labour : (empCost + contractorCost + material + equipment + vendor);
       const profitLoss = sellingAmount - actualCost;
       const profitMargin = sellingAmount > 0 ? (profitLoss / sellingAmount) * 100 : 0;
       const outstanding = Math.max(0, invoiceRev - collectedRev);
@@ -905,6 +982,8 @@ export class ReportRepository {
 
       return {
         ...r,
+        currency_code: r.currency_code || 'INR',
+        currency_symbol: r.currency_symbol || '₹',
         selling_price: sellingAmount,
         selling_value: sellingAmount,
         contract_value: sellingAmount,
@@ -1321,5 +1400,132 @@ export class ReportRepository {
     );
 
     return rows;
+  }
+
+  /**
+   * Complete Labour & Contractor Summary Report (Project-wise, Labour-wise, Contractor-wise, Accrual P&L & Cash Position)
+   */
+  async getLabourContractorSummary(filters?: { projectId?: number; customerId?: number; startDate?: string; endDate?: string }) {
+    const projCond = filters?.projectId ? 'AND p.project_id = ?' : '';
+    const custCond = filters?.customerId ? 'AND p.customer_id = ?' : '';
+    const baseParams: any[] = [];
+    if (filters?.projectId) baseParams.push(filters.projectId);
+    if (filters?.customerId) baseParams.push(filters.customerId);
+
+    const [projectRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT p.project_id, p.project_name, p.project_code, p.customer_id, c.customer_name,
+              cur.currency_code, cur.symbol AS currency_symbol,
+              COALESCE((SELECT SUM(qwl.amount) FROM quotation_wbs_labour qwl JOIN quotations q ON qwl.quotation_id = q.quotation_id WHERE q.project_id = p.project_id AND q.is_deleted = 0 AND qwl.costing_category != 'contractor' AND COALESCE(qwl.labour_type, '') != 'contractor'), 0) AS labour_quoted,
+              COALESCE((SELECT SUM(qwl.amount) FROM quotation_wbs_labour qwl JOIN quotations q ON qwl.quotation_id = q.quotation_id WHERE q.project_id = p.project_id AND q.is_deleted = 0 AND (qwl.costing_category = 'contractor' OR qwl.labour_type = 'contractor')), 0) AS contractor_quoted,
+              COALESCE((SELECT SUM(q.total_amount) FROM quotations q WHERE q.project_id = p.project_id AND q.is_deleted = 0 AND q.status = 'approved'), 0) AS approved_quotation_value,
+              COALESCE((SELECT SUM(pwl.amount) FROM planning_wbs_labour pwl JOIN planning pl ON pwl.planning_id = pl.id WHERE pl.project_id = p.project_id AND pwl.costing_category != 'contractor' AND COALESCE(pwl.labour_type, '') != 'contractor'), 0) AS planned_labour_cost,
+              COALESCE((SELECT SUM(pwl.amount) FROM planning_wbs_labour pwl JOIN planning pl ON pwl.planning_id = pl.id WHERE pl.project_id = p.project_id AND (pwl.costing_category = 'contractor' OR pwl.labour_type = 'contractor')), 0) AS planned_contractor_cost,
+              COALESCE((SELECT SUM(ts.cost) FROM timesheets ts WHERE ts.project_id = p.project_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)), 0)
+                + COALESCE((SELECT SUM(wl.amount) FROM labour_work_logs wl JOIN labours l ON wl.labour_id = l.labour_id WHERE wl.project_id = p.project_id AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL) AND l.labour_type != 'contractor'), 0) AS actual_labour_cost,
+              COALESCE((SELECT SUM(wl.amount) FROM labour_work_logs wl JOIN labours l ON wl.labour_id = l.labour_id WHERE wl.project_id = p.project_id AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL) AND l.labour_type = 'contractor'), 0)
+                + COALESCE((SELECT SUM(lp.gross_amount) FROM labour_payments lp WHERE lp.project_id = p.project_id AND lp.payment_category = 'contractor_bill' AND lp.status != 'cancelled' AND lp.payment_id NOT IN (SELECT payment_id FROM labour_payment_items)), 0) AS actual_contractor_cost,
+              COALESCE((SELECT SUM(lp.total_amount) FROM labour_payments lp JOIN labours l ON lp.labour_id = l.labour_id WHERE lp.project_id = p.project_id AND lp.status = 'paid' AND l.labour_type != 'contractor' AND lp.payment_category != 'contractor_bill'), 0) AS labour_paid,
+              COALESCE((SELECT SUM(lp.total_amount) FROM labour_payments lp JOIN labours l ON lp.labour_id = l.labour_id WHERE lp.project_id = p.project_id AND lp.status = 'paid' AND (l.labour_type = 'contractor' OR lp.payment_category = 'contractor_bill')), 0) AS contractor_paid,
+              COALESCE((SELECT SUM(dd.grand_total) FROM discipline_demands dd WHERE dd.project_id = p.project_id AND dd.is_deleted = 0 AND dd.status != 'cancelled'), 0) AS total_demand,
+              COALESCE((SELECT SUM(COALESCE(NULLIF(inv.taxable_amount, 0), inv.subtotal_amount)) FROM invoices inv WHERE inv.project_id = p.project_id AND inv.status != 'cancelled' AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)), 0) AS invoiced_revenue_ex_tax,
+              COALESCE((SELECT SUM(inv.total_amount) FROM invoices inv WHERE inv.project_id = p.project_id AND inv.status != 'cancelled' AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)), 0) AS total_invoiced,
+              COALESCE((SELECT SUM(ip.amount) FROM invoice_payments ip JOIN invoices inv ON ip.invoice_id = inv.invoice_id WHERE inv.project_id = p.project_id AND inv.status != 'cancelled'), 0) AS total_collected
+       FROM projects p
+       LEFT JOIN customers c ON p.customer_id = c.customer_id
+       LEFT JOIN currencies cur ON p.currency_id = cur.currency_id
+       WHERE p.is_deleted = 0
+         ${projCond}
+         ${custCond}
+       ORDER BY p.project_id DESC`,
+      baseParams
+    );
+
+    const projects = projectRows.map((r: any) => {
+      const actualLabour = Number(r.actual_labour_cost || 0);
+      const actualContractor = Number(r.actual_contractor_cost || 0);
+      const totalActualCost = actualLabour + actualContractor;
+      const revenueExTax = Number(r.invoiced_revenue_ex_tax || 0);
+      const collected = Number(r.total_collected || 0);
+      const labourPaid = Number(r.labour_paid || 0);
+      const contractorPaid = Number(r.contractor_paid || 0);
+      const totalPaidOut = labourPaid + contractorPaid;
+      const profit = revenueExTax - totalActualCost;
+      const marginPct = revenueExTax > 0 ? Math.round((profit / revenueExTax) * 10000) / 100 : 0;
+      const cashPosition = collected - totalPaidOut;
+
+      return {
+        ...r,
+        labour_quoted: Number(r.labour_quoted || 0),
+        contractor_quoted: Number(r.contractor_quoted || 0),
+        approved_quotation_value: Number(r.approved_quotation_value || 0),
+        planned_labour_cost: Number(r.planned_labour_cost || 0),
+        planned_contractor_cost: Number(r.planned_contractor_cost || 0),
+        actual_labour_cost: actualLabour,
+        actual_contractor_cost: actualContractor,
+        total_actual_cost: totalActualCost,
+        labour_paid: labourPaid,
+        labour_outstanding: Math.max(0, actualLabour - labourPaid),
+        contractor_paid: contractorPaid,
+        contractor_outstanding: Math.max(0, actualContractor - contractorPaid),
+        total_demand: Number(r.total_demand || 0),
+        invoiced_revenue_ex_tax: revenueExTax,
+        total_invoiced: Number(r.total_invoiced || 0),
+        total_collected: collected,
+        customer_outstanding: Math.max(0, Number(r.total_invoiced || 0) - collected),
+        actual_profit: profit,
+        profit_margin_percentage: marginPct,
+        cash_position: cashPosition,
+      };
+    });
+
+    const totals = projects.reduce(
+      (acc: any, p: any) => ({
+        labour_quoted: acc.labour_quoted + p.labour_quoted,
+        contractor_quoted: acc.contractor_quoted + p.contractor_quoted,
+        approved_quotation_value: acc.approved_quotation_value + p.approved_quotation_value,
+        planned_labour_cost: acc.planned_labour_cost + p.planned_labour_cost,
+        planned_contractor_cost: acc.planned_contractor_cost + p.planned_contractor_cost,
+        actual_labour_cost: acc.actual_labour_cost + p.actual_labour_cost,
+        actual_contractor_cost: acc.actual_contractor_cost + p.actual_contractor_cost,
+        labour_paid: acc.labour_paid + p.labour_paid,
+        labour_outstanding: acc.labour_outstanding + p.labour_outstanding,
+        contractor_paid: acc.contractor_paid + p.contractor_paid,
+        contractor_outstanding: acc.contractor_outstanding + p.contractor_outstanding,
+        total_demand: acc.total_demand + p.total_demand,
+        invoiced_revenue_ex_tax: acc.invoiced_revenue_ex_tax + p.invoiced_revenue_ex_tax,
+        total_invoiced: acc.total_invoiced + p.total_invoiced,
+        total_collected: acc.total_collected + p.total_collected,
+        customer_outstanding: acc.customer_outstanding + p.customer_outstanding,
+        actual_profit: acc.actual_profit + p.actual_profit,
+        cash_position: acc.cash_position + p.cash_position,
+      }),
+      {
+        labour_quoted: 0,
+        contractor_quoted: 0,
+        approved_quotation_value: 0,
+        planned_labour_cost: 0,
+        planned_contractor_cost: 0,
+        actual_labour_cost: 0,
+        actual_contractor_cost: 0,
+        labour_paid: 0,
+        labour_outstanding: 0,
+        contractor_paid: 0,
+        contractor_outstanding: 0,
+        total_demand: 0,
+        invoiced_revenue_ex_tax: 0,
+        total_invoiced: 0,
+        total_collected: 0,
+        customer_outstanding: 0,
+        actual_profit: 0,
+        cash_position: 0,
+      }
+    );
+
+    totals.profit_margin_percentage =
+      totals.invoiced_revenue_ex_tax > 0
+        ? Math.round((totals.actual_profit / totals.invoiced_revenue_ex_tax) * 10000) / 100
+        : 0;
+
+    return { totals, projects };
   }
 }

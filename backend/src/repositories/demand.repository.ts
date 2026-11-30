@@ -22,6 +22,8 @@ export interface DisciplineDemandRow {
   demand_id: number;
   demand_number: string;
   project_id: number;
+  project_customer_id?: number | null;
+  allocation_id?: number | null;
   customer_id: number;
   quotation_id: number;
   discipline_id?: number | null;
@@ -34,12 +36,19 @@ export interface DisciplineDemandRow {
   unit_type?: string | null;
   carpet_area_sqft?: number | null;
   basic_value: number;
+  discount_amount?: number;
+  discount_percentage?: number;
+  taxable_amount?: number;
   other_charges: number;
   agreement_value: number;
   stamp_duty: number;
   registration_fee: number;
   gst_tax_amount: number;
   total_tax_amount: number;
+  tax_percentage?: number;
+  tax_name?: string | null;
+  tax_type?: string | null;
+  foreign_tax_amount?: number;
   grand_total: number;
   previously_paid_amount: number;
   now_pay_amount: number;
@@ -75,6 +84,8 @@ export interface DisciplineDemandRow {
   // Joined fields
   project_name?: string;
   project_code?: string;
+  allocation_code?: string | null;
+  allocation_name?: string | null;
   customer_name?: string;
   customer_email?: string;
   customer_phone?: string;
@@ -129,15 +140,18 @@ export class DemandRepository {
 
     const [res] = await executor.query<ResultSetHeader>(
       `INSERT INTO discipline_demands (
-        demand_number, project_id, customer_id, quotation_id, discipline_id, survey_id, invoice_id, slab_id,
-        demand_type, unit_number, floor_number, unit_type, carpet_area_sqft, basic_value, other_charges,
-        agreement_value, stamp_duty, registration_fee, gst_tax_amount, total_tax_amount, grand_total,
+        demand_number, project_id, project_customer_id, allocation_id, customer_id, quotation_id, discipline_id, survey_id, invoice_id, slab_id,
+        demand_type, unit_number, floor_number, unit_type, carpet_area_sqft, basic_value, discount_amount, discount_percentage,
+        taxable_amount, other_charges, agreement_value, stamp_duty, registration_fee, tax_percentage, tax_name, tax_type,
+        gst_tax_amount, foreign_tax_amount, total_tax_amount, grand_total,
         previously_paid_amount, now_pay_amount, pending_balance_amount, currency_id, exchange_rate,
         reporting_period_from, reporting_period_to, work_description, remarks, status, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         demandNumber,
         data.project_id,
+        data.project_customer_id || null,
+        data.allocation_id || null,
         data.customer_id,
         data.quotation_id,
         data.discipline_id || null,
@@ -147,14 +161,21 @@ export class DemandRepository {
         data.demand_type || 'survey_completion_demand',
         data.unit_number || null,
         data.floor_number || null,
-        data.unit_type || 'Commercial / Office',
+        data.unit_type || null,
         data.carpet_area_sqft || null,
         data.basic_value || 0,
+        data.discount_amount || 0,
+        data.discount_percentage || 0,
+        data.taxable_amount || data.basic_value || 0,
         data.other_charges || 0,
-        data.agreement_value || 0,
+        data.agreement_value || data.basic_value || 0,
         data.stamp_duty || 0,
         data.registration_fee || 0,
+        data.tax_percentage || 0,
+        data.tax_name || null,
+        data.tax_type || null,
         data.gst_tax_amount || 0,
+        data.foreign_tax_amount || 0,
         data.total_tax_amount || 0,
         data.grand_total || 0,
         data.previously_paid_amount || 0,
@@ -205,6 +226,7 @@ export class DemandRepository {
     const [rows] = await executor.query<RowDataPacket[]>(
       `SELECT d.*,
               p.project_name, p.project_code,
+              pa.allocation_code, pa.allocation_name,
               c.customer_name AS customer_name, c.email AS customer_email, c.contact_number AS customer_phone,
               c.address AS customer_address, c.gst_number AS customer_gstin,
               q.quotation_code AS quotation_number,
@@ -216,6 +238,7 @@ export class DemandRepository {
        FROM discipline_demands d
        JOIN projects p ON d.project_id = p.project_id
        JOIN customers c ON d.customer_id = c.customer_id
+       LEFT JOIN project_allocations pa ON d.allocation_id = pa.id
        LEFT JOIN quotations q ON d.quotation_id = q.quotation_id
        LEFT JOIN disciplines disc ON d.discipline_id = disc.discipline_id
        LEFT JOIN site_surveys s ON d.survey_id = s.survey_id
@@ -249,6 +272,8 @@ export class DemandRepository {
 
   public async findAll(filters: {
     project_id?: number;
+    project_customer_id?: number;
+    allocation_id?: number;
     customer_id?: number;
     demand_type?: string;
     status?: string;
@@ -267,6 +292,14 @@ export class DemandRepository {
     if (filters.project_id) {
       conditions.push('d.project_id = ?');
       params.push(filters.project_id);
+    }
+    if (filters.project_customer_id) {
+      conditions.push('d.project_customer_id = ?');
+      params.push(filters.project_customer_id);
+    }
+    if (filters.allocation_id) {
+      conditions.push('d.allocation_id = ?');
+      params.push(filters.allocation_id);
     }
     if (filters.customer_id) {
       conditions.push('d.customer_id = ?');
@@ -298,6 +331,7 @@ export class DemandRepository {
     const [rows] = await dbPool.query<RowDataPacket[]>(
       `SELECT d.*,
               p.project_name, p.project_code,
+              pa.allocation_code, pa.allocation_name,
               c.customer_name AS customer_name,
               q.quotation_code AS quotation_number,
               disc.discipline_name,
@@ -307,6 +341,7 @@ export class DemandRepository {
        FROM discipline_demands d
        JOIN projects p ON d.project_id = p.project_id
        JOIN customers c ON d.customer_id = c.customer_id
+       LEFT JOIN project_allocations pa ON d.allocation_id = pa.id
        LEFT JOIN quotations q ON d.quotation_id = q.quotation_id
        LEFT JOIN disciplines disc ON d.discipline_id = disc.discipline_id
        LEFT JOIN site_surveys s ON d.survey_id = s.survey_id
@@ -377,31 +412,48 @@ export class DemandRepository {
    * Retrieves completed tasks that have NOT been demanded yet.
    * Matches task to quotation items or discipline items to obtain approved rates.
    */
-  public async getEligibleCompletedTasks(projectId: number, disciplineId?: number): Promise<any[]> {
-    const discCondition = disciplineId ? 'AND (t.discipline_id = ? OR pw.discipline_id = ? OR pw.wbs_id = ? OR pw.id = ?)' : '';
-    const params: any[] = [projectId];
+  public async getEligibleCompletedTasks(
+    projectId: number,
+    disciplineId?: number,
+    allocationId?: number,
+    quotationId?: number
+  ): Promise<any[]> {
+    const discCondition = disciplineId ? 'AND (t.discipline_id = ? OR pw.quotation_discipline_id = ? OR pw.wbs_id = ? OR pw.id = ?)' : '';
+    const allocCondition = allocationId ? 'AND (t.allocation_id = ? OR t.allocation_id IS NULL)' : '';
+    const quotationJoin = quotationId
+      ? 'LEFT JOIN quotations q ON q.quotation_id = ?'
+      : allocationId
+        ? `LEFT JOIN quotations q ON (q.project_id = t.project_id AND (q.allocation_id = ? OR q.allocation_id IS NULL) AND q.status = 'approved')`
+        : `LEFT JOIN quotations q ON (q.project_id = t.project_id OR q.quotation_id = (SELECT source_quotation_id FROM projects WHERE project_id = t.project_id)) AND q.status = 'approved'`;
+
+    const params: any[] = [];
+    if (quotationId) params.push(quotationId);
+    else if (allocationId) params.push(allocationId);
+    params.push(projectId);
     if (disciplineId) params.push(disciplineId, disciplineId, disciplineId, disciplineId);
+    if (allocationId) params.push(allocationId);
 
     // Exclude tasks already included in an active demand
     const sql = `
       SELECT t.task_id, t.wbs_id, t.task_name, t.description, t.target_date, t.progress_percentage,
-             t.status, t.actual_end_date,
+             t.status, t.actual_end_date, t.allocation_id,
              COALESCE(t.actual_end_date, DATE(t.updated_at), CURDATE()) AS completion_date,
              t.estimated_hours,
-             COALESCE(t.discipline_id, pw.discipline_id, pw.wbs_id, pw.id) AS discipline_id,
+             COALESCE(t.discipline_id, pw.quotation_discipline_id, pw.wbs_id, pw.id) AS discipline_id,
              COALESCE(disc.discipline_name, pw.wbs_name, 'Discipline Scope') AS discipline_name,
              pw.wbs_name, pw.wbs_code,
-             COALESCE(qd.rate, pw.rate, 2500.00) AS approved_rate,
+             COALESCE(NULLIF(pw.rate, 0.00), NULLIF(qd.rate, 0.00), NULLIF(t.budget_amount, 0.00), NULLIF(qd.amount, 0.00), 2500.00) AS approved_rate,
              COALESCE(qd.unit, pw.unit, 'Lot') AS unit,
-             COALESCE(pw.actual_quantity, pw.planned_quantity, qd.quantity, 1.00) AS approved_quantity
+             COALESCE(NULLIF(pw.actual_quantity, 0.00), NULLIF(pw.planned_quantity, 0.00), qd.quantity, 1.00) AS approved_quantity,
+             CASE WHEN (t.progress_percentage >= 100 OR t.status = 'completed') THEN 1 ELSE 0 END AS is_completed
       FROM tasks t
       LEFT JOIN project_wbs pw ON (t.wbs_id = pw.id OR (t.wbs_id = pw.wbs_id AND pw.project_id = t.project_id AND pw.deleted_at IS NULL))
-      LEFT JOIN disciplines disc ON COALESCE(t.discipline_id, pw.discipline_id, pw.wbs_id) = disc.discipline_id
-      LEFT JOIN quotations q ON (q.project_id = t.project_id OR q.quotation_id = (SELECT source_quotation_id FROM projects WHERE project_id = t.project_id)) AND q.status = 'approved'
-      LEFT JOIN quotation_disciplines qd ON qd.quotation_id = q.quotation_id AND (qd.discipline_id = t.discipline_id OR qd.discipline_id = pw.discipline_id)
+      LEFT JOIN disciplines disc ON COALESCE(t.discipline_id, pw.quotation_discipline_id, pw.wbs_id) = disc.discipline_id
+      ${quotationJoin}
+      LEFT JOIN quotation_disciplines qd ON qd.quotation_id = q.quotation_id AND (qd.discipline_id = t.discipline_id OR qd.id = pw.quotation_discipline_id OR qd.discipline_id = pw.wbs_id)
       WHERE t.project_id = ?
         ${discCondition}
-        AND (t.progress_percentage >= 100 OR t.status = 'completed')
+        ${allocCondition}
         AND t.task_id NOT IN (
           SELECT ddi.task_id 
           FROM discipline_demand_items ddi
@@ -409,7 +461,7 @@ export class DemandRepository {
           WHERE dd.project_id = ? AND dd.is_deleted = 0 AND dd.status NOT IN ('cancelled', 'rejected') AND ddi.task_id IS NOT NULL
         )
       GROUP BY t.task_id
-      ORDER BY t.task_id ASC
+      ORDER BY is_completed DESC, t.task_id ASC
     `;
 
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, [...params, projectId]);
@@ -452,13 +504,15 @@ export class DemandRepository {
     return res.affectedRows > 0;
   }
 
-  public async getProjectDemandSummary(projectId: number): Promise<{
+  public async getProjectDemandSummary(projectId: number, projectCustomerId?: number): Promise<{
     total_demanded: number;
     total_invoiced: number;
     total_paid: number;
     pending_balance: number;
     demand_count: number;
   }> {
+    const custFilter = projectCustomerId ? ' AND project_customer_id = ?' : '';
+    const params = projectCustomerId ? [projectId, projectCustomerId] : [projectId];
     const [rows] = await dbPool.query<RowDataPacket[]>(
       `SELECT 
          COUNT(*) AS demand_count,
@@ -467,8 +521,8 @@ export class DemandRepository {
          COALESCE(SUM(previously_paid_amount), 0) AS total_paid,
          COALESCE(SUM(pending_balance_amount), 0) AS pending_balance
        FROM discipline_demands
-       WHERE project_id = ? AND is_deleted = 0 AND status NOT IN ('cancelled', 'rejected')`,
-      [projectId]
+       WHERE project_id = ? AND is_deleted = 0 AND status NOT IN ('cancelled', 'rejected')${custFilter}`,
+      params
     );
 
     return {

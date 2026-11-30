@@ -53,22 +53,57 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const [editForm, setEditForm] = useState<any>({});
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
-  // Helper date & working days functions
-  const calculateDays = (start: string, end: string) => {
+  // Helper 6-day work week date & working days functions (Mon-Sat, Sunday excluded)
+  const calculateWorkingDays6 = (start: string, end: string): number => {
     if (!start || !end) return 1;
-    const s = new Date(start);
-    const e = new Date(end);
+    const sParts = String(start).split('T')[0].split('-').map(Number);
+    const eParts = String(end).split('T')[0].split('-').map(Number);
+    if (sParts.length !== 3 || eParts.length !== 3) return 1;
+
+    const s = new Date(sParts[0], sParts[1] - 1, sParts[2]);
+    const e = new Date(eParts[0], eParts[1] - 1, eParts[2]);
     if (isNaN(s.getTime()) || isNaN(e.getTime()) || s > e) return 1;
-    const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    return Math.max(1, diff);
+
+    let count = 0;
+    const curr = new Date(s);
+    let safety = 0;
+    while (curr <= e && safety < 4000) {
+      if (curr.getDay() !== 0) { // Exclude Sunday (Mon-Sat = 6 working days)
+        count++;
+      }
+      curr.setDate(curr.getDate() + 1);
+      safety++;
+    }
+    return Math.max(1, count);
   };
 
-  const calculateEndDate = (start: string, duration: number) => {
+  const calculateEndDate6 = (start: string, duration: number): string => {
     if (!start) return '';
-    const d = new Date(start);
-    if (isNaN(d.getTime())) return '';
-    d.setDate(d.getDate() + Math.max(0, duration - 1));
-    return d.toISOString().split('T')[0];
+    const sParts = String(start).split('T')[0].split('-').map(Number);
+    if (sParts.length !== 3) return '';
+
+    const curr = new Date(sParts[0], sParts[1] - 1, sParts[2]);
+    if (isNaN(curr.getTime())) return '';
+
+    let remaining = Math.max(1, Number(duration || 1));
+    if (curr.getDay() === 0) {
+      curr.setDate(curr.getDate() + 1); // skip Sunday if start falls on Sunday
+    }
+
+    remaining--;
+    let safety = 0;
+    while (remaining > 0 && safety < 4000) {
+      curr.setDate(curr.getDate() + 1);
+      if (curr.getDay() !== 0) {
+        remaining--;
+      }
+      safety++;
+    }
+
+    const y = curr.getFullYear();
+    const m = String(curr.getMonth() + 1).padStart(2, '0');
+    const d = String(curr.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   };
 
   // Add WBS Modal state
@@ -93,7 +128,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
     setEditingWbsId(wbs.id);
     const start = wbs.start_date ? String(wbs.start_date).split('T')[0] : '';
     const end = wbs.end_date ? String(wbs.end_date).split('T')[0] : '';
-    const dur = wbs.duration || calculateDays(start, end);
+    const dur = wbs.duration || calculateWorkingDays6(start, end);
+    const plannedHours = wbs.planned_hours || (dur * 8);
     const qty = Number(wbs.planned_quantity || 1);
     const rate = Number(wbs.rate || 0);
     const budget = Number(wbs.budget_amount || (qty * rate) || 0);
@@ -104,6 +140,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
       start_date: start,
       end_date: end,
       duration: dur,
+      planned_hours: plannedHours,
       planned_quantity: qty,
       unit: wbs.unit || 'Sets',
       rate: rate,
@@ -114,24 +151,54 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
 
   const handleSaveEdit = () => {
     if (!editingWbsId) return;
-    const updated = wbsList.map((w: any) => (w.id === editingWbsId ? { ...editForm } : w));
+    const dur = calculateWorkingDays6(editForm.start_date, editForm.end_date);
+    const plannedHours = dur * 8;
+    const finalEditForm = {
+      ...editForm,
+      duration: dur,
+      planned_hours: plannedHours,
+    };
+    const updated = wbsList.map((w: any) => (w.id === editingWbsId ? { ...finalEditForm } : w));
 
-    // Synchronize child tasks to match parent discipline's new dates automatically!
-    const newStart = editForm.start_date ? String(editForm.start_date).split('T')[0] : '';
-    const updatedTasks = tasksList.map((t: any) => {
-      if (t.planning_wbs_id === editingWbsId && newStart) {
-        const taskDur = Number(t.duration || 1);
-        const taskEnd = calculateEndDate(newStart, taskDur);
-        return {
-          ...t,
-          start_date: newStart,
-          end_date: taskEnd,
-          duration: taskDur,
-          planned_hours: taskDur * 8,
-        };
-      }
-      return t;
-    });
+    // Synchronize or automatically add child tasks under this discipline
+    const existingChildTasks = tasksList.filter((t: any) => t.planning_wbs_id === editingWbsId);
+    let updatedTasks: any[];
+
+    if (existingChildTasks.length === 0) {
+      // Automatically add an execution task under this discipline with calculated working days and planned hours (8h/d)!
+      const newTask = {
+        planning_wbs_id: editingWbsId,
+        wbs_name: finalEditForm.wbs_name || 'Discipline',
+        task_name: `Execute ${finalEditForm.wbs_name || 'Discipline Work'}`,
+        task_code: `TSK-${finalEditForm.wbs_code || editingWbsId}-01`,
+        priority: 'medium',
+        status: 'pending',
+        start_date: finalEditForm.start_date,
+        end_date: finalEditForm.end_date,
+        duration: dur,
+        planned_hours: plannedHours,
+        budget_amount: Number(finalEditForm.budget_amount || (Number(finalEditForm.planned_quantity || 1) * Number(finalEditForm.rate || 0)) || 0),
+        planned_labour_cost: Number(finalEditForm.budget_amount || (Number(finalEditForm.planned_quantity || 1) * Number(finalEditForm.rate || 0)) || 0),
+        planned_material_cost: 0,
+        planned_other_cost: 0,
+      };
+      updatedTasks = [...tasksList, newTask];
+    } else {
+      // Synchronize existing child tasks to match discipline's new dates, duration & 8h/day planned hours
+      updatedTasks = tasksList.map((t: any) => {
+        if (t.planning_wbs_id === editingWbsId) {
+          return {
+            ...t,
+            start_date: finalEditForm.start_date,
+            end_date: finalEditForm.end_date,
+            duration: dur,
+            planned_hours: plannedHours,
+            budget_amount: t.budget_amount !== undefined && t.budget_amount !== null ? t.budget_amount : finalEditForm.budget_amount,
+          };
+        }
+        return t;
+      });
+    }
 
     onUpdateWbsList(updated, updatedTasks);
     setEditingWbsId(null);
@@ -162,6 +229,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
   const handleCreateWbs = () => {
     if (!newWbsName.trim()) return;
 
+    const dur = calculateWorkingDays6(newWbsStartDate, newWbsEndDate);
+    const plannedHours = dur * 8;
     const budget = Number(newWbsBudget || (newWbsQty * newWbsRate) || 0);
     const newWbs = {
       id: undefined, // newly created
@@ -172,16 +241,16 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
       planned_quantity: Number(newWbsQty || 1),
       rate: Number(newWbsRate || (newWbsBudget / (newWbsQty || 1)) || 0),
       budget_amount: budget,
-      planned_hours: newWbsType === 'material' ? 0 : (newWbsDuration * 8),
+      planned_hours: newWbsType === 'material' ? 0 : plannedHours,
       planned_labour_cost: newWbsType === 'material' ? 0 : budget,
       planned_material_cost: newWbsType === 'material' ? budget : 0,
       planned_other_cost: 0,
       start_date: newWbsStartDate || null,
       end_date: newWbsEndDate || null,
-      duration: newWbsDuration,
+      duration: dur,
       baseline_start: newWbsStartDate || null,
       baseline_end: newWbsEndDate || null,
-      baseline_duration: newWbsDuration,
+      baseline_duration: dur,
     };
 
     onUpdateWbsList([...wbsList, newWbs]);
@@ -290,7 +359,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               <th style={{ padding: '0.85rem 1rem' }}>Type</th>
               <th style={{ padding: '0.85rem 1rem' }}>Baseline Dates</th>
               <th style={{ padding: '0.85rem 1rem' }}>Current Planned Dates</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Working Days</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Working Days & Hours</th>
               {isDisciplineOnly ? (
                 <>
                   <th style={{ padding: '0.85rem 1rem' }}>Planned Qty & Unit</th>
@@ -384,8 +453,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                             value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
                             onChange={(e) => {
                               const sDate = e.target.value;
-                              const dur = calculateDays(sDate, editForm.end_date);
-                              setEditForm({ ...editForm, start_date: sDate, duration: dur });
+                              const dur = calculateWorkingDays6(sDate, editForm.end_date);
+                              setEditForm({ ...editForm, start_date: sDate, duration: dur, planned_hours: dur * 8 });
                             }}
                             style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                           />
@@ -395,8 +464,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                             value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
                             onChange={(e) => {
                               const eDate = e.target.value;
-                              const dur = calculateDays(editForm.start_date, eDate);
-                              setEditForm({ ...editForm, end_date: eDate, duration: dur });
+                              const dur = calculateWorkingDays6(editForm.start_date, eDate);
+                              setEditForm({ ...editForm, end_date: eDate, duration: dur, planned_hours: dur * 8 });
                             }}
                             style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                           />
@@ -411,23 +480,44 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                       )}
                     </td>
 
-                    {/* Working Days Duration */}
+                    {/* Working Days & Planned Hours Duration */}
                     <td style={{ padding: '0.85rem 1rem' }}>
                       {isEditing ? (
-                        <input
-                          type="number"
-                          className="form-input"
-                          min="1"
-                          value={editForm.duration || 1}
-                          onChange={(e) => {
-                            const dur = Math.max(1, Number(e.target.value));
-                            const newEnd = calculateEndDate(editForm.start_date, dur);
-                            setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date });
-                          }}
-                          style={{ width: '65px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
-                        />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                            <input
+                              type="number"
+                              className="form-input"
+                              min="1"
+                              value={editForm.duration || 1}
+                              onChange={(e) => {
+                                const dur = Math.max(1, Number(e.target.value));
+                                const newEnd = calculateEndDate6(editForm.start_date, dur);
+                                setEditForm({
+                                  ...editForm,
+                                  duration: dur,
+                                  end_date: newEnd || editForm.end_date,
+                                  planned_hours: dur * 8,
+                                });
+                              }}
+                              style={{ width: '65px', fontSize: '0.8rem', padding: '0.2rem 0.4rem' }}
+                            />
+                            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Days</span>
+                          </div>
+                          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                            {(editForm.duration || 1) * 8} hrs (8h/d)
+                          </span>
+                        </div>
                       ) : (
-                        <Badge variant="info">{wbs.duration || 0} Days</Badge>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                          <Badge variant="info">
+                            {wbs.duration || calculateWorkingDays6(wbs.start_date, wbs.end_date)} Days
+                          </Badge>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                            <Clock size={11} style={{ display: 'inline', marginRight: '3px', verticalAlign: 'middle' }} />
+                            {wbs.planned_hours || (wbs.duration || calculateWorkingDays6(wbs.start_date, wbs.end_date)) * 8} hrs
+                          </span>
+                        </div>
                       )}
                     </td>
 
@@ -647,7 +737,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 onChange={(e) => {
                   const s = e.target.value;
                   setNewWbsStartDate(s);
-                  const dur = calculateDays(s, newWbsEndDate);
+                  const dur = calculateWorkingDays6(s, newWbsEndDate);
                   setNewWbsDuration(dur);
                 }}
               />
@@ -661,13 +751,13 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 onChange={(e) => {
                   const end = e.target.value;
                   setNewWbsEndDate(end);
-                  const dur = calculateDays(newWbsStartDate, end);
+                  const dur = calculateWorkingDays6(newWbsStartDate, end);
                   setNewWbsDuration(dur);
                 }}
               />
             </div>
             <div>
-              <label className="form-label">Working Days</label>
+              <label className="form-label">Working Days (6-Day Week)</label>
               <input
                 type="number"
                 min="1"
@@ -676,11 +766,21 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 onChange={(e) => {
                   const dur = Math.max(1, Number(e.target.value));
                   setNewWbsDuration(dur);
-                  const newEnd = calculateEndDate(newWbsStartDate, dur);
+                  const newEnd = calculateEndDate6(newWbsStartDate, dur);
                   if (newEnd) setNewWbsEndDate(newEnd);
                 }}
               />
             </div>
+          </div>
+
+          <div style={{ background: 'var(--bg-secondary)', padding: '0.65rem 0.85rem', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+            <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Clock size={15} color="var(--accent-primary)" />
+              Planned Hours (8 hrs/day × {newWbsDuration} working days):
+            </span>
+            <strong style={{ fontSize: '1rem', color: 'var(--accent-primary)' }}>
+              {newWbsDuration * 8} hrs
+            </strong>
           </div>
 
           {isDisciplineOnly && (
@@ -850,8 +950,8 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const s = e.target.value;
-                  const dur = calculateDays(s, editForm.end_date);
-                  setEditForm({ ...editForm, start_date: s, duration: dur });
+                  const dur = calculateWorkingDays6(s, editForm.end_date);
+                  setEditForm({ ...editForm, start_date: s, duration: dur, planned_hours: dur * 8 });
                 }}
               />
             </div>
@@ -863,13 +963,13 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const end = e.target.value;
-                  const dur = calculateDays(editForm.start_date, end);
-                  setEditForm({ ...editForm, end_date: end, duration: dur });
+                  const dur = calculateWorkingDays6(editForm.start_date, end);
+                  setEditForm({ ...editForm, end_date: end, duration: dur, planned_hours: dur * 8 });
                 }}
               />
             </div>
             <div>
-              <label className="form-label">Working Days</label>
+              <label className="form-label">Working Days (6-Day Week)</label>
               <input
                 type="number"
                 min="1"
@@ -877,11 +977,21 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
                 value={editForm.duration || 1}
                 onChange={(e) => {
                   const dur = Math.max(1, Number(e.target.value));
-                  const newEnd = calculateEndDate(editForm.start_date, dur);
-                  setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date });
+                  const newEnd = calculateEndDate6(editForm.start_date, dur);
+                  setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date, planned_hours: dur * 8 });
                 }}
               />
             </div>
+          </div>
+
+          <div style={{ background: 'var(--bg-secondary)', padding: '0.65rem 0.85rem', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+            <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Clock size={15} color="var(--accent-primary)" />
+              Planned Hours (8 hrs/day × {editForm.duration || 1} working days):
+            </span>
+            <strong style={{ fontSize: '1rem', color: 'var(--accent-primary)' }}>
+              {(editForm.duration || 1) * 8} hrs
+            </strong>
           </div>
 
           {isDisciplineOnly && (

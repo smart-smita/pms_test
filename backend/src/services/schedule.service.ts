@@ -25,13 +25,13 @@ export class ScheduleService {
       if (rows.length > 0) calRow = rows[0];
     }
 
-    let workDays = [1, 2, 3, 4, 5, 6]; // Default Mon-Sat
-    let workingHoursPerDay = 10.0;
+    let workDays = [1, 2, 3, 4, 5, 6]; // Default Mon-Sat (6-day work week)
+    let workingHoursPerDay = 8.0; // 8 hours per work day
     let actualCalendarId = 1;
 
     if (calRow) {
       actualCalendarId = calRow.id;
-      workingHoursPerDay = Number(calRow.working_hours_per_day || 10.0);
+      workingHoursPerDay = Number(calRow.working_hours_per_day || 8.0);
       try {
         if (typeof calRow.working_days_json === 'string') {
           const parsed = JSON.parse(calRow.working_days_json);
@@ -353,21 +353,24 @@ export class ScheduleService {
         const startStr = this.formatDateStr(task.calculated_start);
         const endStr = this.formatDateStr(task.calculated_end);
         const dur = this.countWorkDays(startStr, endStr, cal);
+        const taskHours = Number((dur * (cal.workingHoursPerDay || 8.0)).toFixed(2));
 
         await db.query(
           `UPDATE planning_tasks SET 
              start_date = ?, 
              end_date = ?, 
              duration = ?,
+             planned_hours = ?,
              baseline_start = COALESCE(baseline_start, ?),
              baseline_end = COALESCE(baseline_end, ?),
              baseline_duration = CASE WHEN baseline_duration = 0 THEN ? ELSE baseline_duration END
            WHERE id = ?`,
-          [startStr, endStr, dur, startStr, endStr, dur, id]
+          [startStr, endStr, dur, taskHours, startStr, endStr, dur, id]
         );
         task.start_date = startStr;
         task.end_date = endStr;
         task.duration = dur;
+        task.planned_hours = taskHours;
       }
     }
 

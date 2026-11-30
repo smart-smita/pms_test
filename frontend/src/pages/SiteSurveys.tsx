@@ -47,6 +47,22 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     }
   }, [projectId]);
 
+  // Survey Templates
+  const [surveyTemplates, setSurveyTemplates] = useState<any[]>([]);
+  const [selectedSurveyTemplateId, setSelectedSurveyTemplateId] = useState<string>('');
+
+  useEffect(() => {
+    apiRequest<any[]>('/site-survey-templates?is_active=true')
+      .then((res) => {
+        if (res.success && Array.isArray(res.data)) {
+          setSurveyTemplates(res.data);
+          const def = res.data.find((t) => t.is_default) || res.data[0];
+          if (def) setSelectedSurveyTemplateId(String(def.template_id));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Create / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSurvey, setEditingSurvey] = useState<SiteSurvey | null>(null);
@@ -537,6 +553,19 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
             ]}
           />
         </div>
+        {surveyTemplates.length > 0 && (
+          <div style={{ minWidth: '220px' }}>
+            <FormSelect
+              label="PDF Template Design"
+              value={selectedSurveyTemplateId}
+              onChange={(e) => setSelectedSurveyTemplateId(e.target.value)}
+              options={surveyTemplates.map((t) => ({
+                value: String(t.template_id),
+                label: `${t.template_name} (${t.design_style})`,
+              }))}
+            />
+          </div>
+        )}
       </div>
 
       {/* Table */}
@@ -572,7 +601,7 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
               </Button>
               {row.entry_type === 'system_entry' ? (
                 <a
-                  href={`${apiUrl}/site-surveys/${row.survey_id}/pdf?token=${encodeURIComponent(getAuthToken())}`}
+                  href={`${apiUrl}/site-surveys/${row.survey_id}/pdf?token=${encodeURIComponent(getAuthToken())}${selectedSurveyTemplateId ? `&template_id=${selectedSurveyTemplateId}` : ''}`}
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => {
@@ -703,11 +732,19 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                 onChange={(e) => {
                   const tId = e.target.value;
                   const t = projectTasks.find((pt) => String(pt.task_id) === tId);
+                  const matchedWbs = t && projectWbs.find((w: any) =>
+                    (t.wbs_id && (Number(w.id) === Number(t.wbs_id) || Number(w.wbs_id) === Number(t.wbs_id))) ||
+                    (t.discipline_id && Number(w.discipline_id) === Number(t.discipline_id)) ||
+                    (t.wbs_name && w.wbs_name && w.wbs_name.toLowerCase() === t.wbs_name.toLowerCase())
+                  );
+                  const resolvedDisciplineId = matchedWbs
+                    ? String(matchedWbs.discipline_id || matchedWbs.id || matchedWbs.wbs_id)
+                    : (t?.discipline_id ? String(t.discipline_id) : (t?.wbs_id ? String(t.wbs_id) : ''));
                   setFormData((prev) => ({
                     ...prev,
                     task_id: tId,
-                    wbs_id: t ? String(t.wbs_id || '') : prev.wbs_id,
-                    discipline_id: t?.discipline_id ? String(t.discipline_id) : prev.discipline_id,
+                    wbs_id: t ? String(t.wbs_id || matchedWbs?.id || '') : prev.wbs_id,
+                    discipline_id: t ? (resolvedDisciplineId || prev.discipline_id) : prev.discipline_id,
                     work_scope_title: t ? t.task_name : prev.work_scope_title,
                     location_details: t?.task_address || prev.location_details,
                     observations: t?.description || prev.observations,

@@ -35,6 +35,10 @@ import receiptRoutes from './receiptAllocation.routes';
 import quotationFormatTemplateRoutes from './quotationFormatTemplate.routes';
 import disciplineItemTemplateRoutes from './disciplineItemTemplate.routes';
 import demandRoutes from './demand.routes';
+import customerPortalRoutes from './customerPortal.routes';
+import invoiceTemplateRoutes from './invoiceTemplate.routes';
+import labourDisciplineTemplateRoutes from './labourDisciplineTemplate.routes';
+import siteSurveyTemplateRoutes from './siteSurveyTemplate.routes';
 
 const router = Router();
 router.use('/auth', authRoutes);
@@ -75,5 +79,9 @@ router.use('/receipts', receiptRoutes);
 router.use('/quotation-format-templates', quotationFormatTemplateRoutes);
 router.use('/discipline-item-templates', disciplineItemTemplateRoutes);
 router.use('/demands', demandRoutes);
+router.use('/portal', customerPortalRoutes);
+router.use('/invoice-templates', invoiceTemplateRoutes);
+router.use('/labour-discipline-templates', labourDisciplineTemplateRoutes);
+router.use('/site-survey-templates', siteSurveyTemplateRoutes);
 
 export default router;

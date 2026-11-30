@@ -224,9 +224,24 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
       header: 'Project / Type',
       accessor: (r) => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.82rem' }}>
-          <div style={{ fontWeight: 500, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+          <div style={{ fontWeight: 500, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
             <FolderKanban size={13} color="var(--info)" />
-            {r.project_name || <span style={{ color: 'var(--warning)', fontStyle: 'italic' }}>New Project (Pending)</span>}
+            <span>{r.project_name || <span style={{ color: 'var(--warning)', fontStyle: 'italic' }}>New Project (Pending)</span>}</span>
+            {(r as any).allocation_code && (
+              <span
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  padding: '0.1rem 0.45rem',
+                  borderRadius: '999px',
+                  background: 'rgba(99, 102, 241, 0.12)',
+                  color: 'var(--accent-primary)',
+                  border: '1px solid rgba(99, 102, 241, 0.25)',
+                }}
+              >
+                {(r as any).allocation_code}{(r as any).allocation_name ? ` · ${(r as any).allocation_name}` : ''}
+              </span>
+            )}
           </div>
           {(r as any).project_type_name && (
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -237,226 +252,226 @@ export const Quotations: React.FC<QuotationsProps> = ({ onNavigate }) => {
       ),
       sortKey: 'project_name',
     },
-    {
-      header: 'Date',
+          {
+            header: 'Date',
       accessor: (r) => (
-        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          <div>{r.quotation_date ? String(r.quotation_date).split('T')[0] : 'N/A'}</div>
-        </div>
-      ),
-      sortKey: 'quotation_date',
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            <div>{r.quotation_date ? String(r.quotation_date).split('T')[0] : 'N/A'}</div>
+          </div>
+          ),
+          sortKey: 'quotation_date',
     },
-    {
-      header: 'Grand Total',
+          {
+            header: 'Grand Total',
       accessor: (r) => {
         const symbol = r.currency_symbol || (r as any).symbol || '₹';
-        return (
+          return (
           <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--accent-primary)' }}>
             {symbol} {Number(r.total_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
-        );
+          );
       },
-      sortKey: 'total_amount',
+          sortKey: 'total_amount',
     },
-    {
-      header: 'Status',
+          {
+            header: 'Status',
       accessor: (r) => (
-        <Badge
-          variant={
-            r.status === 'approved'
-              ? 'success'
-              : r.status === 'rejected'
-              ? 'danger'
-              : r.status === 'pending_approval'
-              ? 'warning'
-              : 'neutral'
-          }
-        >
-          {r.status?.replace('_', ' ').toUpperCase()}
-        </Badge>
-      ),
-      sortKey: 'status',
+          <Badge
+            variant={
+              r.status === 'approved'
+                ? 'success'
+                : r.status === 'rejected'
+                  ? 'danger'
+                  : r.status === 'pending_approval'
+                    ? 'warning'
+                    : 'neutral'
+            }
+          >
+            {r.status?.replace('_', ' ').toUpperCase()}
+          </Badge>
+          ),
+          sortKey: 'status',
     },
-  ];
+          ];
 
-  return (
-    <div>
-      {/* ── HEADER ────────────────────────────────────────────────────── */}
-      <div className="page-header" style={{ marginBottom: '1.5rem' }}>
-        <div>
-          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={24} color="var(--accent-primary)" />
-            {moduleFilter === 'discipline' ? 'Discipline Quotations' : (moduleFilter === 'labour' ? 'Labour Quotations' : (moduleFilter === 'materials' ? 'Materials Quotations' : 'Quotations'))}
-          </h1>
-          <p className="page-subtitle" style={{ color: 'var(--text-muted)' }}>
-            {moduleFilter === 'discipline'
-              ? 'Manage discipline work proposals, scope items, milestone payment terms, and client approvals'
-              : 'Manage commercial client proposals, combined WBS trees, terms, and approval workflows'}
-          </p>
-        </div>
-
-        {isAdminOrManager && (
-          <Button variant="primary" onClick={handleCreateNew} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Plus size={18} /> Create Quotation
-          </Button>
-        )}
-      </div>
-
-      {/* ── FILTER TOOLBAR ────────────────────────────────────────────── */}
-      <div
-        className="glass-card"
-        style={{
-          padding: '1rem',
-          marginBottom: '1rem',
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-        }}
-      >
-        <div style={{ flex: 1, minWidth: '200px' }}>
-          <select
-            className="form-select"
-            value={filterCustomer}
-            onChange={(e) => setFilterCustomer(e.target.value)}
-          >
-            <option value="">All Customers</option>
-            {customers.map((c) => (
-              <option key={c.customer_id} value={String(c.customer_id)}>
-                {c.customer_name} ({c.customer_code})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div style={{ width: '180px' }}>
-          <select
-            className="form-select"
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-          >
-            <option value="">All Statuses</option>
-            <option value="draft">Draft</option>
-            <option value="pending_approval">Pending Approval</option>
-            <option value="approved">Approved</option>
-            <option value="rejected">Rejected</option>
-          </select>
-        </div>
-
-        {(filterCustomer || filterStatus) && (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setFilterCustomer('');
-              setFilterStatus('');
-            }}
-            style={{ fontSize: '0.82rem' }}
-          >
-            Reset Filters
-          </Button>
-        )}
-      </div>
-
-      {/* ── MAIN DATA TABLE ───────────────────────────────────────────── */}
-      <div className="glass-card" style={{ padding: '1.25rem' }}>
-        <DataTable
-          columns={columns}
-          data={filteredQuotations}
-          searchPlaceholder="Search quotations by code, customer, or project..."
-          exportFilename="quotations_list"
-          isLoading={isLoading}
-          actions={(row) => (
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-              <Button
-                variant="secondary"
-                onClick={() => handleView(row.quotation_id)}
-                title="View Full Quotation Page"
-                style={{ padding: '0.35rem 0.6rem', color: 'var(--text-primary)' }}
-              >
-                <Eye size={14} />
-              </Button>
-
-              {isAdminOrManager && row.status !== 'approved' && (
-                <Button
-                  variant="secondary"
-                  onClick={() => handleEdit(row.quotation_id)}
-                  title="Edit Quotation Form"
-                  style={{ padding: '0.35rem 0.6rem', color: 'var(--text-primary)' }}
-                >
-                  <Edit size={14} />
-                </Button>
-              )}
-
-              {row.status === 'approved' && onNavigate && (
-                <Button
-                  variant="secondary"
-                  onClick={async () => {
-                    // Look up planning record for this quotation
-                    try {
-                      const pRes = await apiRequest<any[]>(`/planning?quotation_id=${row.quotation_id}`);
-                      if (pRes.success && pRes.data && pRes.data.length > 0) {
-                        onNavigate(`planning/workspace/${pRes.data[0].id}/overview`);
-                      } else {
-                        onNavigate('planning/workspace');
-                      }
-                    } catch (e) {
-                      onNavigate('planning/workspace');
-                    }
-                  }}
-                  title="Open Planning Workspace"
-                  style={{
-                    padding: '0.35rem 0.6rem',
-                    color: 'var(--accent-primary)',
-                    borderColor: 'rgba(59, 130, 246, 0.3)',
-                  }}
-                >
-                  <Layers size={14} />
-                </Button>
-              )}
-
-              {isAdminOrManager && row.status !== 'approved' && (
-                <Button
-                  variant="secondary"
-                  onClick={() => handleApprove(row.quotation_id)}
-                  disabled={approvingId === row.quotation_id}
-                  title="Approve Quotation"
-                  style={{
-                    padding: '0.35rem 0.6rem',
-                    color: 'var(--success)',
-                    borderColor: 'rgba(16, 185, 129, 0.3)',
-                  }}
-                >
-                  <CheckCircle2 size={14} />
-                </Button>
-              )}
+          return (
+          <div>
+            {/* ── HEADER ────────────────────────────────────────────────────── */}
+            <div className="page-header" style={{ marginBottom: '1.5rem' }}>
+              <div>
+                <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <FileText size={24} color="var(--accent-primary)" />
+                  {moduleFilter === 'discipline' ? 'Discipline Quotations' : (moduleFilter === 'labour' ? 'Labour Quotations' : (moduleFilter === 'materials' ? 'Materials Quotations' : 'Quotations'))}
+                </h1>
+                <p className="page-subtitle" style={{ color: 'var(--text-muted)' }}>
+                  {moduleFilter === 'discipline'
+                    ? 'Manage discipline work proposals, scope items, milestone payment terms, and client approvals'
+                    : 'Manage commercial client proposals, combined WBS trees, terms, and approval workflows'}
+                </p>
+              </div>
 
               {isAdminOrManager && (
-                <Button
-                  variant="secondary"
-                  onClick={() => handleDelete(row.quotation_id, row.quotation_code)}
-                  title="Delete Quotation"
-                  style={{
-                    padding: '0.35rem 0.6rem',
-                    color: 'var(--danger)',
-                    borderColor: 'rgba(239, 68, 68, 0.3)',
-                  }}
-                >
-                  <Trash2 size={14} />
+                <Button variant="primary" onClick={handleCreateNew} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Plus size={18} /> Create Quotation
                 </Button>
               )}
             </div>
-          )}
-        />
-      </div>
 
-      {/* ── DELETE MODAL ──────────────────────────────────────────────── */}
-      <ConfirmDeleteModal
-        isOpen={isDeleteModalOpen}
-        onClose={() => setIsDeleteModalOpen(false)}
-        onConfirm={confirmDelete}
-        recordName={deletingQuotation?.code || 'this quotation'}
-        isLoading={isDeleting}
-      />
-    </div>
-  );
+            {/* ── FILTER TOOLBAR ────────────────────────────────────────────── */}
+            <div
+              className="glass-card"
+              style={{
+                padding: '1rem',
+                marginBottom: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '1rem',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: '200px' }}>
+                <select
+                  className="form-select"
+                  value={filterCustomer}
+                  onChange={(e) => setFilterCustomer(e.target.value)}
+                >
+                  <option value="">All Customers</option>
+                  {customers.map((c) => (
+                    <option key={c.customer_id} value={String(c.customer_id)}>
+                      {c.customer_name} ({c.customer_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ width: '180px' }}>
+                <select
+                  className="form-select"
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                >
+                  <option value="">All Statuses</option>
+                  <option value="draft">Draft</option>
+                  <option value="pending_approval">Pending Approval</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+
+              {(filterCustomer || filterStatus) && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setFilterCustomer('');
+                    setFilterStatus('');
+                  }}
+                  style={{ fontSize: '0.82rem' }}
+                >
+                  Reset Filters
+                </Button>
+              )}
+            </div>
+
+            {/* ── MAIN DATA TABLE ───────────────────────────────────────────── */}
+            <div className="glass-card" style={{ padding: '1.25rem' }}>
+              <DataTable
+                columns={columns}
+                data={filteredQuotations}
+                searchPlaceholder="Search quotations by code, customer, or project..."
+                exportFilename="quotations_list"
+                isLoading={isLoading}
+                actions={(row) => (
+                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => handleView(row.quotation_id)}
+                      title="View Full Quotation Page"
+                      style={{ padding: '0.35rem 0.6rem', color: 'var(--text-primary)' }}
+                    >
+                      <Eye size={14} />
+                    </Button>
+
+                    {isAdminOrManager && row.status !== 'approved' && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => handleEdit(row.quotation_id)}
+                        title="Edit Quotation Form"
+                        style={{ padding: '0.35rem 0.6rem', color: 'var(--text-primary)' }}
+                      >
+                        <Edit size={14} />
+                      </Button>
+                    )}
+
+                    {row.status === 'approved' && onNavigate && (
+                      <Button
+                        variant="secondary"
+                        onClick={async () => {
+                          // Look up planning record for this quotation
+                          try {
+                            const pRes = await apiRequest<any[]>(`/planning?quotation_id=${row.quotation_id}`);
+                            if (pRes.success && pRes.data && pRes.data.length > 0) {
+                              onNavigate(`planning/workspace/${pRes.data[0].id}/overview`);
+                            } else {
+                              onNavigate('planning/workspace');
+                            }
+                          } catch (e) {
+                            onNavigate('planning/workspace');
+                          }
+                        }}
+                        title="Open Planning Workspace"
+                        style={{
+                          padding: '0.35rem 0.6rem',
+                          color: 'var(--accent-primary)',
+                          borderColor: 'rgba(59, 130, 246, 0.3)',
+                        }}
+                      >
+                        <Layers size={14} />
+                      </Button>
+                    )}
+
+                    {isAdminOrManager && row.status !== 'approved' && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => handleApprove(row.quotation_id)}
+                        disabled={approvingId === row.quotation_id}
+                        title="Approve Quotation"
+                        style={{
+                          padding: '0.35rem 0.6rem',
+                          color: 'var(--success)',
+                          borderColor: 'rgba(16, 185, 129, 0.3)',
+                        }}
+                      >
+                        <CheckCircle2 size={14} />
+                      </Button>
+                    )}
+
+                    {isAdminOrManager && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => handleDelete(row.quotation_id, row.quotation_code)}
+                        title="Delete Quotation"
+                        style={{
+                          padding: '0.35rem 0.6rem',
+                          color: 'var(--danger)',
+                          borderColor: 'rgba(239, 68, 68, 0.3)',
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    )}
+                  </div>
+                )}
+              />
+            </div>
+
+            {/* ── DELETE MODAL ──────────────────────────────────────────────── */}
+            <ConfirmDeleteModal
+              isOpen={isDeleteModalOpen}
+              onClose={() => setIsDeleteModalOpen(false)}
+              onConfirm={confirmDelete}
+              recordName={deletingQuotation?.code || 'this quotation'}
+              isLoading={isDeleting}
+            />
+          </div>
+          );
 };

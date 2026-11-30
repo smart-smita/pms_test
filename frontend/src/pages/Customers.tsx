@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Briefcase,
   Layers,
+  KeyRound,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { showSuccess, showError } from '../utils/toast';
@@ -43,6 +44,7 @@ export const Customers: React.FC = () => {
   const [countries, setCountries] = useState<Country[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [nationalities, setNationalities] = useState<Nationality[]>([]);
+  const [currencies, setCurrencies] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Modal State for Create / Edit
@@ -104,14 +106,16 @@ export const Customers: React.FC = () => {
   };
 
   const fetchMasters = async () => {
-    const [cRes, cmRes, nRes] = await Promise.all([
+    const [cRes, cmRes, nRes, currRes] = await Promise.all([
       apiRequest<Country[]>('/masters/countries'),
       apiRequest<Community[]>('/masters/communities'),
       apiRequest<Nationality[]>('/masters/nationalities'),
+      apiRequest<any[]>('/masters/currencies'),
     ]);
     if (cRes.success && cRes.data) setCountries(cRes.data);
     if (cmRes.success && cmRes.data) setCommunities(cmRes.data);
     if (nRes.success && nRes.data) setNationalities(nRes.data);
+    if (currRes.success && currRes.data) setCurrencies(currRes.data);
   };
 
   useEffect(() => {
@@ -119,8 +123,80 @@ export const Customers: React.FC = () => {
     fetchMasters();
   }, []);
 
+  // Customer Portal Access Management State
+  const [portalCustomer, setPortalCustomer] = useState<Customer | null>(null);
+  const [isPortalModalOpen, setIsPortalModalOpen] = useState(false);
+  const [portalLoginId, setPortalLoginId] = useState('');
+  const [portalPassword, setPortalPassword] = useState('');
+  const [portalStatus, setPortalStatus] = useState<'active' | 'inactive'>('active');
+  const [isSavingPortal, setIsSavingPortal] = useState(false);
+
+  const openPortalModal = (cust: Customer) => {
+    const anyCust: any = cust;
+    setPortalCustomer(cust);
+    setPortalLoginId(anyCust.portal_login_identifier || cust.email || cust.customer_code || '');
+    setPortalPassword('');
+    setPortalStatus(anyCust.portal_status === 'inactive' ? 'inactive' : 'active');
+    setIsPortalModalOpen(true);
+  };
+
+  const handleSavePortalAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portalCustomer) return;
+    if (!portalLoginId.trim()) {
+      showError('Login identifier (email or customer code) is required');
+      return;
+    }
+    const isNewPortal = !(portalCustomer as any).portal_enabled;
+    if (isNewPortal && (!portalPassword || portalPassword.length < 6)) {
+      showError('Password (minimum 6 characters) is required when enabling Customer Portal access');
+      return;
+    }
+    setIsSavingPortal(true);
+    try {
+      const payload: any = {
+        login_identifier: portalLoginId.trim(),
+        status: portalStatus,
+      };
+      if (portalPassword.trim().length > 0) {
+        payload.password = portalPassword.trim();
+      }
+      const res = await apiRequest(`/customers/${portalCustomer.customer_id}/portal-account`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (res.success) {
+        showSuccess(`Customer Portal credentials saved for ${portalCustomer.customer_name}`);
+        setIsPortalModalOpen(false);
+        fetchCustomers();
+      } else {
+        showError(res.message || 'Failed to save Customer Portal account');
+      }
+    } catch (err: any) {
+      showError(err.message || 'Failed to save Customer Portal account');
+    } finally {
+      setIsSavingPortal(false);
+    }
+  };
+
   const handleCountrySelect = (code: string, config: CountryConfig) => {
     setCountryConfig(config);
+    let autoCurrId = '';
+    if (currencies.length > 0) {
+      if (code === 'AE') {
+        const c = currencies.find((cur) => cur.currency_code === 'AED');
+        if (c) autoCurrId = String(c.currency_id);
+      } else if (code === 'IN') {
+        const c = currencies.find((cur) => cur.currency_code === 'INR');
+        if (c) autoCurrId = String(c.currency_id);
+      } else if (code === 'GB') {
+        const c = currencies.find((cur) => cur.currency_code === 'GBP');
+        if (c) autoCurrId = String(c.currency_id);
+      } else if (code === 'US') {
+        const c = currencies.find((cur) => cur.currency_code === 'USD');
+        if (c) autoCurrId = String(c.currency_id);
+      }
+    }
     setFormData((prev) => ({
       ...prev,
       country_id: String(config.country_id),
@@ -128,6 +204,7 @@ export const Customers: React.FC = () => {
       phone_country_code: config.phone_code,
       tax_identifier_type: config.tax_id_label.split(' ')[0] || 'TAX_ID',
       business_reg_type: config.business_reg_label.split(' ')[0] || 'REG_NO',
+      currency_id: autoCurrId || prev.currency_id,
     }));
   };
 
@@ -521,10 +598,17 @@ export const Customers: React.FC = () => {
     {
       header: 'Projects',
       accessor: (r) => (
-        <Badge variant={r.project_count && r.project_count > 0 ? 'info' : 'warning'}>
-          <Briefcase size={12} style={{ marginRight: '0.3rem' }} />
-          {r.project_count || 0} Project{r.project_count === 1 ? '' : 's'}
-        </Badge>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
+          <Badge variant={r.project_count && r.project_count > 0 ? 'info' : 'warning'}>
+            <Briefcase size={12} style={{ marginRight: '0.3rem' }} />
+            {r.project_count || 0} Project{r.project_count === 1 ? '' : 's'}
+          </Badge>
+          {(r as any).portal_enabled ? (
+            <Badge variant={(r as any).portal_status === 'active' ? 'success' : 'neutral'}>
+              Portal: {(r as any).portal_status === 'active' ? 'Active' : 'Inactive'}
+            </Badge>
+          ) : null}
+        </div>
       ),
       sortKey: 'project_count',
     },
@@ -588,6 +672,18 @@ export const Customers: React.FC = () => {
               </Button>
               {isAdminOrManager && (
                 <>
+                  <Button
+                    variant="secondary"
+                    onClick={() => openPortalModal(row)}
+                    title={(row as any).portal_enabled ? 'Manage Customer Portal Access' : 'Enable Customer Portal Access'}
+                    style={{
+                      padding: '0.35rem 0.6rem',
+                      color: (row as any).portal_enabled ? '#10b981' : 'var(--accent-primary)',
+                      borderColor: (row as any).portal_enabled ? 'rgba(16, 185, 129, 0.35)' : undefined,
+                    }}
+                  >
+                    <KeyRound size={14} />
+                  </Button>
                   <Button
                     variant="secondary"
                     onClick={() => openEditModal(row)}
@@ -721,6 +817,21 @@ export const Customers: React.FC = () => {
                     options={[
                       { value: 'active', label: 'Active (Enabled)' },
                       { value: 'inactive', label: 'Inactive (Disabled)' },
+                    ]}
+                  />
+                </div>
+
+                <div>
+                  <FormSelect
+                    label="Default Billing Currency"
+                    value={formData.currency_id}
+                    onChange={(e) => handleFieldChange('currency_id', e.target.value)}
+                    options={[
+                      { value: '', label: '-- Default / Region Base Currency --' },
+                      ...currencies.map((c) => ({
+                        value: String(c.currency_id),
+                        label: `${c.currency_code} (${c.symbol}) - ${c.currency_name}`,
+                      })),
                     ]}
                   />
                 </div>
@@ -1334,6 +1445,57 @@ export const Customers: React.FC = () => {
               Close
             </Button>
           </div>
+        </Modal>
+      )}
+
+      {/* Customer Portal Account Modal */}
+      {isPortalModalOpen && portalCustomer && (
+        <Modal
+          isOpen={isPortalModalOpen}
+          onClose={() => setIsPortalModalOpen(false)}
+          title={`Customer Portal Access — ${portalCustomer.customer_name}`}
+        >
+          <form onSubmit={handleSavePortalAccount} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ padding: '0.75rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              Provision isolated read-only Customer Portal credentials so <strong>{portalCustomer.customer_name}</strong> ({portalCustomer.customer_code}) can sign in at the Login screen to view their quotations, allocations, invoices, receipts, and ledger statements.
+            </div>
+
+            <FormInput
+              label="Portal Login ID / Email *"
+              value={portalLoginId}
+              onChange={(e) => setPortalLoginId(e.target.value)}
+              placeholder="e.g. client@company.com or CUST-0001"
+              required
+            />
+
+            <FormInput
+              label={(portalCustomer as any).portal_enabled ? 'Reset Password (leave blank to keep current)' : 'Initial Portal Password * (min 6 chars)'}
+              type="password"
+              value={portalPassword}
+              onChange={(e) => setPortalPassword(e.target.value)}
+              placeholder="Minimum 6 characters"
+              required={!(portalCustomer as any).portal_enabled}
+            />
+
+            <FormSelect
+              label="Portal Access Status"
+              value={portalStatus}
+              onChange={(e) => setPortalStatus(e.target.value === 'inactive' ? 'inactive' : 'active')}
+              options={[
+                { value: 'active', label: 'Active (Login Allowed)' },
+                { value: 'inactive', label: 'Inactive / Suspended' },
+              ]}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <Button type="button" variant="secondary" onClick={() => setIsPortalModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={isSavingPortal}>
+                {isSavingPortal ? 'Saving...' : 'Save Portal Access'}
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
 

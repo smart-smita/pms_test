@@ -9,19 +9,87 @@ export class AuthService {
   private userRepo = new UserRepository();
 
   async login(code: string, password: string) {
-    const user = await this.userRepo.findByEmployeeCode(code);
+    const cleanInput = String(code || '').trim();
+    const user = await this.userRepo.findByEmployeeCode(cleanInput);
+
+    // If not found in internal staff, check Customer Portal Accounts (by login_identifier, email, or customer_code)
     if (!user) {
-      throw new Error('Invalid employee code or password');
+      const [portalRows]: any = await dbPool.execute(
+        `SELECT cpa.*, c.customer_code, c.customer_name, c.email AS customer_email, c.status AS customer_status, r.role_name
+         FROM customer_portal_accounts cpa
+         JOIN customers c ON cpa.customer_id = c.customer_id
+         JOIN roles r ON cpa.role_id = r.role_id
+         WHERE (LOWER(cpa.login_identifier) = LOWER(?) OR LOWER(c.customer_code) = LOWER(?))
+           AND cpa.is_deleted = 0
+         LIMIT 1`,
+        [cleanInput, cleanInput]
+      );
+
+      if (portalRows.length === 0) {
+        throw new Error('Invalid employee code / login ID or password');
+      }
+
+      const portal = portalRows[0];
+      if (portal.status !== 'active' || portal.customer_status !== 'active') {
+        throw new Error('Customer portal account is inactive. Please contact administrator.');
+      }
+
+      const portalMatch = await bcrypt.compare(password, portal.password_hash).catch(() => false);
+      if (!portalMatch) {
+        throw new Error('Invalid employee code / login ID or password');
+      }
+
+      await dbPool.execute(`UPDATE customer_portal_accounts SET last_login_at = NOW() WHERE id = ?`, [portal.id]);
+
+      const [permRows]: any = await dbPool.execute(
+        `SELECT p.permission_code
+         FROM role_permissions rp
+         JOIN permissions p ON rp.permission_id = p.id
+         WHERE rp.role_id = ?`,
+        [portal.role_id]
+      );
+      const permissions = permRows.map((r: any) => r.permission_code);
+
+      const payload: UserPayload = {
+        employee_id: 0,
+        employee_code: portal.customer_code,
+        name: portal.customer_name,
+        email: portal.login_identifier || portal.customer_email || '',
+        role_id: portal.role_id,
+        role_name: 'Customer Portal',
+        user_type: 'customer',
+        customer_id: portal.customer_id,
+        portal_account_id: portal.id,
+        permissions,
+      };
+
+      const accessToken = generateAccessToken(payload);
+      const refreshToken = generateRefreshToken(payload);
+
+      return {
+        user: payload,
+        accessToken,
+        refreshToken,
+      };
     }
 
     if (user.status !== 'active') {
       throw new Error('Account is inactive. Please contact administrator.');
     }
 
-    // Single-Company Access Gate: strictly restricted to internal staff roles
-    const allowedCompanyRoles = ['Super Admin', 'Admin', 'Manager', 'Employee'];
+    // Internal staff roles permitted (including Project Manager, Site Engineer, Store Keeper, Accounts Manager)
+    const allowedCompanyRoles = [
+      'Super Admin',
+      'Admin',
+      'Manager',
+      'Project Manager',
+      'Accounts Manager',
+      'Employee',
+      'Site Engineer',
+      'Store Keeper',
+    ];
     if (!allowedCompanyRoles.includes(user.role_name)) {
-      throw new Error('Access restricted: Only authorized company staff (Super Admin, Manager, Employee) can access this system.');
+      throw new Error('Access restricted: Your role does not have login privileges.');
     }
 
     let isMatch = false;
@@ -69,6 +137,9 @@ export class AuthService {
       email: user.email,
       role_id: user.role_id,
       role_name: user.role_name,
+      user_type: 'staff',
+      customer_id: null,
+      portal_account_id: null,
       permissions,
     };
 
@@ -148,6 +219,21 @@ export class AuthService {
 
     const hash = await bcrypt.hash(newPassword, 10);
     await this.userRepo.update(userId, { password_hash: hash });
+  }
+
+  async updatePortalPassword(portalAccountId: number, currentPassword: string, newPassword: string) {
+    if (!newPassword || newPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters long');
+    }
+    const [rows]: any = await dbPool.execute(
+      `SELECT id, password_hash FROM customer_portal_accounts WHERE id = ? AND is_deleted = 0`,
+      [portalAccountId]
+    );
+    if (rows.length === 0) throw new Error('Customer portal account not found');
+    const isMatch = await bcrypt.compare(currentPassword, rows[0].password_hash).catch(() => false);
+    if (!isMatch) throw new Error('Incorrect current password');
+    const hash = await bcrypt.hash(newPassword, 10);
+    await dbPool.execute(`UPDATE customer_portal_accounts SET password_hash = ? WHERE id = ?`, [hash, portalAccountId]);
   }
 
   async submitSupportTicket(userId: number, subject: string, message: string) {

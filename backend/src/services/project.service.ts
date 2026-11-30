@@ -6,12 +6,12 @@ export class ProjectService {
   private projectRepo = new ProjectRepository();
   private wbsRepo = new WbsRepository();
 
-  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string) {
-    return await this.projectRepo.findAll(status, search, managerId, employeeId, moduleType);
+  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number) {
+    return await this.projectRepo.findAll(status, search, managerId, employeeId, moduleType, customerPortalId);
   }
 
-  async getProjectById(id: number, managerId?: number, employeeId?: number, moduleType?: string) {
-    const project: any = await this.projectRepo.findById(id, managerId, employeeId);
+  async getProjectById(id: number, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number) {
+    const project: any = await this.projectRepo.findById(id, managerId, employeeId, undefined, customerPortalId);
     if (!project) throw new Error('Project not found');
     if (moduleType && moduleType !== 'all') {
       const allowed = project.modules && project.modules.includes(moduleType);
@@ -35,20 +35,22 @@ export class ProjectService {
       if (existing) throw new Error('Project code already exists');
 
       const managerId = data.project_manager_id || data.manager_id || null;
+      const customerMgmtType = data.customer_management_type === 'multiple_customers' ? 'multiple_customers' : 'single_customer';
 
       // Create project using connection
       const [result]: any = await connection.execute(
         `INSERT INTO projects (
-           project_code, project_name, customer_id, source_quotation_id, project_type_id,
+           project_code, project_name, customer_id, customer_management_type, source_quotation_id, project_type_id,
            project_manager_id,
            country_id, community_id, nationality_id, currency_id, budget_amount, project_address,
            client_name, client_code, contact_email, latitude, longitude, radius_meters,
            project_date, start_date, end_date, status, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.project_code,
           data.project_name,
-          data.customer_id || null,
+          customerMgmtType === 'multiple_customers' ? (data.customer_id || null) : (data.customer_id || null),
+          customerMgmtType,
           data.source_quotation_id || null,
           data.project_type_id || null,
           managerId ? Number(managerId) : null,
@@ -324,6 +326,23 @@ export class ProjectService {
         }
       }
       if (data.customer_id !== undefined) { fields.push('customer_id = ?'); params.push(data.customer_id); }
+      if (data.customer_management_type !== undefined && data.customer_management_type !== (project as any).customer_management_type) {
+        if (data.customer_management_type === 'single_customer') {
+          const [pcCnt]: any = await connection.execute(
+            `SELECT COUNT(*) AS cnt FROM project_customers WHERE project_id = ? AND is_deleted = 0`,
+            [id]
+          );
+          const [paCnt]: any = await connection.execute(
+            `SELECT COUNT(*) AS cnt FROM project_allocations WHERE project_id = ? AND is_deleted = 0`,
+            [id]
+          );
+          if (Number(pcCnt[0]?.cnt || 0) > 0 || Number(paCnt[0]?.cnt || 0) > 0) {
+            throw new Error('Cannot switch to Single Customer mode while multiple-customer allocations or agreements exist on this project.');
+          }
+        }
+        fields.push('customer_management_type = ?');
+        params.push(data.customer_management_type);
+      }
       if (data.source_quotation_id !== undefined) { fields.push('source_quotation_id = ?'); params.push(data.source_quotation_id); }
       if (data.quotation_reference !== undefined) { fields.push('quotation_reference = ?'); params.push(data.quotation_reference); }
       if (data.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(data.project_type_id); }
@@ -568,8 +587,8 @@ export class ProjectService {
     return await this.projectRepo.softDelete(id, deletedBy);
   }
 
-  async getProject360Details(id: number, managerId?: number, employeeId?: number, moduleType?: string) {
-    const details = await this.projectRepo.getProject360Details(id, managerId, employeeId, moduleType);
+  async getProject360Details(id: number, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number) {
+    const details = await this.projectRepo.getProject360Details(id, managerId, employeeId, moduleType, customerPortalId);
     if (!details) throw new Error('Project not found or access denied');
     return details;
   }

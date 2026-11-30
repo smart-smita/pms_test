@@ -23,6 +23,7 @@ import {
   Layers,
   Briefcase,
   Users,
+  User,
   Ruler,
   Coins,
   Percent,
@@ -39,6 +40,8 @@ import {
   PanelLeftOpen,
   ChevronRight,
   Menu,
+  Globe,
+  History,
   X
 } from 'lucide-react';
 
@@ -66,10 +69,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const roleName = String(user?.role_name || '');
   const isSuperAdmin = roleName === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
   const isAdmin = roleName === 'Admin' || user?.role_id === 1;
+  const isAccounts = roleName === 'Accounts Manager' || user?.role_id === 2543;
+  const isCustomerPortal = roleName === 'Customer Portal' || user?.user_type === 'customer_portal';
   const isManager = roleName === 'Manager' || roleName === 'Project Manager' || user?.role_id === 2 || user?.role_id === 2540;
   const isEmployee = roleName === 'Employee' || user?.role_id === 3 || user?.role_id === 2541 || user?.role_id === 2542;
   const isSuperOrAdmin = isSuperAdmin || isAdmin;
-  const isAdminOrManager = isSuperOrAdmin || isManager;
+  const isAdminOrManager = isSuperOrAdmin || isManager || isAccounts;
 
   // Workspaces based on client installation and active moduleFilter
   const isLabourWorkspace = clientModuleConfiguration === 'labour_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'labour');
@@ -95,7 +100,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isMasterSubActive = (page: string) =>
     page === 'masters' ||
-    page.startsWith('masters');
+    page.startsWith('masters') ||
+    page === 'vendors' ||
+    page === 'invoice-management' ||
+    page.startsWith('invoice-management');
 
   const isReportsSubActive = (page: string) =>
     page.startsWith('reports') ||
@@ -103,9 +111,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isSettingsActive = (page: string) =>
     page.startsWith('settings') ||
-    page === 'settings';
+    page === 'settings' ||
+    page === 'profile' ||
+    page === 'change-password';
 
   const getActiveMasterTabSlug = (page: string): string => {
+    if (page === 'vendors') return 'vendors';
+    if (page === 'invoice-management' || page.startsWith('invoice-management')) return 'invoice-management';
     if (!page.startsWith('masters')) return '';
     const parts = page.split('?');
     if (parts[1]) {
@@ -188,6 +200,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         icon: FileText,
       },
       {
+        id: 'masters?tab=invoice-management',
+        tabSlug: 'invoice-management',
+        label: 'Invoice Management',
+        icon: Receipt,
+      },
+      {
         id: 'masters?tab=wbs-templates',
         tabSlug: 'wbs-templates',
         label: 'Discipline Templates',
@@ -210,6 +228,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         tabSlug: 'units',
         label: 'Units & Disciplines',
         icon: Ruler,
+      },
+      {
+        id: 'masters?tab=allocation-categories',
+        tabSlug: 'allocation-categories',
+        label: 'Allocation Categories',
+        icon: Layers,
       },
       {
         id: 'masters?tab=project-types',
@@ -243,6 +267,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           tabSlug: 'labour',
           label: 'Labour & Contractors',
           icon: Briefcase,
+        },
+        {
+          id: 'masters?tab=invoice-management',
+          tabSlug: 'invoice-management',
+          label: 'Invoice Management',
+          icon: Receipt,
         },
         {
           id: 'masters?tab=project-types',
@@ -294,6 +324,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             tabSlug: 'units',
             label: 'Units of Measure',
             icon: Ruler,
+          },
+          {
+            id: 'masters?tab=invoice-management',
+            tabSlug: 'invoice-management',
+            label: 'Invoice Management',
+            icon: Receipt,
           },
           {
             id: 'masters?tab=project-types',
@@ -377,6 +413,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             },
           ] : []),
           {
+            id: 'masters?tab=allocation-categories',
+            tabSlug: 'allocation-categories',
+            label: 'Allocation Categories',
+            icon: Layers,
+          },
+          {
             id: 'masters?tab=units',
             tabSlug: 'units',
             label: isDisciplineEnabled ? 'Units & Disciplines' : 'Units of Measure',
@@ -399,6 +441,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             tabSlug: 'taxes',
             label: 'Taxes',
             icon: Percent,
+          },
+          {
+            id: 'masters?tab=invoice-management',
+            tabSlug: 'invoice-management',
+            label: 'Invoice Management',
+            icon: Receipt,
           },
           ...(isLabourEnabled ? [
             {
@@ -496,13 +544,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       isAllowed: !isEmployee && (hasPermission('reports', 'view') || isAdminOrManager),
       isActive: currentPage === 'reports/wbs',
     },
-    {
-      id: 'reports/invoice',
-      label: 'Monthly Invoices Report',
-      icon: FileSpreadsheet,
-      isAllowed: !isEmployee && (hasPermission('reports', 'view') || isAdminOrManager),
-      isActive: currentPage === 'reports/invoice',
-    },
   ];
 
   const filteredReportsSubmenu = isEmployee ? [] : allReports.filter((item) => {
@@ -514,7 +555,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         'reports/quotation',
         'reports/wbs',
         'reports/invoice-aging',
-        'reports/invoice',
       ];
       return allowedDisciplineReports.includes(item.id);
     }
@@ -525,7 +565,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         'reports/labour-employee',
         'reports/project-work',
         'reports/project-profit-loss',
-        'reports/invoice',
       ];
       return allowedLabourReports.includes(item.id);
     }
@@ -536,11 +575,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         'reports/project-work',
         'reports/project-profit-loss',
         'reports/collections-spending',
-        'reports/invoice',
       ];
       return allowedMaterialReports.includes(item.id);
     }
-    return true;
+    // "All" module - exclude Monthly Invoices Report from sidebar (accessed via Reports Hub directly)
+    return item.id !== 'reports/invoice';
   });
 
   const renderNavButton = (
@@ -746,8 +785,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Nav List Container */}
       <div style={{ flex: 1, overflowY: 'auto', padding: isCollapsed ? '0.75rem 0' : '0.75rem 0.85rem' }}>
 
-        {/* Workspace Mode Switcher / Installation Badge */}
-        {!isCollapsed && (
+        {/* Workspace Mode Switcher / Installation Badge (hidden for Customer Portal) */}
+        {!isCollapsed && !isCustomerPortal && (
           <div style={{ padding: '0.2rem 0.2rem 0.65rem 0.2rem', borderBottom: '1px solid var(--border-color)', marginBottom: '0.65rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
               <span style={{ fontSize: '0.66rem', textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 700 }}>
@@ -841,304 +880,323 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {/* ── Main Navigation List (Exact Ordered Requirements) ── */}
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+        {/* ── Main Navigation List (Customer Portal vs Internal Staff) ── */}
+        {isCustomerPortal ? (
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+            {renderNavButton('portal/dashboard', 'My Allocations & Projects', LayoutDashboard, currentPage === 'dashboard' || currentPage.startsWith('portal'))}
+            {renderNavButton('portal/quotations', 'My Quotations', FileText, currentPage === 'portal/quotations')}
+            {renderNavButton('portal/invoices', 'Invoices & Receipts', Receipt, currentPage === 'portal/invoices')}
+            {renderNavButton('portal/ledger', 'Statement & Ledger', FileSpreadsheet, currentPage === 'portal/ledger')}
+            {renderNavButton('profile', 'Profile & Password', User, isSettingsActive(currentPage))}
+          </nav>
+        ) : (
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
 
-          {/* 1. Dashboard */}
-          {renderNavButton('dashboard', getDashboardTitle(), LayoutDashboard, currentPage === 'dashboard')}
+            {/* 1. Dashboard */}
+            {renderNavButton('dashboard', getDashboardTitle(), LayoutDashboard, currentPage === 'dashboard')}
 
-          {/* 2. Quotation (Super Admin & Admin Only) */}
-          {renderNavButton(
-            'quotations',
-            isDisciplineWorkspace ? 'Discipline Quotations' : (isLabourWorkspace ? 'Labour Quotations' : (isMaterialsWorkspace ? 'Materials Quotations' : 'Quotation')),
-            FileText,
-            currentPage === 'quotations' || currentPage.startsWith('quotations/'),
-            isSuperOrAdmin
-          )}
+            {/* Customers (Positioned directly under Dashboard) */}
+            {renderNavButton(
+              'customers',
+              'Customers',
+              Building2,
+              currentPage === 'customers' || currentPage.startsWith('customers/'),
+              !isEmployee && (hasPermission('customers', 'view') || isAdminOrManager)
+            )}
 
-          {/* 3. Planning (Super Admin, Admin & Manager) */}
-          {renderNavButton(
-            'planning/workspace',
-            'Planning',
-            CalendarCheck,
-            currentPage.startsWith('planning'),
-            isSuperOrAdmin || isManager
-          )}
+            {/* 2. Quotation (Super Admin & Admin Only) */}
+            {renderNavButton(
+              'quotations',
+              isDisciplineWorkspace ? 'Discipline Quotations' : (isLabourWorkspace ? 'Labour Quotations' : (isMaterialsWorkspace ? 'Materials Quotations' : 'Quotation')),
+              FileText,
+              currentPage === 'quotations' || currentPage.startsWith('quotations/'),
+              isSuperOrAdmin
+            )}
 
-          {/* 4. Project Workspace (All Roles with respective scoped projects) */}
-          {renderNavButton(
-            'project/workspace',
-            'Project Workspace',
-            FolderKanban,
-            isProjectSubActive(currentPage),
-            true
-          )}
+            {/* 3. Planning (Super Admin, Admin & Manager) */}
+            {renderNavButton(
+              'planning/workspace',
+              'Planning',
+              CalendarCheck,
+              currentPage.startsWith('planning'),
+              isSuperOrAdmin || isManager
+            )}
 
-          {/* 5. Procurement & Stock (Accordion) 
+            {/* 4. Project Workspace (All Roles with respective scoped projects) */}
+            {renderNavButton(
+              'project/workspace',
+              'Project Workspace',
+              FolderKanban,
+              isProjectSubActive(currentPage),
+              true
+            )}
+
+            {/* 5. Procurement & Stock (Accordion) 
               Visible strictly when Materials is enabled and active */}
-          {isMaterialEnabled && !isLabourWorkspace && !isDisciplineWorkspace && (
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-              <button
-                onClick={() => {
-                  if (isCollapsed) handleNav('procurement');
-                  else setIsProcurementExpanded(!isProcurementExpanded);
-                }}
-                style={{
-                  width: isCollapsed ? 'auto' : '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isCollapsed ? 'center' : 'space-between',
-                  padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: isProcurementSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                  color: isProcurementSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
-                  fontWeight: isProcurementSubActive(currentPage) ? 600 : 500,
-                  fontSize: '0.9rem',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  minWidth: 0,
-                  transition: 'all 0.15s ease',
-                }}
-                title={isCollapsed ? 'Procurement & Stock' : undefined}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
-                  <Package size={19} color={isProcurementSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
-                  {!isCollapsed && (
-                    <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
-                      Procurement & Stock
-                    </span>
-                  )}
-                </div>
-                {!isCollapsed && (isProcurementExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
-              </button>
-
-              {!isCollapsed && isProcurementExpanded && (
-                <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                  {procurementSubmenu.map((subItem) => {
-                    const isSubActive = currentPage === subItem.id;
-                    const SubIcon = subItem.icon;
-                    return (
-                      <button
-                        key={subItem.id}
-                        onClick={() => handleNav(subItem.id)}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.65rem',
-                          padding: '0.45rem 0.65rem',
-                          borderRadius: '8px',
-                          border: 'none',
-                          background: isSubActive ? '#4f46e5' : 'transparent',
-                          color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
-                          fontWeight: isSubActive ? 600 : 500,
-                          fontSize: '0.84rem',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          minWidth: 0,
-                          boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
-                          transition: 'all 0.15s ease',
-                        }}
-                        title={subItem.label}
-                      >
-                        <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-                        <span
-                          style={{
-                            flex: 1,
-                            textAlign: 'left',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            lineHeight: 1.3,
-                          }}
-                        >
-                          {subItem.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-
-          {/* 7. Master Menu (Super Admin & Admin Only) */}
-          {isSuperOrAdmin && (
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-              <button
-                onClick={() => {
-                  if (isCollapsed) handleNav('masters');
-                  else setIsMasterExpanded(!isMasterExpanded);
-                }}
-                style={{
-                  width: isCollapsed ? 'auto' : '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isCollapsed ? 'center' : 'space-between',
-                  padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: isMasterSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                  color: isMasterSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
-                  fontWeight: isMasterSubActive(currentPage) ? 600 : 500,
-                  fontSize: '0.9rem',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  minWidth: 0,
-                  transition: 'all 0.15s ease',
-                }}
-                title={isCollapsed ? 'Master' : undefined}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
-                  <Sliders size={19} color={isMasterSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
-                  {!isCollapsed && (
-                    <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
-                      Master
-                    </span>
-                  )}
-                </div>
-                {!isCollapsed && (isMasterExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
-              </button>
-
-              {!isCollapsed && isMasterExpanded && (
-                <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                  {masterSubmenu.map((subItem) => {
-                    const isSubActive = isMasterSubActive(currentPage) && (
-                      subItem.tabSlug
-                        ? currentMasterTabSlug === subItem.tabSlug
-                        : (!currentMasterTabSlug || currentMasterTabSlug === 'project-types')
-                    );
-                    const SubIcon = subItem.icon;
-                    return (
-                      <button
-                        key={subItem.id}
-                        onClick={() => handleNav(subItem.id)}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.65rem',
-                          padding: '0.45rem 0.65rem',
-                          borderRadius: '8px',
-                          border: 'none',
-                          background: isSubActive ? '#4f46e5' : 'transparent',
-                          color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
-                          fontWeight: isSubActive ? 600 : 500,
-                          fontSize: '0.84rem',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          minWidth: 0,
-                          boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
-                          transition: 'all 0.15s ease',
-                        }}
-                        title={subItem.label}
-                      >
-                        <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-                        <span
-                          style={{
-                            flex: 1,
-                            textAlign: 'left',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            lineHeight: 1.3,
-                          }}
-                        >
-                          {subItem.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 8. Reports Menu (Accordion) */}
-          {!isEmployee && filteredReportsSubmenu.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-              <button
-                onClick={() => {
-                  if (isCollapsed) handleNav(filteredReportsSubmenu[0].id);
-                  else setIsReportsExpanded(!isReportsExpanded);
-                }}
-                style={{
-                  width: isCollapsed ? 'auto' : '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: isCollapsed ? 'center' : 'space-between',
-                  padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
-                  borderRadius: '10px',
-                  border: 'none',
-                  background: isReportsSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                  color: isReportsSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
-                  fontWeight: isReportsSubActive(currentPage) ? 600 : 500,
-                  fontSize: '0.9rem',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  minWidth: 0,
-                  transition: 'all 0.15s ease',
-                }}
-                title={isCollapsed ? 'Reports' : undefined}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
-                  <FileBarChart size={19} color={isReportsSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
-                  {!isCollapsed && (
-                    <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
-                      Reports
-                    </span>
-                  )}
-                </div>
-                {!isCollapsed && (isReportsExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
-              </button>
-
-              {!isCollapsed && isReportsExpanded && (
-                <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                  {filteredReportsSubmenu.map((subItem) => (
-                    <button
-                      key={subItem.id}
-                      onClick={() => handleNav(subItem.id)}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.65rem',
-                        padding: '0.45rem 0.65rem',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: subItem.isActive ? '#4f46e5' : 'transparent',
-                        color: subItem.isActive ? '#ffffff' : 'var(--text-secondary)',
-                        fontWeight: subItem.isActive ? 600 : 500,
-                        fontSize: '0.84rem',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        minWidth: 0,
-                        transition: 'all 0.15s ease',
-                      }}
-                      title={subItem.label}
-                    >
-                      <subItem.icon size={15} color={subItem.isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-                      <span
-                        style={{
-                          flex: 1,
-                          textAlign: 'left',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          lineHeight: 1.3,
-                        }}
-                      >
-                        {subItem.label}
+            {isMaterialEnabled && !isLabourWorkspace && !isDisciplineWorkspace && (
+              <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+                <button
+                  onClick={() => {
+                    if (isCollapsed) handleNav('procurement');
+                    else setIsProcurementExpanded(!isProcurementExpanded);
+                  }}
+                  style={{
+                    width: isCollapsed ? 'auto' : '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: isCollapsed ? 'center' : 'space-between',
+                    padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: isProcurementSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                    color: isProcurementSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
+                    fontWeight: isProcurementSubActive(currentPage) ? 600 : 500,
+                    fontSize: '0.9rem',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    minWidth: 0,
+                    transition: 'all 0.15s ease',
+                  }}
+                  title={isCollapsed ? 'Procurement & Stock' : undefined}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
+                    <Package size={19} color={isProcurementSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
+                    {!isCollapsed && (
+                      <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
+                        Procurement & Stock
                       </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </nav>
+                    )}
+                  </div>
+                  {!isCollapsed && (isProcurementExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
+                </button>
+
+                {!isCollapsed && isProcurementExpanded && (
+                  <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    {procurementSubmenu.map((subItem) => {
+                      const isSubActive = currentPage === subItem.id;
+                      const SubIcon = subItem.icon;
+                      return (
+                        <button
+                          key={subItem.id}
+                          onClick={() => handleNav(subItem.id)}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.65rem',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: isSubActive ? '#4f46e5' : 'transparent',
+                            color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
+                            fontWeight: isSubActive ? 600 : 500,
+                            fontSize: '0.84rem',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            minWidth: 0,
+                            boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
+                            transition: 'all 0.15s ease',
+                          }}
+                          title={subItem.label}
+                        >
+                          <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                          <span
+                            style={{
+                              flex: 1,
+                              textAlign: 'left',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            {subItem.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+
+            {/* 7. Master Menu (Super Admin & Admin Only) */}
+            {isSuperOrAdmin && (
+              <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+                <button
+                  onClick={() => {
+                    if (isCollapsed) handleNav('masters');
+                    else setIsMasterExpanded(!isMasterExpanded);
+                  }}
+                  style={{
+                    width: isCollapsed ? 'auto' : '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: isCollapsed ? 'center' : 'space-between',
+                    padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: isMasterSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                    color: isMasterSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
+                    fontWeight: isMasterSubActive(currentPage) ? 600 : 500,
+                    fontSize: '0.9rem',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    minWidth: 0,
+                    transition: 'all 0.15s ease',
+                  }}
+                  title={isCollapsed ? 'Master' : undefined}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
+                    <Sliders size={19} color={isMasterSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
+                    {!isCollapsed && (
+                      <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
+                        Master
+                      </span>
+                    )}
+                  </div>
+                  {!isCollapsed && (isMasterExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
+                </button>
+
+                {!isCollapsed && isMasterExpanded && (
+                  <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    {masterSubmenu.map((subItem) => {
+                      const isSubActive = isMasterSubActive(currentPage) && (
+                        subItem.tabSlug
+                          ? currentMasterTabSlug === subItem.tabSlug
+                          : (!currentMasterTabSlug || currentMasterTabSlug === 'project-types')
+                      );
+                      const SubIcon = subItem.icon;
+                      return (
+                        <button
+                          key={subItem.id}
+                          onClick={() => handleNav(subItem.id)}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.65rem',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '8px',
+                            border: 'none',
+                            background: isSubActive ? '#4f46e5' : 'transparent',
+                            color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
+                            fontWeight: isSubActive ? 600 : 500,
+                            fontSize: '0.84rem',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            minWidth: 0,
+                            boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
+                            transition: 'all 0.15s ease',
+                          }}
+                          title={subItem.label}
+                        >
+                          <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                          <span
+                            style={{
+                              flex: 1,
+                              textAlign: 'left',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              lineHeight: 1.3,
+                            }}
+                          >
+                            {subItem.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 8. Reports Menu (Accordion) */}
+            {!isEmployee && filteredReportsSubmenu.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+                <button
+                  onClick={() => {
+                    if (isCollapsed) handleNav(filteredReportsSubmenu[0].id);
+                    else setIsReportsExpanded(!isReportsExpanded);
+                  }}
+                  style={{
+                    width: isCollapsed ? 'auto' : '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: isCollapsed ? 'center' : 'space-between',
+                    padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: isReportsSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                    color: isReportsSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
+                    fontWeight: isReportsSubActive(currentPage) ? 600 : 500,
+                    fontSize: '0.9rem',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    minWidth: 0,
+                    transition: 'all 0.15s ease',
+                  }}
+                  title={isCollapsed ? 'Reports' : undefined}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isCollapsed ? '0' : '0.85rem', minWidth: 0, flex: 1, textAlign: 'left' }}>
+                    <FileBarChart size={19} color={isReportsSubActive(currentPage) ? '#818cf8' : 'currentColor'} style={{ flexShrink: 0 }} />
+                    {!isCollapsed && (
+                      <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
+                        Reports
+                      </span>
+                    )}
+                  </div>
+                  {!isCollapsed && (isReportsExpanded ? <ChevronUp size={16} style={{ flexShrink: 0 }} /> : <ChevronDown size={16} style={{ flexShrink: 0 }} />)}
+                </button>
+
+                {!isCollapsed && isReportsExpanded && (
+                  <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    {filteredReportsSubmenu.map((subItem) => (
+                      <button
+                        key={subItem.id}
+                        onClick={() => handleNav(subItem.id)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.65rem',
+                          padding: '0.45rem 0.65rem',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: subItem.isActive ? '#4f46e5' : 'transparent',
+                          color: subItem.isActive ? '#ffffff' : 'var(--text-secondary)',
+                          fontWeight: subItem.isActive ? 600 : 500,
+                          fontSize: '0.84rem',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          minWidth: 0,
+                          transition: 'all 0.15s ease',
+                        }}
+                        title={subItem.label}
+                      >
+                        <subItem.icon size={15} color={subItem.isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                        <span
+                          style={{
+                            flex: 1,
+                            textAlign: 'left',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          {subItem.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </nav>
+        )}
 
         {/* ── Section Divider ── */}
         <div style={{ height: '1px', background: 'var(--border-color)', margin: '1.25rem 0.5rem 1rem 0.5rem' }}></div>
@@ -1151,7 +1209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-          {isSuperAdmin && renderNavButton('settings', 'Settings', Settings, isSettingsActive(currentPage))}
+          {isSuperOrAdmin && renderNavButton('settings', isSuperAdmin ? 'Settings' : 'Profile & Security', isSuperAdmin ? Settings : User, isSettingsActive(currentPage))}
           {renderNavButton('support', 'Support', HelpCircle, currentPage === 'support')}
         </nav>
       </div>

@@ -8,6 +8,8 @@ export interface CreateQuotationDTO {
   quotation_code?: string;
   customer_id: number;
   project_id?: number | null;
+  project_customer_id?: number | null;
+  allocation_id?: number | null;
   new_project_name?: string | null;
   project_type_id?: number | null;
   currency_id?: number | null;
@@ -86,7 +88,7 @@ export interface QuotationDisciplineDTO {
 }
 
 export class QuotationRepository {
-  static async getAll(filters: { customer_id?: number; project_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
+  static async getAll(filters: { customer_id?: number; project_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
     let sql = `
       SELECT 
         q.*,
@@ -94,6 +96,9 @@ export class QuotationRepository {
         c.customer_code,
         COALESCE(p.project_name, q.new_project_name, 'New Project (Pending)') AS project_name,
         p.project_code,
+        COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
+        pa.allocation_code,
+        pa.allocation_name,
         COALESCE(pt_q.type_name, pt_p.type_name) AS project_type_name,
         COALESCE(pt_q.type_code, pt_p.type_code) AS project_type_code,
         cur.currency_code,
@@ -103,6 +108,8 @@ export class QuotationRepository {
       FROM quotations q
       JOIN customers c ON q.customer_id = c.customer_id
       LEFT JOIN projects p ON q.project_id = p.project_id
+      LEFT JOIN project_customers pc ON q.project_customer_id = pc.id
+      LEFT JOIN project_allocations pa ON COALESCE(q.allocation_id, pc.allocation_id) = pa.id
       LEFT JOIN project_types pt_q ON q.project_type_id = pt_q.type_id
       LEFT JOIN project_types pt_p ON p.project_type_id = pt_p.type_id
       LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
@@ -119,6 +126,14 @@ export class QuotationRepository {
     if (filters.project_id) {
       sql += ` AND q.project_id = ?`;
       params.push(filters.project_id);
+    }
+    if (filters.project_customer_id) {
+      sql += ` AND q.project_customer_id = ?`;
+      params.push(filters.project_customer_id);
+    }
+    if (filters.allocation_id) {
+      sql += ` AND q.allocation_id = ?`;
+      params.push(filters.allocation_id);
     }
     if (filters.status) {
       sql += ` AND q.status = ?`;
@@ -163,6 +178,10 @@ export class QuotationRepository {
         COALESCE(p.project_name, q.new_project_name, 'New Project (Pending)') AS project_name,
         p.project_code,
         p.project_address,
+        COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
+        pa.allocation_code,
+        pa.allocation_name,
+        COALESCE(ac.category_name, pa.category_label) AS allocation_category_name,
         COALESCE(pt_q.type_name, pt_p.type_name) AS project_type_name,
         COALESCE(pt_q.type_code, pt_p.type_code) AS project_type_code,
         cur.currency_code,
@@ -190,6 +209,9 @@ export class QuotationRepository {
       FROM quotations q
       JOIN customers c ON q.customer_id = c.customer_id
       LEFT JOIN projects p ON q.project_id = p.project_id
+      LEFT JOIN project_customers pc ON q.project_customer_id = pc.id
+      LEFT JOIN project_allocations pa ON COALESCE(q.allocation_id, pc.allocation_id) = pa.id
+      LEFT JOIN allocation_categories ac ON pa.category_id = ac.id
       LEFT JOIN project_types pt_q ON q.project_type_id = pt_q.type_id
       LEFT JOIN project_types pt_p ON p.project_type_id = pt_p.type_id
       LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
@@ -223,9 +245,26 @@ export class QuotationRepository {
     const [materials]: any = await dbPool.query(`SELECT * FROM quotation_wbs_material WHERE quotation_id = ?`, [id]);
 
     for (let i = 0; i < disciplines.length; i++) {
-      disciplines[i].labours = labours.filter((l: any) => l.quotation_discipline_id === disciplines[i].id);
+      const discLabourRows = labours.filter((l: any) => l.quotation_discipline_id === disciplines[i].id);
+      disciplines[i].labours = discLabourRows.filter((l: any) => l.costing_category !== 'contractor');
       disciplines[i].materials = materials.filter((m: any) => m.quotation_discipline_id === disciplines[i].id);
-      disciplines[i].contractors = [];
+      disciplines[i].contractors = discLabourRows
+        .filter((l: any) => l.costing_category === 'contractor')
+        .map((c: any) => ({
+          id: c.id,
+          contractor_id: c.contractor_id || c.labour_id || null,
+          contractor_name: c.labour_name,
+          labour_type: c.labour_type || 'contractor',
+          contract_type: c.contract_type || 'quantity_rate',
+          work_description: c.remarks || c.labour_name,
+          quantity: Number(c.hours || 1),
+          unit: c.unit || 'Sq.Ft.',
+          rate: Number(c.rate || 0),
+          amount: Number(c.amount || 0),
+          milestone_terms: c.milestone_terms || null,
+          start_date: c.start_date || null,
+          end_date: c.end_date || null,
+        }));
       disciplines[i].equipment = [];
       disciplines[i].other_expenses = [];
 
@@ -396,17 +435,19 @@ export class QuotationRepository {
       const [result]: any = await connection.query(
         `
         INSERT INTO quotations (
-          quotation_code, customer_id, project_id, new_project_name, project_type_id,
+          quotation_code, customer_id, project_id, project_customer_id, allocation_id, new_project_name, project_type_id,
           currency_id, exchange_rate, quotation_date, validity_date, start_date, end_date,
           description, subtotal_amount, tax_id, tax_type, tax_percentage,
           cgst_amount, sgst_amount, igst_amount, tax_amount, discount_amount, discount_type, discount_percentage,
           total_amount, terms_conditions, status, planning_required, billing_frequency, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           code,
           data.customer_id,
           data.project_id || null,
+          data.project_customer_id || null,
+          data.allocation_id || null,
           data.new_project_name || null,
           data.project_type_id || null,
           currencyId,
@@ -554,9 +595,24 @@ export class QuotationRepository {
               const rate = Number(l.rate !== undefined ? l.rate : (l.rate_per_hour !== undefined ? l.rate_per_hour : 0));
               const amount = Number(l.amount !== undefined ? l.amount : (l.total_cost !== undefined ? l.total_cost : (hours * rate)));
               await connection.query(
-                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, labour_id, labour_name, labour_type, hours, rate, amount, start_date, end_date)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [quotationId, disciplineId, l.labour_id || null, labourName, labourType, hours, rate, amount, l.start_date || null, l.end_date || null]
+                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, costing_category, labour_id, labour_name, labour_type, worker_count, hours, estimated_days, unit, rate, amount, remarks, start_date, end_date)
+                 VALUES (?, ?, 'labour', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [quotationId, disciplineId, l.labour_id || null, labourName, labourType, Number(l.worker_count || l.crew_size || 1), hours, l.estimated_days || null, l.unit || 'Days', rate, amount, l.remarks || null, l.start_date || null, l.end_date || null]
+              );
+            }
+          }
+
+          if ((disc as any).contractors && (disc as any).contractors.length > 0) {
+            for (const c of (disc as any).contractors) {
+              const contractorName = c.contractor_name || c.labour_name || 'Contractor Package';
+              const qty = Number(c.quantity !== undefined ? c.quantity : (c.hours !== undefined ? c.hours : 1));
+              const rate = Number(c.rate !== undefined ? c.rate : 0);
+              const contractType = c.contract_type || 'quantity_rate';
+              const amount = Number(c.amount !== undefined ? c.amount : (contractType === 'fixed' ? rate : qty * rate));
+              await connection.query(
+                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, costing_category, labour_id, contractor_id, labour_name, labour_type, contract_type, worker_count, hours, unit, rate, amount, remarks, milestone_terms, start_date, end_date)
+                 VALUES (?, ?, 'contractor', ?, ?, ?, 'contractor', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [quotationId, disciplineId, c.contractor_id || c.labour_id || null, c.contractor_id || c.labour_id || null, contractorName, contractType, qty, c.unit || 'Sq.Ft.', rate, amount, c.work_description || c.scope_of_work || c.remarks || null, c.milestone_terms || null, c.start_date || null, c.end_date || null]
               );
             }
           }
@@ -597,8 +653,8 @@ export class QuotationRepository {
         matModSub > 0 ? 'materials' : 'discipline'
       );
 
-      const resolvedFormatId = (qType === 'labour' || qType === 'materials') ? null : (data.format_template_id || null);
-      const resolvedDiscTplId = (qType === 'labour' || qType === 'materials') ? null : (data.discipline_item_template_id || null);
+      const resolvedFormatId = data.format_template_id ? Number(data.format_template_id) : null;
+      const resolvedDiscTplId = (qType === 'materials') ? null : (data.discipline_item_template_id ? Number(data.discipline_item_template_id) : null);
 
       let templateSnapshot: string | null = null;
       if (resolvedFormatId) {
@@ -609,8 +665,8 @@ export class QuotationRepository {
       }
 
       await connection.query(
-        `UPDATE quotations SET quotation_type = ?, template_id = ?, format_template_id = ?, discipline_item_template_id = ?, template_snapshot = COALESCE(?, template_snapshot) WHERE quotation_id = ?`,
-        [qType, (data as any).template_id || null, resolvedFormatId, resolvedDiscTplId, templateSnapshot, quotationId]
+        `UPDATE quotations SET quotation_type = ?, labour_sub_mode = ?, template_id = ?, format_template_id = ?, discipline_item_template_id = ?, template_snapshot = COALESCE(?, template_snapshot) WHERE quotation_id = ?`,
+        [qType, (data as any).labour_sub_mode || null, (data as any).template_id || null, resolvedFormatId, resolvedDiscTplId, templateSnapshot, quotationId]
       );
 
       // Insert modules
@@ -668,14 +724,27 @@ export class QuotationRepository {
         }
       }
 
+      if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs) && (data as any).payment_slabs.length > 0) {
+        PaymentTermService.validateAndCalculateSlabs(
+          (data as any).payment_slabs,
+          Number(data.total_amount || 0),
+          Number(data.subtotal_amount || 0),
+          Number(data.discount_amount || 0),
+          Number(data.tax_amount || 0)
+        );
+      }
+
       await connection.commit();
 
       if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs)) {
-        try {
-          await PaymentTermService.saveQuotationSlabs(quotationId, (data as any).payment_slabs, Number(data.total_amount || 0));
-        } catch (slabErr) {
-          console.error('Failed to save quotation payment slabs:', slabErr);
-        }
+        await PaymentTermService.saveQuotationSlabs(
+          quotationId,
+          (data as any).payment_slabs,
+          Number(data.total_amount || 0),
+          Number(data.subtotal_amount || 0),
+          Number(data.discount_amount || 0),
+          Number(data.tax_amount || 0)
+        );
       }
 
       await AuditService.log({
@@ -710,6 +779,8 @@ export class QuotationRepository {
         UPDATE quotations SET
           customer_id = COALESCE(?, customer_id),
           project_id = ?,
+          project_customer_id = COALESCE(?, project_customer_id),
+          allocation_id = COALESCE(?, allocation_id),
           new_project_name = ?,
           project_type_id = COALESCE(?, project_type_id),
           currency_id = COALESCE(?, currency_id),
@@ -743,6 +814,8 @@ export class QuotationRepository {
         [
           data.customer_id,
           data.project_id !== undefined ? data.project_id : null,
+          data.project_customer_id !== undefined ? data.project_customer_id : null,
+          data.allocation_id !== undefined ? data.allocation_id : null,
           data.new_project_name !== undefined ? data.new_project_name : null,
           data.project_type_id,
           data.currency_id,
@@ -774,6 +847,10 @@ export class QuotationRepository {
           id,
         ]
       );
+
+      if ((data as any).labour_sub_mode !== undefined) {
+        await connection.query(`UPDATE quotations SET labour_sub_mode = ? WHERE quotation_id = ?`, [(data as any).labour_sub_mode || null, id]);
+      }
 
       if ((data as any).format_template_id) {
         const [tplRows]: any = await connection.query(`SELECT * FROM quotation_format_templates WHERE id = ?`, [(data as any).format_template_id]);
@@ -913,9 +990,24 @@ export class QuotationRepository {
               const rate = Number(l.rate !== undefined ? l.rate : (l.rate_per_hour !== undefined ? l.rate_per_hour : 0));
               const amount = Number(l.amount !== undefined ? l.amount : (l.total_cost !== undefined ? l.total_cost : (hours * rate)));
               await connection.query(
-                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, labour_id, labour_name, labour_type, hours, rate, amount, start_date, end_date)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [id, disciplineId, l.labour_id || null, labourName, labourType, hours, rate, amount, l.start_date || null, l.end_date || null]
+                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, costing_category, labour_id, labour_name, labour_type, worker_count, hours, estimated_days, unit, rate, amount, remarks, start_date, end_date)
+                 VALUES (?, ?, 'labour', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [id, disciplineId, l.labour_id || null, labourName, labourType, Number(l.worker_count || l.crew_size || 1), hours, l.estimated_days || null, l.unit || 'Days', rate, amount, l.remarks || null, l.start_date || null, l.end_date || null]
+              );
+            }
+          }
+
+          if ((disc as any).contractors && (disc as any).contractors.length > 0) {
+            for (const c of (disc as any).contractors) {
+              const contractorName = c.contractor_name || c.labour_name || 'Contractor Package';
+              const qty = Number(c.quantity !== undefined ? c.quantity : (c.hours !== undefined ? c.hours : 1));
+              const rate = Number(c.rate !== undefined ? c.rate : 0);
+              const contractType = c.contract_type || 'quantity_rate';
+              const amount = Number(c.amount !== undefined ? c.amount : (contractType === 'fixed' ? rate : qty * rate));
+              await connection.query(
+                `INSERT INTO quotation_wbs_labour (quotation_id, quotation_discipline_id, costing_category, labour_id, contractor_id, labour_name, labour_type, contract_type, worker_count, hours, unit, rate, amount, remarks, milestone_terms, start_date, end_date)
+                 VALUES (?, ?, 'contractor', ?, ?, ?, 'contractor', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [id, disciplineId, c.contractor_id || c.labour_id || null, c.contractor_id || c.labour_id || null, contractorName, contractType, qty, c.unit || 'Sq.Ft.', rate, amount, c.work_description || c.scope_of_work || c.remarks || null, c.milestone_terms || null, c.start_date || null, c.end_date || null]
               );
             }
           }
@@ -974,11 +1066,14 @@ export class QuotationRepository {
       }
 
       if ((data as any).payment_slabs && Array.isArray((data as any).payment_slabs)) {
-        try {
-          await PaymentTermService.saveQuotationSlabs(id, (data as any).payment_slabs, Number(data.total_amount || 0));
-        } catch (slabErr) {
-          console.error('Failed to save quotation payment slabs:', slabErr);
-        }
+        await PaymentTermService.saveQuotationSlabs(
+          id,
+          (data as any).payment_slabs,
+          Number(data.total_amount || 0),
+          Number(data.subtotal_amount || 0),
+          Number(data.discount_amount || 0),
+          Number(data.tax_amount || 0)
+        );
       }
 
       await connection.commit();
@@ -1023,17 +1118,76 @@ export class QuotationRepository {
         [status, approvedBy || null, approvedAt, rejectionReason || null, id]
       );
 
-      // On approval: Automatically create full Planning record
+      // On approval: Sync Multi-Customer Agreement if multiple_customers OR create Planning for Single-Customer
       if (status === 'approved') {
-        await connection.commit();
-        const { PlanningRepository } = await import('./planning.repository');
-        await PlanningRepository.createFromQuotation(id, approvedBy, ipAddress);
+        const [qDetailRows]: any = await connection.query(
+          `SELECT q.*, p.customer_management_type
+           FROM quotations q
+           LEFT JOIN projects p ON q.project_id = p.project_id
+           WHERE q.quotation_id = ?`,
+          [id]
+        );
+        const qRow = qDetailRows[0];
+
+        if (qRow && qRow.customer_management_type === 'multiple_customers' && qRow.project_customer_id) {
+          // Multi-Customer mode: Lock this quotation into the specific customer agreement + sync slabs without altering shared project WBS
+          await connection.query(
+            `UPDATE project_customers SET
+               quotation_id = ?,
+               currency_id = COALESCE(?, currency_id),
+               tax_id = COALESCE(?, tax_id),
+               tax_percentage = ?,
+               base_amount = ?,
+               discount_amount = ?,
+               tax_amount = ?,
+               agreement_value = ?,
+               status = CASE WHEN status IN ('reserved','booked','agreement_pending') THEN 'active' ELSE status END
+             WHERE id = ? AND is_deleted = 0`,
+            [
+              id,
+              qRow.currency_id || null,
+              qRow.tax_id || null,
+              Number(qRow.tax_percentage || 0),
+              Number(qRow.subtotal_amount || 0),
+              Number(qRow.discount_amount || 0),
+              Number(qRow.tax_amount || 0),
+              Number(qRow.total_amount || 0),
+              qRow.project_customer_id,
+            ]
+          );
+
+          await connection.query(
+            `UPDATE payment_slabs SET
+               project_id = ?,
+               customer_id = ?,
+               project_customer_id = ?,
+               allocation_id = ?
+             WHERE quotation_id = ? AND is_deleted = 0`,
+            [qRow.project_id, qRow.customer_id, qRow.project_customer_id, qRow.allocation_id || null, id]
+          );
+
+          if (qRow.allocation_id) {
+            await connection.query(
+              `UPDATE project_allocations SET status = 'allocated', updated_by = ? WHERE id = ?`,
+              [approvedBy || null, qRow.allocation_id]
+            );
+          }
+
+          const { ProjectAllocationService } = await import('../services/projectAllocation.service');
+          await ProjectAllocationService.syncProjectConsolidatedValue(connection, qRow.project_id);
+
+          await connection.commit();
+        } else {
+          await connection.commit();
+          const { PlanningRepository } = await import('./planning.repository');
+          await PlanningRepository.createFromQuotation(id, approvedBy, ipAddress);
+        }
 
         await AuditService.log({
           user_id: approvedBy,
           action: `QUOTATION_STATUS_${status.toUpperCase()}`,
           module: 'quotations',
-          description: `Changed status of quotation ID ${id} to ${status} and created planning workspace`,
+          description: `Changed status of quotation ID ${id} to ${status}`,
           record_id: id,
           ip_address: ipAddress,
         });

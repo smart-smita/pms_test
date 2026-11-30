@@ -2,33 +2,40 @@ import { Request, Response } from 'express';
 import { ProjectService } from '../services/project.service';
 import { createProjectSchema, updateProjectSchema, updateProjectStatusSchema } from '../validators/project.validator';
 import { sendSuccess, sendError } from '../utils/apiResponse';
+import { isAccountsRole, isAdminOrSuper, isCustomerPortalUser } from '../middleware/projectAccess.middleware';
 
 export class ProjectController {
   private projectService = new ProjectService();
+
+  private resolveScope(user: any) {
+    let managerId: number | undefined = undefined;
+    let employeeId: number | undefined = undefined;
+    let customerPortalId: number | undefined = undefined;
+    const userId = user?.employee_id || user?.userId || user?.id;
+    const roleName = user?.role_name || '';
+    const roleId = user?.role_id;
+
+    if (isAdminOrSuper(user) || isAccountsRole(user)) {
+      return { managerId, employeeId, customerPortalId };
+    }
+    if (isCustomerPortalUser(user)) {
+      customerPortalId = Number(user?.customer_id || 0);
+      return { managerId, employeeId, customerPortalId };
+    }
+    const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+    if (isMgr) managerId = userId;
+    else employeeId = userId;
+    return { managerId, employeeId, customerPortalId };
+  }
 
   getAll = async (req: Request, res: Response) => {
     try {
       const { status, search } = req.query;
       const user = (req as any).user;
-      let managerId = undefined;
-      let employeeId = undefined;
-      const userId = user?.employee_id || user?.userId || user?.id;
-      
-      const roleName = user?.role_name || '';
-      const roleId = user?.role_id;
-      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
-      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
-      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
-
-      if (!isAdm) {
-        if (isMgr) managerId = userId;
-        else if (isEmp) employeeId = userId;
-        else employeeId = userId;
-      }
+      const { managerId, employeeId, customerPortalId } = this.resolveScope(user);
 
       const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
-      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId, moduleType);
+      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId, moduleType, customerPortalId);
       return sendSuccess(res, 'Projects retrieved successfully', projects);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to fetch projects', [], 500);
@@ -39,25 +46,10 @@ export class ProjectController {
     try {
       const id = parseInt(req.params.id, 10);
       const user = (req as any).user;
-      let managerId = undefined;
-      let employeeId = undefined;
-      const userId = user?.employee_id || user?.userId || user?.id;
-      
-      const roleName = user?.role_name || '';
-      const roleId = user?.role_id;
-      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
-      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
-      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
-
-      if (!isAdm) {
-        if (isMgr) managerId = userId;
-        else if (isEmp) employeeId = userId;
-        else employeeId = userId;
-      }
+      const { managerId, employeeId, customerPortalId } = this.resolveScope(user);
 
       const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
-      const project = await this.projectService.getProjectById(id, managerId, employeeId, moduleType);
+      const project = await this.projectService.getProjectById(id, managerId, employeeId, moduleType, customerPortalId);
       return sendSuccess(res, 'Project retrieved successfully', project);
     } catch (error: any) {
       const statusCode = error.statusCode || (error.message?.includes('forbidden') ? 403 : 404);
@@ -128,25 +120,10 @@ export class ProjectController {
     try {
       const id = parseInt(req.params.id, 10);
       const user = (req as any).user;
-      let managerId = undefined;
-      let employeeId = undefined;
-      const userId = user?.employee_id || user?.userId || user?.id;
-      
-      const roleName = user?.role_name || '';
-      const roleId = user?.role_id;
-      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper;
-      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
-      const isEmp = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
-
-      if (!isAdm) {
-        if (isMgr) managerId = userId;
-        else if (isEmp) employeeId = userId;
-        else employeeId = userId;
-      }
+      const { managerId, employeeId, customerPortalId } = this.resolveScope(user);
 
       const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
-      const details = await this.projectService.getProject360Details(id, managerId, employeeId, moduleType);
+      const details = await this.projectService.getProject360Details(id, managerId, employeeId, moduleType, customerPortalId);
       return sendSuccess(res, 'Project 360 details retrieved successfully', details);
     } catch (error: any) {
       const statusCode = error.statusCode || (error.message?.includes('forbidden') ? 403 : 404);

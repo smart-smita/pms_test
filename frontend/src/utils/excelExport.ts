@@ -8,6 +8,7 @@ export interface ExcelExportColumn {
 export interface ExcelExportOptions {
   filename: string;
   sheetName?: string;
+  currencySymbol?: string;
   columns: ExcelExportColumn[];
   data: any[];
 }
@@ -15,12 +16,16 @@ export interface ExcelExportOptions {
 export function exportToExcel({
   filename,
   sheetName = 'Sheet1',
+  currencySymbol = '',
   columns,
   data,
 }: ExcelExportOptions) {
   if (!data || data.length === 0) return;
 
   const validColumns = columns.filter((c) => c.key || c.accessor);
+  const currencyFormat = currencySymbol
+    ? `${escapeXml(currencySymbol)} #,##0.00`
+    : '#,##0.00';
   
   // Format as Excel XML Spreadsheet 2003 which opens seamlessly in Excel & Numbers without third-party dependencies
   let xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -45,7 +50,7 @@ export function exportToExcel({
   </Style>
   <Style ss:ID="Currency">
    <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
-   <NumberFormat ss:Format="₹#,##0.00"/>
+   <NumberFormat ss:Format="${currencyFormat}"/>
   </Style>
   <Style ss:ID="Number">
    <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>

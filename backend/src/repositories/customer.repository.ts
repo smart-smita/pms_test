@@ -34,6 +34,10 @@ export interface CustomerRow {
   currency_id?: number | null;
   status: 'active' | 'inactive';
   project_count?: number;
+  portal_enabled?: boolean;
+  portal_login_identifier?: string | null;
+  portal_status?: 'active' | 'inactive' | null;
+  portal_last_login_at?: string | null;
   created_by: number | null;
   created_by_name?: string | null;
   updated_by: number | null;
@@ -52,12 +56,22 @@ export class CustomerRepository {
         cm.community_name,
         n.nationality_name,
         e.name AS created_by_name,
-        (SELECT COUNT(*) FROM projects p WHERE p.customer_id = c.customer_id AND (p.is_deleted = 0 OR p.is_deleted IS NULL)) AS project_count
+        cpa.login_identifier AS portal_login_identifier,
+        cpa.status AS portal_status,
+        cpa.last_login_at AS portal_last_login_at,
+        CASE WHEN cpa.id IS NOT NULL AND cpa.is_deleted = 0 THEN 1 ELSE 0 END AS portal_enabled,
+        (SELECT COUNT(DISTINCT p.project_id)
+         FROM projects p
+         LEFT JOIN project_customers pc ON pc.project_id = p.project_id AND pc.is_deleted = 0
+         WHERE (p.customer_id = c.customer_id OR pc.customer_id = c.customer_id)
+           AND (p.is_deleted = 0 OR p.is_deleted IS NULL)
+        ) AS project_count
       FROM customers c
       LEFT JOIN countries   co ON c.country_id     = co.country_id
       LEFT JOIN communities cm ON c.community_id   = cm.community_id
       LEFT JOIN nationalities n ON c.nationality_id = n.nationality_id
       LEFT JOIN employees   e  ON c.created_by     = e.employee_id
+      LEFT JOIN customer_portal_accounts cpa ON c.customer_id = cpa.customer_id AND cpa.is_deleted = 0
       WHERE 1=1
     `;
     const params: any[] = [];
@@ -86,12 +100,17 @@ export class CustomerRepository {
         co.flag_emoji,
         cm.community_name,
         n.nationality_name,
-        e.name AS created_by_name
+        e.name AS created_by_name,
+        cpa.login_identifier AS portal_login_identifier,
+        cpa.status AS portal_status,
+        cpa.last_login_at AS portal_last_login_at,
+        CASE WHEN cpa.id IS NOT NULL AND cpa.is_deleted = 0 THEN 1 ELSE 0 END AS portal_enabled
       FROM customers c
       LEFT JOIN countries    co ON c.country_id     = co.country_id
       LEFT JOIN communities  cm ON c.community_id   = cm.community_id
       LEFT JOIN nationalities n ON c.nationality_id = n.nationality_id
       LEFT JOIN employees    e  ON c.created_by     = e.employee_id
+      LEFT JOIN customer_portal_accounts cpa ON c.customer_id = cpa.customer_id AND cpa.is_deleted = 0
       WHERE c.customer_id = ?
     `, [id]);
     return (rows[0] as CustomerRow) || null;
@@ -222,11 +241,14 @@ export class CustomerRepository {
     return result.affectedRows > 0;
   }
 
-  /** Check if customer has linked projects (prevent delete) */
+  /** Check if customer has linked projects or allotments (prevent delete) */
   async getProjectCount(customerId: number): Promise<number> {
     const [rows] = await dbPool.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS cnt FROM projects WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
-      [customerId]
+      `SELECT (
+        (SELECT COUNT(*) FROM projects WHERE customer_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)) +
+        (SELECT COUNT(*) FROM project_customers WHERE customer_id = ? AND is_deleted = 0)
+      ) AS cnt`,
+      [customerId, customerId]
     );
     return Number((rows[0] as any).cnt || 0);
   }

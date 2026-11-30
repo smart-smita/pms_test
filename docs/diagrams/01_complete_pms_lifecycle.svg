@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" width="100%" height="100%" style="background:#0f172a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+  <defs>
+    <linearGradient id="cardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="greenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.4"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <text x="500" y="35" fill="#f8fafc" font-size="20" font-weight="700" text-anchor="middle" letter-spacing="1">PMS COMPLETE PROJECT LIFECYCLE</text>
+  <text x="500" y="58" fill="#94a3b8" font-size="12" text-anchor="middle">End-to-End Execution Flow Engineered by Unitglo Solutions Pvt. Ltd.</text>
+
+  <!-- Stage 1 -->
+  <g filter="url(#dropShadow)">
+    <rect x="30" y="80" width="160" height="180" rx="10" fill="url(#cardGrad)" stroke="#0284c7" stroke-width="2"/>
+    <rect x="30" y="80" width="160" height="35" rx="10" fill="url(#accentGrad)"/>
+    <text x="110" y="103" fill="#ffffff" font-size="12" font-weight="bold" text-anchor="middle">1. ESTIMATE</text>
+    <text x="110" y="135" fill="#e2e8f0" font-size="11" text-anchor="middle">• Site Survey &amp; GPS</text>
+    <text x="110" y="160" fill="#e2e8f0" font-size="11" text-anchor="middle">• Multi-Tier BOQ</text>
+    <text x="110" y="185" fill="#e2e8f0" font-size="11" text-anchor="middle">• Disc / Lab / Mat Quotes</text>
+    <text x="110" y="210" fill="#e2e8f0" font-size="11" text-anchor="middle">• Wave / Modern PDFs</text>
+    <text x="110" y="240" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">Quote Approval</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="195" y1="170" x2="225" y2="170" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2 -->
+  <g filter="url(#dropShadow)">
+    <rect x="230" y="80" width="160" height="180" rx="10" fill="url(#cardGrad)" stroke="#7c3aed" stroke-width="2"/>
+    <rect x="230" y="80" width="160" height="35" rx="10" fill="url(#purpleGrad)"/>
+    <text x="310" y="103" fill="#ffffff" font-size="12" font-weight="bold" text-anchor="middle">2. PLAN &amp; BUDGET</text>
+    <text x="310" y="135" fill="#e2e8f0" font-size="11" text-anchor="middle">• Planning Workspace</text>
+    <text x="310" y="160" fill="#e2e8f0" font-size="11" text-anchor="middle">• 3-Way Costing Parity</text>
+    <text x="310" y="185" fill="#e2e8f0" font-size="11" text-anchor="middle">• Working Days Calc</text>
+    <text x="310" y="210" fill="#e2e8f0" font-size="11" text-anchor="middle">• FS/SS Dependencies</text>
+    <text x="310" y="240" fill="#c084fc" font-size="11" font-weight="bold" text-anchor="middle">Baseline Locked</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="395" y1="170" x2="425" y2="170" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 3 -->
+  <g filter="url(#dropShadow)">
+    <rect x="430" y="80" width="160" height="180" rx="10" fill="url(#cardGrad)" stroke="#059669" stroke-width="2"/>
+    <rect x="430" y="80" width="160" height="35" rx="10" fill="url(#greenGrad)"/>
+    <text x="510" y="103" fill="#ffffff" font-size="12" font-weight="bold" text-anchor="middle">3. LAUNCH SITE</text>
+    <text x="510" y="135" fill="#e2e8f0" font-size="11" text-anchor="middle">• Project 360° Hub</text>
+    <text x="510" y="160" fill="#e2e8f0" font-size="11" text-anchor="middle">• Haversine Geofence</text>
+    <text x="510" y="185" fill="#e2e8f0" font-size="11" text-anchor="middle">• WBS Tree &amp; Tasks</text>
+    <text x="510" y="210" fill="#e2e8f0" font-size="11" text-anchor="middle">• Team Allocation</text>
+    <text x="510" y="240" fill="#34d399" font-size="11" font-weight="bold" text-anchor="middle">Site Live</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="595" y1="170" x2="625" y2="170" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 4 -->
+  <g filter="url(#dropShadow)">
+    <rect x="630" y="80" width="160" height="180" rx="10" fill="url(#cardGrad)" stroke="#eab308" stroke-width="2"/>
+    <rect x="630" y="80" width="160" height="35" rx="10" fill="#ca8a04"/>
+    <text x="710" y="103" fill="#ffffff" font-size="12" font-weight="bold" text-anchor="middle">4. SITE EXECUTION</text>
+    <text x="710" y="130" fill="#e2e8f0" font-size="11" text-anchor="middle">• Mobile GPS Punch</text>
+    <text x="710" y="150" fill="#e2e8f0" font-size="11" text-anchor="middle">• Daily Gang Logs</text>
+    <text x="710" y="170" fill="#e2e8f0" font-size="11" text-anchor="middle">• Append-Only Stock</text>
+    <text x="710" y="190" fill="#e2e8f0" font-size="11" text-anchor="middle">• Task Material Issues</text>
+    <text x="710" y="210" fill="#e2e8f0" font-size="11" text-anchor="middle">• Photo Site Surveys</text>
+    <text x="710" y="240" fill="#fde047" font-size="11" font-weight="bold" text-anchor="middle">Proof Certified</text>
+  </g>
+
+  <!-- Arrow 4 -> 5 -->
+  <line x1="795" y1="170" x2="825" y2="170" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 5 -->
+  <g filter="url(#dropShadow)">
+    <rect x="830" y="80" width="145" height="180" rx="10" fill="url(#cardGrad)" stroke="#059669" stroke-width="2"/>
+    <rect x="830" y="80" width="145" height="35" rx="10" fill="url(#greenGrad)"/>
+    <text x="902" y="103" fill="#ffffff" font-size="12" font-weight="bold" text-anchor="middle">5. BILL &amp; AUDIT</text>
+    <text x="902" y="135" fill="#e2e8f0" font-size="11" text-anchor="middle">• Discipline Demands</text>
+    <text x="902" y="160" fill="#e2e8f0" font-size="11" text-anchor="middle">• Progressive RA Bills</text>
+    <text x="902" y="185" fill="#e2e8f0" font-size="11" text-anchor="middle">• Slabs Reconciliation</text>
+    <text x="902" y="210" fill="#e2e8f0" font-size="11" text-anchor="middle">• Real-Time P&amp;L</text>
+    <text x="902" y="240" fill="#34d399" font-size="11" font-weight="bold" text-anchor="middle">Cash Realized</text>
+  </g>
+
+  <!-- Bottom Governance Banner -->
+  <rect x="30" y="285" width="945" height="65" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+  <text x="500" y="310" fill="#38bdf8" font-size="12" font-weight="bold" text-anchor="middle">ENTERPRISE GOVERNANCE ENGINE: IMMUTABLE AUDIT LOGS • ZERO NEGATIVE STOCK • 3-WAY COSTING PARITY</text>
+  <text x="500" y="332" fill="#94a3b8" font-size="11" text-anchor="middle">Every single action (punch, indent, PO approval, GRN post, task completion, invoice dispatch) is cryptographically tracked with user ID &amp; timestamp.</text>
+</svg>

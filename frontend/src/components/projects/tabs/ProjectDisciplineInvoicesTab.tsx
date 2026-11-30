@@ -6,6 +6,7 @@ import {
   Camera, Mail, Send
 } from 'lucide-react';
 import { apiRequest } from '../../../services/api';
+import { downloadWithAuth } from '../../../utils/authenticatedDownload';
 import { showSuccess, showError, showWarning } from '../../../utils/toast';
 import { Badge } from '../../common/Badge';
 import { Button } from '../../common/Button';
@@ -13,6 +14,8 @@ import { Modal } from '../../common/Modal';
 import { DemandReceiptModal } from '../../demands/DemandReceiptModal';
 import { DemandSurveyModal } from '../../demands/DemandSurveyModal';
 import { DemandEmailModal } from '../../demands/DemandEmailModal';
+import { InvoiceLivePreviewModal } from '../../invoices/InvoiceLivePreviewModal';
+import { ReceiptLivePreviewModal } from '../../receipts/ReceiptLivePreviewModal';
 
 interface PaymentSlab {
   id: number;
@@ -108,6 +111,8 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [receiptTargetInvoice, setReceiptTargetInvoice] = useState<Invoice | null>(null);
+  const [previewInvoiceId, setPreviewInvoiceId] = useState<number | null>(null);
+  const [previewReceiptId, setPreviewReceiptId] = useState<number | null>(null);
 
   // Demand Modals state
   const [isReceiptDemandModalOpen, setIsReceiptDemandModalOpen] = useState(false);
@@ -127,9 +132,9 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
   const [isSubmittingReceipt, setIsSubmittingReceipt] = useState(false);
 
   // Active currency resolution
-  const currencySymbol = projectInfo?.currency_symbol || 
-    (projectInfo?.currency_code ? projectInfo.currency_code : null) || 
-    (invoices[0]?.currency_symbol || invoices[0]?.currency_code) || 
+  const currencySymbol = projectInfo?.currency_symbol ||
+    (projectInfo?.currency_code ? projectInfo.currency_code : null) ||
+    (invoices[0]?.currency_symbol || invoices[0]?.currency_code) ||
     'AED';
   const currencyCode = projectInfo?.currency_code || invoices[0]?.currency_code || 'AED';
 
@@ -246,7 +251,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
       if (res.success && res.data) {
         setSelectedInvoice(res.data);
       }
-    } catch (_err) {}
+    } catch (_err) { }
   };
 
   // Export consolidated ledger to CSV
@@ -358,10 +363,14 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
 
     setIsSubmittingReceipt(true);
     try {
+      const targetCustomerId = receiptTargetInvoice?.customer_id || projectInfo?.customer_id;
       const res = await apiRequest('/receipts', {
         method: 'POST',
         body: JSON.stringify({
           project_id: projectId,
+          customer_id: targetCustomerId,
+          project_customer_id: (receiptTargetInvoice as any)?.project_customer_id || undefined,
+          allocation_id: (receiptTargetInvoice as any)?.allocation_id || undefined,
           invoice_id: receiptTargetInvoice?.invoice_id,
           slab_id: receiptTargetInvoice?.slab_id,
           allocation_method: receiptTargetInvoice ? 'direct_invoice' : 'fifo',
@@ -394,7 +403,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%', minWidth: 0, paddingBottom: '2.5rem' }}>
-      
+
       {/* ── TOP HEADER & ACTIONS BAR ── */}
       <div
         className="glass-card"
@@ -457,10 +466,9 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <a
-            href={`/api/v1/invoices/projects/${projectId}/statement-pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => downloadWithAuth(`/invoices/projects/${projectId}/statement-pdf`, { filename: `Statement-${projectId}.pdf` })}
             title="Download Consolidated Statement of Account (PDF)"
             style={{
               display: 'inline-flex',
@@ -473,14 +481,13 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
               color: '#4f46e5',
               fontSize: '0.82rem',
               fontWeight: 700,
-              textDecoration: 'none',
               cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}
           >
             <Download size={14} />
             <span>Statement (PDF)</span>
-          </a>
+          </button>
 
           <button
             type="button"
@@ -570,7 +577,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
             }}
           >
             <Camera size={14} />
-            <span>Demand with Survey (Option 2)</span>
+            <span>+ Generate Discipline Demand (With / Without Survey)</span>
           </button>
 
           <button
@@ -695,10 +702,9 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <a
-            href={`/api/v1/invoices/projects/${projectId}/statement-pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => downloadWithAuth(`/invoices/projects/${projectId}/statement-pdf`, { filename: `Statement-${projectId}.pdf` })}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -710,14 +716,13 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
               color: '#ffffff',
               fontSize: '0.78rem',
               fontWeight: 700,
-              textDecoration: 'none',
               cursor: 'pointer',
               boxShadow: '0 2px 6px rgba(79, 70, 229, 0.25)',
             }}
           >
             <Download size={13} />
             <span>Statement of Account (PDF)</span>
-          </a>
+          </button>
 
           <button
             type="button"
@@ -971,14 +976,14 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                             textTransform: 'capitalize',
                             background:
                               isPaid ? 'rgba(16, 185, 129, 0.12)' :
-                              inv.status === 'partially_paid' ? 'rgba(245, 158, 11, 0.12)' :
-                              inv.status === 'cancelled' ? 'rgba(239, 68, 68, 0.12)' :
-                              'rgba(79, 70, 229, 0.12)',
+                                inv.status === 'partially_paid' ? 'rgba(245, 158, 11, 0.12)' :
+                                  inv.status === 'cancelled' ? 'rgba(239, 68, 68, 0.12)' :
+                                    'rgba(79, 70, 229, 0.12)',
                             color:
                               isPaid ? '#10b981' :
-                              inv.status === 'partially_paid' ? '#f59e0b' :
-                              inv.status === 'cancelled' ? '#ef4444' :
-                              '#4f46e5',
+                                inv.status === 'partially_paid' ? '#f59e0b' :
+                                  inv.status === 'cancelled' ? '#ef4444' :
+                                    '#4f46e5',
                           }}
                         >
                           {isPaid ? 'Paid' : (inv.status || 'Approved')}
@@ -1009,10 +1014,30 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                             <Eye size={13} /> Details
                           </button>
 
-                          <a
-                            href={`/api/v1/invoices/${inv.invoice_id}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => setPreviewInvoiceId(inv.invoice_id)}
+                            title="View Country-Wise Invoice Layout & Template Switcher"
+                            style={{
+                              padding: '0.35rem 0.5rem',
+                              borderRadius: '6px',
+                              border: '1px solid rgba(99, 102, 241, 0.4)',
+                              background: 'rgba(99, 102, 241, 0.08)',
+                              color: '#6366f1',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.25rem',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Sparkles size={13} /> Layout
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => downloadWithAuth(`/invoices/${inv.invoice_id}/pdf`, { filename: `Invoice-${inv.invoice_number || inv.invoice_id}.pdf` })}
                             title="Download Invoice PDF"
                             style={{
                               padding: '0.35rem 0.5rem',
@@ -1020,7 +1045,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                               border: '1px solid var(--border-color)',
                               background: 'var(--bg-card)',
                               color: '#3b82f6',
-                              textDecoration: 'none',
+                              cursor: 'pointer',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '0.25rem',
@@ -1029,7 +1054,7 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                             }}
                           >
                             <Download size={13} /> PDF
-                          </a>
+                          </button>
 
                           {!isPaid && (
                             <button
@@ -1158,255 +1183,47 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                       </span>
                     </td>
                     <td style={{ padding: '0.75rem 0.85rem', textAlign: 'center' }}>
-                      <a
-                        href={`/api/v1/invoices/receipt-vouchers/${rcp.receipt_id}/pdf`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          padding: '0.3rem 0.5rem',
-                          borderRadius: '6px',
-                          border: '1px solid var(--border-color)',
-                          background: 'var(--bg-card)',
-                          color: '#3b82f6',
-                          textDecoration: 'none',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.2rem',
-                          fontSize: '0.72rem',
-                          fontWeight: 600,
-                        }}
-                      >
-                        <Download size={12} /> Voucher
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* ── 4. DISCIPLINE DEMANDS & CERTIFIED SITE SURVEY REPORTS ── */}
-      <div className="glass-card" style={{ padding: '1.25rem 1.5rem', borderRadius: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-          <div>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <FileSpreadsheet size={18} color="#2563eb" />
-              Discipline Demands & Certified Site Survey Reports ({demands.length} Demands)
-            </h3>
-            <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
-              Option 1: Payment Demand Note with Unit Breakdown (Paid, Now Pay, Pending). Option 2: Completed Work with Photographic Survey Reports.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setIsReceiptDemandModalOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.8rem',
-                borderRadius: '6px',
-                border: '1px solid #2563eb',
-                background: 'rgba(37, 99, 235, 0.08)',
-                color: '#2563eb',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <Plus size={13} />
-              <span>+ Generate Demand Receipt (Option 1)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsSurveyDemandModalOpen(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.8rem',
-                borderRadius: '6px',
-                border: 'none',
-                background: '#4f46e5',
-                color: '#ffffff',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              <Camera size={13} />
-              <span>+ Demand with Site Survey (Option 2)</span>
-            </button>
-          </div>
-        </div>
-
-        {demands.length === 0 ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-            <FileSpreadsheet size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.4 }} />
-            <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>No Demands Created Yet for this Project</div>
-            <p style={{ fontSize: '0.75rem', margin: '0.25rem 0 0.85rem' }}>
-              Create an installment Demand Receipt Note (Option 1) or record completed work with photographic survey report (Option 2).
-            </p>
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Demand #</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Type</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Unit / Scope Details</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Grand Total</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Paid</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#2563eb' }}>Now Pay (Due)</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right', color: '#b91c1c' }}>Pending</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'center' }}>Status</th>
-                  <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {demands.map((d) => (
-                  <tr key={d.demand_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '0.6rem 0.75rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      {d.demand_number}
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 400 }}>
-                        {d.created_at ? new Date(d.created_at).toLocaleDateString('en-IN') : ''}
-                      </div>
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem' }}>
-                      {d.demand_type === 'receipt_demand' ? (
-                        <span style={{ fontSize: '0.72rem', background: '#eff6ff', color: '#2563eb', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                          <FileText size={11} /> Note (Opt 1)
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '0.72rem', background: 'rgba(79, 70, 229, 0.1)', color: '#4f46e5', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                          <Camera size={11} /> Survey (Opt 2)
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem' }}>
-                      {d.unit_number ? (
-                        <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {d.unit_number} (Floor: {d.floor_number || '-'}, {d.carpet_area_sqft || '-'} sq.ft)
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)' }}>
-                          {d.work_description || `${d.items?.length || 0} scope items`}
-                        </div>
-                      )}
-                      {d.report_number && (
-                        <div style={{ fontSize: '0.7rem', color: '#6366f1' }}>
-                          Report: {d.report_number}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 700 }}>
-                      {formatCurrency(d.grand_total)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: '#0f766e', fontWeight: 600 }}>
-                      {formatCurrency(d.previously_paid_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 800, color: '#1d4ed8' }}>
-                      {formatCurrency(d.now_pay_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
-                      {formatCurrency(d.pending_balance_amount)}
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'center' }}>
-                      <span
-                        style={{
-                          padding: '0.15rem 0.45rem',
-                          borderRadius: '8px',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          background: d.status === 'paid' ? 'rgba(16, 185, 129, 0.12)' : (d.status === 'invoiced' ? 'rgba(59, 130, 246, 0.12)' : 'rgba(100, 116, 139, 0.12)'),
-                          color: d.status === 'paid' ? '#10b981' : (d.status === 'invoiced' ? '#2563eb' : '#64748b'),
-                          textTransform: 'capitalize',
-                        }}
-                      >
-                        {d.status?.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', gap: '0.3rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                        
-                        <a
-                          href={`/api/v1/demands/${d.demand_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-outline"
-                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                          title="Download Demand Note / Receipt PDF"
-                        >
-                          <Download size={11} color="#2563eb" /> Demand PDF
-                        </a>
-
-                        {d.survey_id && (
-                          <a
-                            href={`/api/v1/demands/${d.demand_id}/survey-pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                            title="Download Photographic Site Survey Report PDF"
-                          >
-                            <Camera size={11} color="#6366f1" /> Survey PDF
-                          </a>
-                        )}
-
-                        {!d.invoice_id && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await apiRequest<any>(`/demands/${d.demand_id}/generate-invoice`, { method: 'POST' });
-                                if (res.success) {
-                                  showSuccess('Invoice auto-generated for demand');
-                                  fetchData(false);
-                                }
-                              } catch (err: any) {
-                                showError(err.message || 'Failed to generate invoice');
-                              }
-                            }}
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: '#10b981', borderColor: '#10b981' }}
-                            title="Generate Customer Tax Invoice"
-                          >
-                            <FileText size={11} /> Auto-Invoice
-                          </button>
-                        )}
-
-                        {d.invoice_id && (
-                          <a
-                            href={`/api/v1/invoices/${d.invoice_id}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-outline"
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                            title={`Download Invoice #${d.invoice_number} PDF`}
-                          >
-                            <FileText size={11} color="#10b981" /> Inv PDF
-                          </a>
-                        )}
-
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedDemandForEmail(d);
-                            setIsEmailDemandModalOpen(true);
+                          onClick={() => setPreviewReceiptId(rcp.receipt_id)}
+                          style={{
+                            padding: '0.3rem 0.5rem',
+                            borderRadius: '6px',
+                            border: '1px solid #10b981',
+                            background: 'var(--bg-card)',
+                            color: '#10b981',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
                           }}
-                          className="btn btn-outline"
-                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
-                          title="Dispatch Email with attached Demand, Survey & Invoice"
+                          title="Live Preview Receipt Voucher"
                         >
-                          <Mail size={11} color="#f59e0b" /> Email
+                          <Eye size={12} /> Preview
                         </button>
-
+                        <button
+                          type="button"
+                          onClick={() => downloadWithAuth(`/invoices/receipt-vouchers/${rcp.receipt_id}/pdf`, { filename: `Receipt-${rcp.receipt_number || rcp.receipt_id}.pdf` })}
+                          style={{
+                            padding: '0.3rem 0.5rem',
+                            borderRadius: '6px',
+                            border: '1px solid var(--border-color)',
+                            background: 'var(--bg-card)',
+                            color: '#3b82f6',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                          }}
+                          title="Download PDF Voucher"
+                        >
+                          <Download size={12} /> Voucher
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -1560,30 +1377,49 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                   </div>
                 )}
 
-                {selectedInvoice.cgst_amount !== undefined && Number(selectedInvoice.cgst_amount) > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                    <span>CGST:</span>
-                    <span>{formatCurrency(selectedInvoice.cgst_amount)}</span>
-                  </div>
-                )}
-                {selectedInvoice.sgst_amount !== undefined && Number(selectedInvoice.sgst_amount) > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                    <span>SGST:</span>
-                    <span>{formatCurrency(selectedInvoice.sgst_amount)}</span>
-                  </div>
-                )}
-                {selectedInvoice.igst_amount !== undefined && Number(selectedInvoice.igst_amount) > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                    <span>IGST:</span>
-                    <span>{formatCurrency(selectedInvoice.igst_amount)}</span>
-                  </div>
-                )}
-                {(selectedInvoice as any).foreign_tax_amount !== undefined && Number((selectedInvoice as any).foreign_tax_amount) > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                    <span>{(selectedInvoice as any).tax_name || 'Applicable Tax'}:</span>
-                    <span>{formatCurrency((selectedInvoice as any).foreign_tax_amount)}</span>
-                  </div>
-                )}
+                {(() => {
+                  const invCur = ((selectedInvoice as any).currency_code || currencyCode || 'AED').toUpperCase();
+                  const isAedOrVat = invCur === 'AED' || (selectedInvoice as any).tax_type === 'VAT' || ((selectedInvoice as any).tax_name || '').toUpperCase().includes('VAT');
+                  if (isAedOrVat) {
+                    const taxRate = Number((selectedInvoice as any).tax_rate || 0);
+                    const taxLabel = (selectedInvoice as any).tax_name || (taxRate > 0 ? `UAE VAT (${taxRate}%)` : 'UAE VAT 5%');
+                    const vatAmount = Number((selectedInvoice as any).foreign_tax_amount || selectedInvoice.tax_amount || 0);
+                    return vatAmount > 0 ? (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                        <span>{taxLabel}:</span>
+                        <span>{formatCurrency(vatAmount)}</span>
+                      </div>
+                    ) : null;
+                  }
+                  return (
+                    <>
+                      {selectedInvoice.cgst_amount !== undefined && Number(selectedInvoice.cgst_amount) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                          <span>CGST:</span>
+                          <span>{formatCurrency(selectedInvoice.cgst_amount)}</span>
+                        </div>
+                      )}
+                      {selectedInvoice.sgst_amount !== undefined && Number(selectedInvoice.sgst_amount) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                          <span>SGST:</span>
+                          <span>{formatCurrency(selectedInvoice.sgst_amount)}</span>
+                        </div>
+                      )}
+                      {selectedInvoice.igst_amount !== undefined && Number(selectedInvoice.igst_amount) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                          <span>IGST:</span>
+                          <span>{formatCurrency(selectedInvoice.igst_amount)}</span>
+                        </div>
+                      )}
+                      {(selectedInvoice as any).foreign_tax_amount !== undefined && Number((selectedInvoice as any).foreign_tax_amount) > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                          <span>{(selectedInvoice as any).tax_name || 'Applicable Tax'}:</span>
+                          <span>{formatCurrency((selectedInvoice as any).foreign_tax_amount)}</span>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
                   <span>Total Tax:</span>
                   <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{formatCurrency(selectedInvoice.tax_amount)}</span>
@@ -1608,11 +1444,28 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
               <Button variant="secondary" onClick={() => setIsViewModalOpen(false)}>
                 Close
               </Button>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <a
-                  href={`/api/v1/invoices/${selectedInvoice.invoice_id}/pdf?token=${encodeURIComponent(localStorage.getItem('token') || '')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setPreviewInvoiceId(selectedInvoice.invoice_id)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    padding: '0.5rem 0.85rem',
+                    borderRadius: '6px',
+                    fontWeight: 600,
+                    fontSize: '0.82rem',
+                    color: '#6366f1',
+                    border: '1px solid rgba(99, 102, 241, 0.4)',
+                    background: 'rgba(99, 102, 241, 0.08)',
+                  }}
+                >
+                  <Sparkles size={14} /> Template Layout
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => downloadWithAuth(`/invoices/${selectedInvoice.invoice_id}/pdf`, { filename: `Invoice-${selectedInvoice.invoice_number || selectedInvoice.invoice_id}.pdf` })}
                   className="btn btn-secondary"
                   style={{
                     display: 'inline-flex',
@@ -1620,13 +1473,12 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
                     gap: '0.35rem',
                     padding: '0.5rem 0.85rem',
                     borderRadius: '6px',
-                    textDecoration: 'none',
                     fontWeight: 600,
                     fontSize: '0.82rem',
                   }}
                 >
                   <Download size={14} /> Download PDF
-                </a>
+                </button>
                 <Button
                   variant="primary"
                   onClick={() => {
@@ -1852,11 +1704,12 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
           onClose={() => setIsSurveyDemandModalOpen(false)}
           projectId={projectId}
           customerId={projectInfo?.customer_id || 1}
+          quotationId={projectInfo?.source_quotation_id || (projectInfo as any)?.quotation_id || 43}
           projectName={projectInfo?.project_name || 'Project'}
           customerName={projectInfo?.client_name || projectInfo?.customer_name || 'Client'}
           currencySymbol={currencySymbol}
           taxPercentage={projectInfo?.tax_percentage !== undefined ? Number(projectInfo.tax_percentage) : undefined}
-          taxName={projectInfo?.tax_name || projectInfo?.tax_type || 'VAT'}
+          taxName={projectInfo?.tax_name || projectInfo?.tax_type || 'UAE VAT 5%'}
           onSuccess={() => fetchData(false)}
         />
       )}
@@ -1867,6 +1720,24 @@ export const ProjectDisciplineInvoicesTab: React.FC<Props> = ({ projectId, onNav
           onClose={() => setIsEmailDemandModalOpen(false)}
           demand={selectedDemandForEmail}
           onSuccess={() => fetchData(false)}
+        />
+      )}
+
+      {/* ── LIVE INVOICE LAYOUT PREVIEW MODAL ── */}
+      {previewInvoiceId && (
+        <InvoiceLivePreviewModal
+          isOpen={Boolean(previewInvoiceId)}
+          onClose={() => setPreviewInvoiceId(null)}
+          invoiceId={previewInvoiceId}
+        />
+      )}
+
+      {/* ── LIVE RECEIPT VOUCHER PREVIEW MODAL ── */}
+      {previewReceiptId && (
+        <ReceiptLivePreviewModal
+          isOpen={Boolean(previewReceiptId)}
+          onClose={() => setPreviewReceiptId(null)}
+          receiptId={previewReceiptId}
         />
       )}
 

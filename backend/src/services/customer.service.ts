@@ -1,5 +1,7 @@
 import { CustomerRepository, CustomerRow } from '../repositories/customer.repository';
 import { AuditService } from './audit.service';
+import { dbPool } from '../config/db';
+import bcrypt from 'bcrypt';
 
 export class CustomerService {
   private repo = new CustomerRepository();
@@ -161,5 +163,75 @@ export class CustomerService {
       recordId: id,
       ipAddress,
     });
+  }
+
+  async upsertPortalAccount(
+    customerId: number,
+    data: { login_identifier?: string; password?: string; status?: 'active' | 'inactive' },
+    actorUserId?: number,
+    ipAddress?: string
+  ) {
+    const customer = await this.repo.findById(customerId);
+    if (!customer) throw new Error('Customer not found');
+
+    const [roleRows]: any = await dbPool.query(
+      `SELECT role_id FROM roles WHERE role_name = 'Customer Portal' LIMIT 1`
+    );
+    const portalRoleId = roleRows[0]?.role_id || 2544;
+
+    const [existing]: any = await dbPool.query(
+      `SELECT * FROM customer_portal_accounts WHERE customer_id = ? LIMIT 1`,
+      [customerId]
+    );
+
+    const loginId = (data.login_identifier || existing[0]?.login_identifier || customer.email || customer.customer_code || '').trim();
+    if (!loginId) throw new Error('Login identifier (email or customer code) is required');
+
+    // Verify login_identifier is unique across other portal accounts and employee codes
+    const [dupPortal]: any = await dbPool.query(
+      `SELECT id FROM customer_portal_accounts WHERE LOWER(login_identifier) = LOWER(?) AND customer_id != ? AND is_deleted = 0`,
+      [loginId, customerId]
+    );
+    if (dupPortal.length > 0) {
+      throw new Error(`Login identifier '${loginId}' is already assigned to another customer portal account`);
+    }
+
+    const status = data.status || existing[0]?.status || 'active';
+
+    if (existing.length === 0) {
+      if (!data.password || data.password.length < 6) {
+        throw new Error('Password (at least 6 characters) is required when enabling Customer Portal access');
+      }
+      const hash = await bcrypt.hash(data.password, 10);
+      await dbPool.query(
+        `INSERT INTO customer_portal_accounts (customer_id, login_identifier, password_hash, role_id, status, created_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [customerId, loginId, hash, portalRoleId, status, actorUserId || null]
+      );
+    } else {
+      let hashSql = '';
+      const params: any[] = [loginId, status, portalRoleId];
+      if (data.password && data.password.trim().length > 0) {
+        if (data.password.length < 6) throw new Error('Password must be at least 6 characters long');
+        hashSql = ', password_hash = ?';
+        params.push(await bcrypt.hash(data.password, 10));
+      }
+      params.push(customerId);
+      await dbPool.query(
+        `UPDATE customer_portal_accounts SET login_identifier = ?, status = ?, role_id = ?, is_deleted = 0${hashSql} WHERE customer_id = ?`,
+        params
+      );
+    }
+
+    await AuditService.log({
+      userId: actorUserId,
+      action: existing.length === 0 ? 'ENABLE_CUSTOMER_PORTAL' : 'UPDATE_CUSTOMER_PORTAL',
+      module: 'customers',
+      description: `Configured portal account (${loginId}, status=${status}) for customer '${customer.customer_name}'`,
+      recordId: customerId,
+      ipAddress,
+    });
+
+    return await this.repo.findById(customerId);
   }
 }
