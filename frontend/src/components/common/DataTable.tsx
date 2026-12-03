@@ -3,6 +3,7 @@ import { Search, Download, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, Arro
 import { Button } from './Button';
 import { exportToCSV } from '../../utils/csvExport';
 import { showSuccess } from '../../utils/toast';
+import { useTerminology } from '../../context/TerminologyContext';
 
 export interface Column<T> {
   header: string;
@@ -70,6 +71,7 @@ export function DataTable<T extends Record<string, any>>({
   keyExtractor,
   emptyMessage,
 }: DataTableProps<T>) {
+  const { translateText, getPhrase } = useTerminology();
   const [searchTerm, setSearchTerm] = useState('');
   const [pageSize, setPageSize] = useState<number>(defaultPageSize);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -331,7 +333,7 @@ export function DataTable<T extends Record<string, any>>({
                       onClick={() => isSortable && handleSort(idx)}
                     >
                       <div className="datatable-header-content">
-                        <span>{col.header}</span>
+                        <span>{translateText(col.header)}</span>
                         {isSortable && (
                           <span className="datatable-sort-icon">
                             {isSorted ? (
@@ -374,7 +376,7 @@ export function DataTable<T extends Record<string, any>>({
                     <div className="datatable-state-container">
                       <Inbox size={32} style={{ opacity: 0.5, color: 'var(--text-secondary)' }} />
                       <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                        {searchTerm ? 'No matching records found' : (emptyMessage || 'No records available')}
+                        {searchTerm ? 'No matching records found' : translateText(emptyMessage || getPhrase('phrase.no_records_found', 'No Records Found'))}
                       </div>
                     </div>
                   </td>

@@ -349,22 +349,24 @@ export const DisciplineDemands: React.FC<DisciplineDemandsProps> = ({
         }}
       >
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: '220px' }}>
-            <Building2 size={16} color="var(--text-secondary)" />
-            <select
-              value={selectedProjectId}
-              onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="form-input"
-              style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.84rem' }}
-            >
-              <option value="">All Discipline Projects</option>
-              {projects.map((p) => (
-                <option key={p.project_id} value={p.project_id}>
-                  {p.project_name} ({p.project_code || `PRJ-${p.project_id}`})
-                </option>
-              ))}
-            </select>
-          </div>
+          {!propProjectId && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: '220px' }}>
+              <Building2 size={16} color="var(--text-secondary)" />
+              <select
+                value={selectedProjectId}
+                onChange={(e) => setSelectedProjectId(e.target.value)}
+                className="form-input"
+                style={{ width: '100%', padding: '0.45rem 0.65rem', fontSize: '0.84rem' }}
+              >
+                <option value="">All Discipline Projects</option>
+                {projects.map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.project_name} ({p.project_code || `PRJ-${p.project_id}`})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <select
             value={selectedStatus}

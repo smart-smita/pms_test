@@ -313,8 +313,8 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
       });
 
       if (res.success) {
-        showSuccess(isDisciplineMode 
-          ? `Progress for '${logForm.wbs_name}' updated to ${logForm.progress_percent}%!` 
+        showSuccess(isDisciplineMode
+          ? `Progress for '${logForm.wbs_name}' updated to ${logForm.progress_percent}%!`
           : `Time and schedule for '${logForm.wbs_name}' logged successfully!`);
         setIsLogWorkOpen(false);
 
@@ -453,7 +453,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
   }, 0);
   const remainingDisciplineValue = Math.max(totalDisciplineBudget - completedDisciplineValue, 0);
   const currencySymbol = (selectedProject as any)?.currency_symbol || '₹';
-  const disciplineOverallProgress = wbsList.length > 0 
+  const disciplineOverallProgress = wbsList.length > 0
     ? (wbsList.reduce((acc, w: any) => acc + Number(w.completion_percentage !== undefined ? w.completion_percentage : (w.progress_percent || 0)), 0) / wbsList.length).toFixed(1)
     : '0.0';
 
@@ -468,9 +468,9 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
               <Briefcase size={22} style={{ color: '#6366f1' }} /> {isDisciplineMode ? 'Project Disciplines & Scope Management' : 'Project Master / Manage Project Work'}
             </h1>
             <p className="page-subtitle">
-              {isDisciplineMode 
+              {isDisciplineMode
                 ? 'Manage project disciplines, track milestone progress and budget execution, and auto-align deadline schedules.'
-                : 'Manage project work breakdown structures, track task-wise and hours-wise progress, monitor extra/low hours, and auto-align deadline schedules.'}
+                : 'Manage project Disciplines, track task-wise and hours-wise progress, monitor extra/low hours, and auto-align deadline schedules.'}
             </p>
           </div>
         </div>
@@ -744,8 +744,8 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
                   // Discipline progress: strictly based on completed number of tasks when child tasks exist, otherwise hours-wise
                   const taskProgressPct = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
                   const hoursProgressPct = planHrs > 0 ? Math.min((actHrs / planHrs) * 100, 100) : 0;
-                  const progressPct = totalTasks > 0 
-                    ? taskProgressPct 
+                  const progressPct = totalTasks > 0
+                    ? taskProgressPct
                     : (wbs.completion_percentage !== undefined ? Number(wbs.completion_percentage) : hoursProgressPct);
                   const roundedProgress = Math.min(Math.round(progressPct * 10) / 10, 100);
 
@@ -894,7 +894,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
                             onClick={() => handleOpenLog(wbs)}
                             title={isDisciplineMode ? "Update discipline progress and schedule" : "Log planned & actual hours"}
                           >
-                            {isDisciplineMode ? <CheckSquare size={13} /> : <Clock size={13} />} 
+                            {isDisciplineMode ? <CheckSquare size={13} /> : <Clock size={13} />}
                             {isDisciplineMode ? 'Update Progress' : 'Log Time'}
                           </button>
                         </div>
@@ -994,7 +994,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
                   {isDisciplineMode ? 'Update Discipline Progress & Schedule' : 'Log Discipline Schedule & Hours'}
                 </h2>
                 <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                  {isDisciplineMode 
+                  {isDisciplineMode
                     ? 'Record execution progress percentage, actual milestone dates, and completion status.'
                     : 'Record planned & actual dates and work hours under Discipline.'}
                 </p>
@@ -1180,7 +1180,7 @@ export const ManageWorkTab: React.FC<Props> = ({ projectId, onNavigate, canManag
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" disabled={isSavingLog} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  {isDisciplineMode ? <CheckSquare size={16} /> : <Clock size={16} />} 
+                  {isDisciplineMode ? <CheckSquare size={16} /> : <Clock size={16} />}
                   {isSavingLog ? 'Saving...' : (isDisciplineMode ? 'Save Progress' : 'Save Log')}
                 </Button>
               </div>

@@ -241,7 +241,7 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
             key = 'Project Execution & Construction Work';
           }
         } else {
-          key = rawDesc.split('-')[0].trim() || 'Work Breakdown Structure';
+          key = rawDesc.split('-')[0].trim() || 'Discipline';
         }
       }
 
@@ -440,7 +440,39 @@ export const renderInvoiceContent = (doc: any, invoice: InvoiceRow) => {
   }
 };
 
+async function attachResolvedCompanyToDoc(docData: any, docType: string, docId?: number | null, isFinalized: boolean = false) {
+  if (!docData) return;
+  try {
+    const { CompanyProfileService } = await import('../services/companyProfile.service');
+    let ctx = isFinalized && docId ? await CompanyProfileService.getDocumentSnapshot(docType, docId) : null;
+    if (!ctx) {
+      ctx = await CompanyProfileService.getResolvedContext({
+        projectId: docData.project_id ? Number(docData.project_id) : null,
+        locationId: docData.company_location_id ? Number(docData.company_location_id) : null,
+      });
+      if (isFinalized && docId) {
+        await CompanyProfileService.saveDocumentSnapshot(docType, docId, ctx, docData.template_snapshot || null).catch(() => { });
+      }
+    }
+    const eff = ctx.effective || ({} as any);
+    docData.company_profile = ctx.flatProfile;
+    docData.company_bank = ctx.bank;
+    if (!docData.company_name) docData.company_name = eff.company_name;
+    if (!docData.company_address) docData.company_address = eff.address || eff.full_address;
+    if (!docData.company_city_state) docData.company_city_state = [eff.city, eff.state, eff.postal_code].filter(Boolean).join(', ');
+    if (!docData.company_gstin) docData.company_gstin = eff.tax_reg_number || eff.gstin;
+    if (!docData.company_pan) docData.company_pan = eff.pan;
+
+    const { TerminologyService } = await import('../services/terminology.service');
+    docData._terminology = await TerminologyService.getAllResolved();
+  } catch (err) {
+    console.error('Error resolving centralized company profile for PDF:', err);
+  }
+}
+
 export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => {
+  const isFinal = Boolean(invoice.status && invoice.status !== 'draft');
+  await attachResolvedCompanyToDoc(invoice, 'invoice', invoice.invoice_id, isFinal);
   const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
 
   // Pipe the PDF directly to the response
@@ -464,24 +496,40 @@ export const generateInvoicePDF = async (invoice: InvoiceRow, res: Response) => 
   }
 
   if (matchingSurvey) {
+    try {
+      if (!matchingSurvey.template_snapshot) {
+        const { SiteSurveyTemplateRepository } = await import('../repositories/siteSurveyTemplate.repository');
+        const tplId = matchingSurvey.template_id ? Number(matchingSurvey.template_id) : null;
+        const tpl = (tplId ? await SiteSurveyTemplateRepository.getById(tplId) : null) || (await SiteSurveyTemplateRepository.getDefault());
+        if (tpl) matchingSurvey.template_snapshot = tpl;
+      }
+      if (!matchingSurvey.company_profile) {
+        const { SettingService } = await import('../services/setting.service');
+        matchingSurvey.company_profile = await new SettingService().getCompanyProfile().catch(() => ({}));
+      }
+    } catch (err) {
+      console.error('Error loading survey template/company profile for invoice PDF:', err);
+    }
+
+    let tplObj: any = matchingSurvey.template_snapshot || {};
+    if (typeof tplObj === 'string') {
+      try { tplObj = JSON.parse(tplObj); } catch { tplObj = {}; }
+    }
     const invoicePagesCount = doc.bufferedPageRange().count;
     doc.addPage({
-      size: 'A4',
-      margins: {
-        top: 35,
-        bottom: 20,
-        left: 40,
-        right: 40,
-      },
+      size: tplObj.page_size === 'Letter' ? 'LETTER' : 'A4',
+      layout: tplObj.orientation === 'landscape' ? 'landscape' : 'portrait',
+      margins: { top: 25, bottom: 25, left: 25, right: 25 },
     });
 
-    renderSiteSurveyContent(doc, matchingSurvey, invoicePagesCount);
+    renderPhotographicReport(doc, matchingSurvey, invoicePagesCount);
   }
 
   doc.end();
 };
 
-export const generateQuotationPDF = (quotation: any, res: Response) => {
+export const generateQuotationPDF = async (quotation: any, res: Response) => {
+  await attachResolvedCompanyToDoc(quotation, 'quotation', quotation?.quotation_id, Boolean(quotation?.status && quotation.status !== 'draft'));
   const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 35, bottom: 35, left: 40, right: 40 } });
 
   res.setHeader('Content-Type', 'application/pdf');
@@ -493,6 +541,7 @@ export const generateQuotationPDF = (quotation: any, res: Response) => {
 };
 
 export const generateQuotationPDFBuffer = async (quotation: any): Promise<Buffer> => {
+  await attachResolvedCompanyToDoc(quotation, 'quotation', quotation?.quotation_id, Boolean(quotation?.status && quotation.status !== 'draft'));
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: 35, bottom: 35, left: 40, right: 40 } });
     const chunks: Buffer[] = [];
@@ -978,17 +1027,33 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(tableHeading, leftMarginPt, currentY);
     currentY += 12;
 
+    const colDefs = {
+      numX: leftMarginPt + 5,
+      numW: 20,
+      scopeX: leftMarginPt + 26,
+      scopeW: printableWidthPt * 0.21,
+      itemX: leftMarginPt + 28 + printableWidthPt * 0.21,
+      itemW: printableWidthPt * 0.33,
+      qtyX: leftMarginPt + printableWidthPt * 0.63,
+      qtyW: printableWidthPt * 0.07,
+      unitX: leftMarginPt + printableWidthPt * 0.70,
+      unitW: printableWidthPt * 0.08,
+      rateX: leftMarginPt + printableWidthPt * 0.78,
+      rateW: printableWidthPt * 0.10,
+      amtX: leftMarginPt + printableWidthPt * 0.88,
+      amtW: printableWidthPt * 0.12 - 4,
+    };
+
     const drawTableHeader = (y: number) => {
       doc.rect(leftMarginPt, y, printableWidthPt, 20).fill(accentColor);
-      const colX = leftMarginPt;
-      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.8)
-        .text('#', colX + 5, y + 6, { width: 20 })
-        .text('Discipline Scope', colX + 28, y + 6, { width: printableWidthPt * 0.20 })
-        .text('Item Name & Specifications', colX + 30 + printableWidthPt * 0.20, y + 6, { width: printableWidthPt * 0.36 })
-        .text('Qty', colX + printableWidthPt * 0.68, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
-        .text('Unit', colX + printableWidthPt * 0.76, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
-        .text('Rate', colX + printableWidthPt * 0.84, y + 6, { width: printableWidthPt * 0.07, align: 'right' })
-        .text(`Amount (${curSym})`, colX + printableWidthPt * 0.92, y + 6, { width: printableWidthPt * 0.08, align: 'right' });
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.5)
+        .text('#', colDefs.numX, y + 6, { width: colDefs.numW })
+        .text('Discipline Scope', colDefs.scopeX, y + 6, { width: colDefs.scopeW })
+        .text('Item Name & Specifications', colDefs.itemX, y + 6, { width: colDefs.itemW })
+        .text('Qty', colDefs.qtyX, y + 6, { width: colDefs.qtyW, align: 'right' })
+        .text('Unit', colDefs.unitX, y + 6, { width: colDefs.unitW, align: 'right' })
+        .text('Rate', colDefs.rateX, y + 6, { width: colDefs.rateW, align: 'right' })
+        .text(`Amount (${curSym})`, colDefs.amtX, y + 6, { width: colDefs.amtW, align: 'right' });
     };
 
     drawTableHeader(currentY);
@@ -996,36 +1061,41 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     let discRowIdx = 1;
 
     for (const d of disciplines) {
-      if (itemTop + 20 > maxContentY) {
+      const displayQty = d.quantity != null ? d.quantity : 1;
+      const displayRate = d.rate != null ? d.rate : 0;
+      const displayAmount = d.amount != null ? d.amount : Number(displayQty) * Number(displayRate);
+      const scopeText = d.discipline_name || 'Discipline Scope';
+      const itemText = d.item_name
+        ? `${d.item_name}${d.description ? ` - ${d.description}` : ''}`
+        : (d.description || 'Discipline Work Item');
+
+      doc.font('Helvetica-Bold').fontSize(7.5);
+      const hScope = doc.heightOfString(scopeText, { width: colDefs.scopeW });
+      doc.font('Helvetica').fontSize(7.5);
+      const hItem = doc.heightOfString(itemText, { width: colDefs.itemW });
+      const rowH = Math.max(18, Math.ceil(Math.max(hScope, hItem)) + 7);
+
+      if (itemTop + rowH > maxContentY) {
         doc.addPage();
         itemTop = topMarginPt;
         drawTableHeader(itemTop);
         itemTop += 24;
       }
-      const displayQty = d.quantity != null ? d.quantity : 1;
-      const displayRate = d.rate != null ? d.rate : 0;
-      const displayAmount = d.amount != null ? d.amount : Number(displayQty) * Number(displayRate);
 
       if (discRowIdx % 2 === 0) {
-        doc.rect(leftMarginPt, itemTop - 2, printableWidthPt, 16).fill('#f8fafc');
+        doc.rect(leftMarginPt, itemTop - 3, printableWidthPt, rowH).fill('#f8fafc');
       }
 
-      const colX = leftMarginPt;
       doc.fillColor('#334155').font('Helvetica').fontSize(7.5);
-      doc.text(String(discRowIdx++), colX + 5, itemTop, { width: 20 });
-      doc.font('Helvetica-Bold').fillColor('#1e293b').text(d.discipline_name || 'Discipline Scope', colX + 28, itemTop, { width: printableWidthPt * 0.20, ellipsis: true });
-      doc.font('Helvetica').fillColor('#334155').text(
-        d.item_name ? `${d.item_name}${d.description ? ` - ${d.description}` : ''}` : (d.description || 'Discipline Work Item'),
-        colX + 30 + printableWidthPt * 0.20,
-        itemTop,
-        { width: printableWidthPt * 0.36, ellipsis: true }
-      );
-      doc.text(String(displayQty), colX + printableWidthPt * 0.68, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
-      doc.text(d.unit || 'Nos', colX + printableWidthPt * 0.76, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
-      doc.text(Number(displayRate).toFixed(2), colX + printableWidthPt * 0.84, itemTop, { width: printableWidthPt * 0.07, align: 'right' });
-      doc.font('Helvetica-Bold').fillColor('#0f172a').text(Number(displayAmount).toFixed(2), colX + printableWidthPt * 0.92, itemTop, { width: printableWidthPt * 0.08, align: 'right' });
+      doc.text(String(discRowIdx++), colDefs.numX, itemTop, { width: colDefs.numW });
+      doc.font('Helvetica-Bold').fillColor('#1e293b').text(scopeText, colDefs.scopeX, itemTop, { width: colDefs.scopeW });
+      doc.font('Helvetica').fillColor('#334155').text(itemText, colDefs.itemX, itemTop, { width: colDefs.itemW });
+      doc.text(String(displayQty), colDefs.qtyX, itemTop, { width: colDefs.qtyW, align: 'right' });
+      doc.text(d.unit || 'Nos', colDefs.unitX, itemTop, { width: colDefs.unitW, align: 'right' });
+      doc.text(Number(displayRate).toFixed(2), colDefs.rateX, itemTop, { width: colDefs.rateW, align: 'right' });
+      doc.font('Helvetica-Bold').fillColor('#0f172a').text(Number(displayAmount).toFixed(2), colDefs.amtX, itemTop, { width: colDefs.amtW, align: 'right' });
 
-      itemTop += 17;
+      itemTop += rowH;
     }
 
     doc.moveTo(leftMarginPt, itemTop).lineTo(leftMarginPt + printableWidthPt, itemTop).strokeColor('#cbd5e1').lineWidth(0.8).stroke();
@@ -1415,20 +1485,26 @@ export function renderSiteSurveyContent(doc: any, survey: any, startPageIndex: n
   // Decorative navy left stripe on header card
   doc.roundedRect(marginLeft, curY, 5, 68, 2).fill(colors.primary);
 
+  const cp = survey.company_profile || {};
+  const compName = cp.company_name || 'PMS Construction & Engineering';
+  const compLegal = cp.legal_name || cp.business_description || 'Project Management & Engineering Solutions';
+  const compAddr = [cp.address, cp.city, cp.state, cp.country].filter(Boolean).join(', ') || 'Registered Office';
+  const compContact = [cp.phone ? `Tel: ${cp.phone}` : '', cp.email || ''].filter(Boolean).join('  |  ') || '';
+
   // Company Branding (Left side)
   doc
     .fillColor(colors.primaryDark)
     .font('Helvetica-Bold')
     .fontSize(14)
-    .text('PMS Company Ltd.', marginLeft + 16, curY + 10);
+    .text(compName, marginLeft + 16, curY + 10);
 
   doc
     .fillColor(colors.textMuted)
     .font('Helvetica')
     .fontSize(8)
-    .text('Project Management & Engineering Solutions', marginLeft + 16, curY + 27)
-    .text('Dubai, United Arab Emirates', marginLeft + 16, curY + 39)
-    .text('Tel: +971 4 000 0000  |  support@pmserp.com', marginLeft + 16, curY + 50);
+    .text(compLegal, marginLeft + 16, curY + 27)
+    .text(compAddr, marginLeft + 16, curY + 39)
+    .text(compContact, marginLeft + 16, curY + 50);
 
   // Document Title & Reference (Right side)
   doc
@@ -1911,7 +1987,7 @@ export function renderSiteSurveyContent(doc: any, survey: any, startPageIndex: n
       doc.rect(0, 0, pageWidth, 4).fill(colors.primary);
 
       doc.fillColor(colors.textMuted).font('Helvetica-Bold').fontSize(8);
-      doc.text('PMS Company Ltd. — SITE SURVEY REPORT', marginLeft, 14, { width: 300, lineBreak: false });
+      doc.text(`${(survey.company_profile?.company_name || 'PMS Construction')} — SITE SURVEY REPORT`, marginLeft, 14, { width: 300, lineBreak: false });
 
       doc.font('Helvetica').fontSize(8);
       doc.text(`Ref: ${surveyCodeStr} | Project: ${survey.project_name || 'General'}`, marginLeft, 14, {
@@ -1938,7 +2014,7 @@ export function renderSiteSurveyContent(doc: any, survey: any, startPageIndex: n
       .fillColor(colors.textMuted)
       .font('Helvetica')
       .fontSize(7.5)
-      .text('PMS Company Ltd.  |  Confidential  |  Generated by PMS ERP', marginLeft, footerTop + 6, {
+      .text(`${survey.company_profile?.company_name || 'PMS Construction'}  |  Confidential  |  Generated by PMS ERP`, marginLeft, footerTop + 6, {
         lineBreak: false,
       });
 
@@ -2032,29 +2108,75 @@ export const generatePhotographicReportPDF = (survey: any, res: Response) => {
   doc.end();
 };
 
-export function renderPhotographicReport(doc: any, survey: any) {
+export function renderPhotographicReport(doc: any, survey: any, startPageIndex: number = 0) {
   let tpl: any = survey.template_snapshot || {};
   if (typeof tpl === 'string') {
     try { tpl = JSON.parse(tpl); } catch { tpl = {}; }
   }
   const tplPrimary = tpl.primary_color || '#0f172a';
+  const tplSecondary = tpl.secondary_color || '#3b82f6';
   const tplHeaderBg = tpl.header_bg || tplPrimary;
   const tplAccent = tpl.accent_color || '#e2e8f0';
+  const tplFooterBg = tpl.footer_bg || '#ffffff';
   const tplBorder = tpl.border_color || '#0f172a';
   const tplText = tpl.text_color || '#0f172a';
   const tplStyle = tpl.design_style || 'corporate';
   const tplHeaderCfg = tpl.header_config || {};
-  const reportTitle = tplHeaderCfg.report_title || 'PHOTOGRAPHIC REPORT';
+  const tplFooterCfg = tpl.footer_config || {};
+  const tplSectionsCfg = tpl.sections_config || {};
+  const tplFieldsCfg = tpl.fields_config || {};
+
+  const fontBase = tpl.font_family === 'Times-Roman' ? 'Times-Roman' : tpl.font_family === 'Courier' ? 'Courier' : 'Helvetica';
+  const fontBold = tpl.font_family === 'Times-Roman' ? 'Times-Bold' : tpl.font_family === 'Courier' ? 'Courier-Bold' : 'Helvetica-Bold';
+  const fontOblique = tpl.font_family === 'Times-Roman' ? 'Times-Italic' : tpl.font_family === 'Courier' ? 'Courier-Oblique' : 'Helvetica-Oblique';
+  const baseFontSize = Number(tpl.font_size || 9);
+
+  const rawReportTitle = tplHeaderCfg.report_title || 'PHOTOGRAPHIC REPORT';
+  const reportTitle = survey._terminology
+    ? (() => {
+      try {
+        const { TerminologyService } = require('../services/terminology.service');
+        return TerminologyService.applyTerminology(rawReportTitle, survey._terminology);
+      } catch {
+        return rawReportTitle;
+      }
+    })()
+    : rawReportTitle;
+  const companyProfile = survey.company_profile || {};
+  const companyName = tplHeaderCfg.company_name || companyProfile.company_name || 'PMS Company Ltd.';
+  const companyTagline = tplHeaderCfg.company_tagline || companyProfile.legal_name || '';
+  const companyDetailsLine = tplHeaderCfg.company_address || [companyProfile.address, companyProfile.city, companyProfile.phone, companyProfile.email].filter(Boolean).join(' • ');
+
+  const decodeBase64Buffer = (val?: string | null): Buffer | null => {
+    if (!val || typeof val !== 'string') return null;
+    try {
+      const cleaned = val.includes('base64,') ? val.split('base64,')[1] : val;
+      return Buffer.from(cleaned, 'base64');
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveImageSource = (filePath?: string | null, base64Str?: string | null): string | Buffer | null => {
+    if (filePath) {
+      const cleanPath = filePath.startsWith('/') ? filePath.slice(1) : filePath;
+      const fullPath = path.join(process.cwd(), cleanPath);
+      if (fs.existsSync(fullPath)) return fullPath;
+    }
+    return decodeBase64Buffer(base64Str);
+  };
+
+  const companyLogoSource = resolveImageSource(companyProfile.logo_path || null, tplHeaderCfg.company_logo_base64 || companyProfile.company_logo_base64 || null);
 
   const pageWidth = doc.page?.width || 595.28;
   const pageHeight = doc.page?.height || 841.89;
   const margin = 25;
   const frameWidth = pageWidth - margin * 2;
   const frameHeight = pageHeight - margin * 2;
-  const footerHeight = 45;
+  const footerHeight = tplFooterCfg.show_footer === false ? 0 : 48;
 
   const formatDateStr = (rawDate: any): string => {
-    if (!rawDate) return '15/06/2026';
+    if (!rawDate) return new Date().toLocaleDateString('en-GB');
     try {
       const d = new Date(rawDate);
       if (isNaN(d.getTime())) return String(rawDate);
@@ -2067,186 +2189,248 @@ export function renderPhotographicReport(doc: any, survey: any) {
     }
   };
 
-  const drawDocumentFooter = (pageIdx: number, totalPages: number) => {
+  const drawDocumentFooter = (localPageIdx: number, localTotalPages: number) => {
+    if (tplFooterCfg.show_footer === false) return;
     const footerY = pageHeight - margin - footerHeight;
 
-    // Divider line
-    doc.rect(margin, footerY, frameWidth, 0.75).fill('#0f172a');
+    if (tplFooterBg && tplFooterBg !== '#ffffff') {
+      doc.rect(margin + 0.5, footerY, frameWidth - 1, footerHeight - 0.5).fill(tplFooterBg);
+    }
+    doc.rect(margin, footerY, frameWidth, 0.75).fill(tplBorder);
 
-    const col1W = 140;
-    const col2W = 100;
-    const col3W = 110;
-    const col4W = 195;
+    const col1W = Math.min(165, frameWidth * 0.30);
+    const col2W = Math.min(110, frameWidth * 0.20);
+    const rightBlockW = Math.min(175, frameWidth * 0.32);
+
+    const docNoVal = survey.document_number || tplFooterCfg.doc_no || 'PLN-03-F04';
+    const revNoVal = survey.revision_number || tplFooterCfg.rev_no || 'R1';
+    const footerTitleVal = tplFooterCfg.footer_title || reportTitle || 'Photographic Report';
+    const preparedByLabel = tplFooterCfg.prepared_by_label || 'Prepared By';
 
     // Row 1: Metadata
-    doc.fillColor('#0f172a').font('Helvetica').fontSize(8.5);
-    doc.text(`Doc.No: ${survey.document_number || 'PLN-03-F04'}`, margin + 8, footerY + 8);
-    doc.text(`Rev. No: ${survey.revision_number || 'R1'}`, margin + col1W + 8, footerY + 8);
-
-    doc.font('Helvetica-Bold').fontSize(8.5).text('Prepared By', margin + col1W + col2W + col3W - 35, footerY + 8);
-    doc.fillColor('#1e40af').fontSize(11).text('PLANEDGE', margin + col1W + col2W + col3W + 35, footerY + 6);
-    doc.fillColor('#64748b').fontSize(6.5).font('Helvetica-Oblique').text('We Build Better', margin + col1W + col2W + col3W + 36, footerY + 18);
+    doc.fillColor(tplText).font(fontBase).fontSize(8);
+    doc.text(`Doc.No: ${docNoVal}`, margin + 8, footerY + 8, { width: col1W - 10, ellipsis: true });
+    doc.text(`Rev. No: ${revNoVal}`, margin + col1W + 8, footerY + 8, { width: col2W - 10, ellipsis: true });
 
     // Row 2: Title & Date & Page
-    doc.fillColor('#0f172a').font('Helvetica').fontSize(8.5);
-    doc.text('Title : Photographic Report', margin + 8, footerY + 22);
-    doc.text(`${formatDateStr(survey.survey_date || survey.period_to)}`, margin + col1W + 8, footerY + 22);
-    doc.text(`Page ${pageIdx + 1} of ${totalPages}`, margin + col1W + col2W + 20, footerY + 22);
+    doc.text(`Title: ${footerTitleVal}`, margin + 8, footerY + 23, { width: col1W - 10, ellipsis: true });
+    doc.text(`${formatDateStr(survey.survey_date || survey.period_to)}`, margin + col1W + 8, footerY + 23, { width: col2W - 10 });
+
+    if (tplFooterCfg.show_page_numbers !== false) {
+      doc.text(`Page ${localPageIdx + 1} of ${localTotalPages}`, margin + col1W + col2W, footerY + 23, {
+        width: frameWidth - col1W - col2W - rightBlockW,
+        align: 'center',
+      });
+    }
+
+    // Right Brand Block (Prepared By + Logo/Company Name)
+    const rightX = pageWidth - margin - rightBlockW;
+    doc.font(fontBold).fontSize(7.5).fillColor(tplText).text(preparedByLabel, rightX, footerY + 14, { width: 58, align: 'right' });
+
+    if (tplHeaderCfg.show_logo !== false && companyLogoSource) {
+      try {
+        doc.image(companyLogoSource, rightX + 64, footerY + 5, { fit: [rightBlockW - 72, 36], align: 'center', valign: 'center' });
+      } catch {
+        doc.fillColor(tplPrimary).font(fontBold).fontSize(10).text(companyName, rightX + 64, footerY + 10, { width: rightBlockW - 72, align: 'center' });
+      }
+    } else {
+      doc.fillColor(tplPrimary).font(fontBold).fontSize(10).text(companyName, rightX + 64, footerY + 10, { width: rightBlockW - 72, align: 'center', ellipsis: true });
+      if (companyTagline) {
+        doc.fillColor('#64748b').font(fontOblique).fontSize(6.5).text(companyTagline, rightX + 64, footerY + 23, { width: rightBlockW - 72, align: 'center', ellipsis: true });
+      }
+    }
   };
 
   const photos: any[] = survey.photos || [];
+  const showCoverPage = tplSectionsCfg.cover_page !== false;
 
   // ═════════════════════════════════════════════════════════════════════════════
   // PAGE 1: COVER PAGE
   // ═════════════════════════════════════════════════════════════════════════════
-  // Outer Border Frame
-  doc.rect(margin, margin, frameWidth, frameHeight).strokeColor(tplBorder).lineWidth(tplStyle === 'minimal' ? 0.5 : 1).stroke();
+  if (showCoverPage) {
+    doc.rect(margin, margin, frameWidth, frameHeight).strokeColor(tplBorder).lineWidth(tplStyle === 'minimal' ? 0.5 : 1).stroke();
 
-  // Top Title Bar
-  if (tplStyle !== 'minimal' && tplStyle !== 'image_based') {
-    doc.rect(margin, margin, frameWidth, 38).fill(tplHeaderBg);
-    doc
-      .fillColor('#ffffff')
-      .font('Helvetica-Bold')
-      .fontSize(15)
-      .text(reportTitle, margin, margin + 12, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
-  } else {
-    doc
-      .fillColor(tplText)
-      .font('Helvetica-Bold')
-      .fontSize(16)
-      .text(reportTitle, margin, margin + 14, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
-    doc.rect(margin, margin + 36, frameWidth, 0.75).fill(tplBorder);
-  }
+    let curY = margin;
+    // Top Header Bar (if enabled)
+    if (tplHeaderCfg.show_header !== false) {
+      const hasCompanyBand = tplSectionsCfg.company !== false && tplFieldsCfg.show_company_details_on_first_page !== false;
+      const headerH = hasCompanyBand ? 54 : 38;
 
-  // Metadata Table Box
-  const metaY = margin + 44;
-  const metaLineH = 15;
-  doc.font('Helvetica-Bold').fontSize(9).fillColor('#0f172a');
-  doc.text('Project Name', margin + 12, metaY);
-  doc.text('Project Code', margin + 12, metaY + metaLineH);
-  doc.text('Period From', margin + 12, metaY + metaLineH * 2);
-  doc.text('Photographic Report No', margin + 12, metaY + metaLineH * 3);
+      if (tplStyle !== 'minimal' && tplStyle !== 'image_based') {
+        doc.rect(margin, margin, frameWidth, headerH).fill(tplHeaderBg);
+        if (hasCompanyBand && tplHeaderCfg.show_logo !== false && companyLogoSource) {
+          const logoPos = tplHeaderCfg.logo_position || 'left';
+          const logoX = logoPos === 'right' ? pageWidth - margin - 62 : logoPos === 'center' ? margin + (frameWidth - 46) / 2 : margin + 10;
+          try {
+            doc.image(companyLogoSource, logoX, margin + 5, { fit: [52, 44], align: 'center', valign: 'center' });
+          } catch { }
+        }
+        const textLeft = hasCompanyBand && tplHeaderCfg.show_logo !== false && companyLogoSource && (tplHeaderCfg.logo_position || 'left') === 'left' ? margin + 70 : margin + 12;
+        const textWidth = frameWidth - (textLeft - margin) - 12;
+        doc.fillColor('#ffffff').font(fontBold).fontSize(14).text(reportTitle, textLeft, margin + (hasCompanyBand ? 8 : 12), {
+          width: textWidth,
+          align: 'center',
+          characterSpacing: 0.5,
+        });
+        if (hasCompanyBand) {
+          doc.fillColor('#e2e8f0').font(fontBold).fontSize(8.5).text(companyName, textLeft, margin + 26, { width: textWidth, align: 'center' });
+          if (companyDetailsLine) {
+            doc.fillColor('#cbd5e1').font(fontBase).fontSize(7).text(companyDetailsLine, textLeft, margin + 38, { width: textWidth, align: 'center', ellipsis: true });
+          }
+        }
+      } else {
+        if (hasCompanyBand && tplHeaderCfg.show_logo !== false && companyLogoSource) {
+          try {
+            doc.image(companyLogoSource, margin + 10, margin + 5, { fit: [50, 40], align: 'left', valign: 'center' });
+          } catch { }
+        }
+        doc.fillColor(tplText).font(fontBold).fontSize(15).text(reportTitle, margin, margin + 10, { width: frameWidth, align: 'center', characterSpacing: 0.5 });
+        if (hasCompanyBand) {
+          doc.fillColor(tplPrimary).font(fontBold).fontSize(8.5).text(companyName, margin, margin + 28, { width: frameWidth, align: 'center' });
+          if (companyDetailsLine) {
+            doc.fillColor('#64748b').font(fontBase).fontSize(7).text(companyDetailsLine, margin, margin + 39, { width: frameWidth, align: 'center', ellipsis: true });
+          }
+        }
+        doc.rect(margin, margin + headerH - 2, frameWidth, 0.75).fill(tplBorder);
+      }
+      curY = margin + headerH + 8;
+    } else {
+      curY = margin + 12;
+    }
 
-  doc.font('Helvetica').fontSize(9).fillColor('#1e293b');
-  doc.text(`: ${survey.project_name || '24 Wallstreet'}`, margin + 140, metaY);
-  doc.text(`: ${survey.project_code || 'PL1348'}`, margin + 140, metaY + metaLineH);
-  const pFrom = formatDateStr(survey.period_from || '2026-06-01');
-  const pTo = formatDateStr(survey.period_to || '2026-06-15');
-  doc.text(`: ${pFrom}    To    ${pTo}`, margin + 140, metaY + metaLineH * 2);
-  doc.text(`: ${survey.report_number || survey.survey_code || 'PL1348PR55'}`, margin + 140, metaY + metaLineH * 3);
+    // Metadata Table Box
+    if (tplSectionsCfg.project !== false) {
+      const metaLineH = 15;
+      doc.font(fontBold).fontSize(baseFontSize).fillColor(tplText);
+      doc.text('Project Name', margin + 12, curY);
+      doc.text('Project Code', margin + 12, curY + metaLineH);
+      doc.text('Period From', margin + 12, curY + metaLineH * 2);
+      doc.text('Report No', margin + 12, curY + metaLineH * 3);
 
-  // Sub-Header Bar
-  const subBarY = metaY + metaLineH * 4 + 8;
-  doc.rect(margin, subBarY, frameWidth, 24).fill(tplAccent);
-  doc
-    .fillColor(tplText)
-    .font('Helvetica-Bold')
-    .fontSize(13)
-    .text(survey.project_name || '24 Wallstreet', margin, subBarY + 6, { width: frameWidth, align: 'center' });
+      doc.font(fontBase).fontSize(baseFontSize).fillColor(tplText);
+      doc.text(`: ${survey.project_name || 'Project Site'}`, margin + 140, curY);
+      doc.text(`: ${survey.project_code || 'PRJ-001'}`, margin + 140, curY + metaLineH);
+      const pFrom = formatDateStr(survey.period_from || survey.survey_date);
+      const pTo = formatDateStr(survey.period_to || survey.survey_date);
+      doc.text(`: ${pFrom}    To    ${pTo}`, margin + 140, curY + metaLineH * 2);
+      doc.text(`: ${survey.report_number || survey.survey_code || 'SRV-001'}`, margin + 140, curY + metaLineH * 3);
+      curY += metaLineH * 4 + 4;
 
-  // Center Visual (Cover Photo / Main Elevation)
-  const coverImgBoxY = subBarY + 30;
-  const coverImgBoxH = 430;
-  let coverRendered = false;
+      if (tplSectionsCfg.customer !== false && survey.customer_name) {
+        doc.font(fontBold).fontSize(baseFontSize).fillColor(tplText).text('Customer', margin + 12, curY);
+        doc.font(fontBase).fontSize(baseFontSize).fillColor(tplText).text(`: ${survey.customer_name}`, margin + 140, curY);
+        curY += metaLineH;
+      }
+    }
 
-  // Check for cover image path or first photo
-  const candidateCover = survey.cover_image_path || (photos.length > 0 ? photos[0].file_path : null);
-  if (candidateCover) {
-    const cleanPath = candidateCover.startsWith('/') ? candidateCover.slice(1) : candidateCover;
-    const fullPath = path.join(process.cwd(), cleanPath);
-    if (fs.existsSync(fullPath)) {
+    // Sub-Header Banner Bar
+    curY += 4;
+    doc.rect(margin, curY, frameWidth, 24).fill(tplAccent);
+    doc.fillColor(tplText).font(fontBold).fontSize(12).text(survey.project_name || 'Project Site Inspection', margin, curY + 6, { width: frameWidth, align: 'center' });
+    curY += 30;
+
+    // Reserve space for Signatory Table + Footer
+    const showSigTable = tplFooterCfg.show_signatures !== false && tplSectionsCfg.approvals !== false;
+    const sigTableH = showSigTable ? 65 : 0;
+    const bottomReserve = footerHeight + sigTableH + 22;
+    const coverImgBoxH = Math.max(180, pageHeight - margin - bottomReserve - curY);
+
+    const candidateCover = resolveImageSource(
+      survey.cover_image_path || (photos.length > 0 ? photos[0].file_path : null),
+      (photos.length > 0 ? photos[0].file_base64 : null) || tplHeaderCfg.sample_cover_base64 || null
+    );
+
+    let coverRendered = false;
+    if (candidateCover) {
       try {
-        doc.image(fullPath, margin + 15, coverImgBoxY, {
+        doc.image(candidateCover, margin + 15, curY, {
           fit: [frameWidth - 30, coverImgBoxH],
           align: 'center',
           valign: 'center',
         });
         coverRendered = true;
-      } catch (e) {
+      } catch {
         coverRendered = false;
+      }
+    }
+
+    if (!coverRendered) {
+      doc.rect(margin + 15, curY, frameWidth - 30, coverImgBoxH).fill('#f1f5f9');
+      doc.fillColor('#64748b').font(fontBold).fontSize(11).text('[Cover Visual — Project Elevation / Primary Site Image]', margin, curY + coverImgBoxH / 2 - 8, {
+        width: frameWidth,
+        align: 'center',
+      });
+    }
+
+    // Signatory Hierarchy Table (3 Columns)
+    if (showSigTable) {
+      const sigTableY = pageHeight - margin - footerHeight - sigTableH - 8;
+      const colW = frameWidth / 3;
+
+      doc.rect(margin, sigTableY, frameWidth, sigTableH).strokeColor(tplBorder).lineWidth(0.75).stroke();
+      doc.rect(margin + colW, sigTableY, 0.75, sigTableH).fill(tplBorder);
+      doc.rect(margin + colW * 2, sigTableY, 0.75, sigTableH).fill(tplBorder);
+
+      const sigs = [
+        { label: tplFooterCfg.sig1_label || 'Prepared By:', name: survey.prepared_by_name || survey.conducted_by_name || 'Site Engineer', role: tplFooterCfg.sig1_role || 'Senior Er./ Site Er.' },
+        { label: tplFooterCfg.sig2_label || 'Verified By:', name: survey.verified_by_name || '—', role: tplFooterCfg.sig2_role || 'Project Manager' },
+        { label: tplFooterCfg.sig3_label || 'Endorsed By:', name: survey.endorsed_by_name || '—', role: tplFooterCfg.sig3_role || 'AGM/GM' },
+      ];
+
+      sigs.forEach((s, idx) => {
+        const sx = margin + colW * idx;
+        doc.font(fontBold).fontSize(8.5).fillColor(tplText).text(s.label, sx, sigTableY + 8, { width: colW, align: 'center' });
+        doc.font(fontBase).fontSize(8.5).fillColor(tplText).text(s.name, sx, sigTableY + 26, { width: colW, align: 'center', ellipsis: true });
+        doc.font(fontBold).fontSize(8.5).fillColor(tplText).text(s.role, sx, sigTableY + 44, { width: colW, align: 'center', ellipsis: true });
+      });
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════════
+  // SUBSEQUENT PAGES: PHOTOS (1, 2, or 4 PER PAGE)
+  // ═════════════════════════════════════════════════════════════════════════════
+  if (tplSectionsCfg.photos !== false && photos.length > 0) {
+    const photosPerPage = [1, 2, 4].includes(Number(tplFieldsCfg.photos_per_page)) ? Number(tplFieldsCfg.photos_per_page) : 2;
+    const availH = frameHeight - footerHeight - 24;
+    const photoMarginTop = margin + 12;
+
+    for (let i = 0; i < photos.length; i += photosPerPage) {
+      if (showCoverPage || i > 0) {
+        doc.addPage();
+      }
+      doc.rect(margin, margin, frameWidth, frameHeight).strokeColor(tplBorder).lineWidth(tplStyle === 'minimal' ? 0.5 : 1).stroke();
+
+      const slice = photos.slice(i, i + photosPerPage);
+      if (photosPerPage === 1) {
+        renderPhotoSlot(doc, slice[0], i + 1, margin + 10, photoMarginTop, frameWidth - 20, availH, tplFieldsCfg, tplBorder, tplText, fontBold, fontBase);
+      } else if (photosPerPage === 2) {
+        const photoGap = 14;
+        const cardH = (availH - photoGap) / 2;
+        slice.forEach((p, idx) => {
+          renderPhotoSlot(doc, p, i + idx + 1, margin + 10, photoMarginTop + idx * (cardH + photoGap), frameWidth - 20, cardH, tplFieldsCfg, tplBorder, tplText, fontBold, fontBase);
+        });
+      } else {
+        // 4 per page (2x2 Grid)
+        const gap = 10;
+        const cardW = (frameWidth - 20 - gap) / 2;
+        const cardH = (availH - gap) / 2;
+        slice.forEach((p, idx) => {
+          const col = idx % 2;
+          const row = Math.floor(idx / 2);
+          renderPhotoSlot(doc, p, i + idx + 1, margin + 10 + col * (cardW + gap), photoMarginTop + row * (cardH + gap), cardW, cardH, tplFieldsCfg, tplBorder, tplText, fontBold, fontBase);
+        });
       }
     }
   }
 
-  if (!coverRendered) {
-    doc.rect(margin + 15, coverImgBoxY, frameWidth - 30, coverImgBoxH).fill('#f1f5f9');
-    doc
-      .fillColor('#64748b')
-      .font('Helvetica-Bold')
-      .fontSize(12)
-      .text('[Cover Visual — 3D Elevation / Project Render]', margin, coverImgBoxY + coverImgBoxH / 2 - 10, {
-        width: frameWidth,
-        align: 'center',
-      });
-  }
-
-  // Signatory Hierarchy Table (3 Columns)
-  const sigTableY = coverImgBoxY + coverImgBoxH + 12;
-  const sigTableH = 65;
-  const colW = frameWidth / 3;
-
-  doc.rect(margin, sigTableY, frameWidth, sigTableH).strokeColor('#0f172a').lineWidth(0.75).stroke();
-  doc.rect(margin + colW, sigTableY, 0.75, sigTableH).fill('#0f172a');
-  doc.rect(margin + colW * 2, sigTableY, 0.75, sigTableH).fill('#0f172a');
-
-  // Signatory 1
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('Prepared By:', margin, sigTableY + 8, { width: colW, align: 'center' });
-  doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b');
-  doc.text(survey.prepared_by_name || survey.conducted_by_name || 'Senior Er./ Site Er.', margin, sigTableY + 26, { width: colW, align: 'center' });
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('Senior Er./ Site Er.', margin, sigTableY + 44, { width: colW, align: 'center' });
-
-  // Signatory 2
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('Verified By:', margin + colW, sigTableY + 8, { width: colW, align: 'center' });
-  doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b');
-  doc.text(survey.verified_by_name || 'Prashant Jadhav', margin + colW, sigTableY + 26, { width: colW, align: 'center' });
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('Project Manager', margin + colW, sigTableY + 44, { width: colW, align: 'center' });
-
-  // Signatory 3
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('Endorsed By:', margin + colW * 2, sigTableY + 8, { width: colW, align: 'center' });
-  doc.font('Helvetica').fontSize(8.5).fillColor('#1e293b');
-  doc.text(survey.endorsed_by_name || 'Sagar Patil', margin + colW * 2, sigTableY + 26, { width: colW, align: 'center' });
-  doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#0f172a');
-  doc.text('AGM/GM', margin + colW * 2, sigTableY + 44, { width: colW, align: 'center' });
-
   // ═════════════════════════════════════════════════════════════════════════════
-  // SUBSEQUENT PAGES: 2 PHOTOS PER PAGE (Numbered with Caption Bar)
-  // ═════════════════════════════════════════════════════════════════════════════
-  const photoCardH = 345;
-  const photoGap = 16;
-  const photoMarginTop = margin + 12;
-
-  for (let i = 0; i < photos.length; i += 2) {
-    doc.addPage();
-
-    // Outer Border Frame
-    doc.rect(margin, margin, frameWidth, frameHeight).strokeColor('#0f172a').lineWidth(1).stroke();
-
-    // Slot 1
-    const p1 = photos[i];
-    const slot1Y = photoMarginTop;
-    renderPhotoSlot(doc, p1, i + 1, margin + 10, slot1Y, frameWidth - 20, photoCardH);
-
-    // Slot 2 (if present)
-    if (i + 1 < photos.length) {
-      const p2 = photos[i + 1];
-      const slot2Y = slot1Y + photoCardH + photoGap;
-      renderPhotoSlot(doc, p2, i + 2, margin + 10, slot2Y, frameWidth - 20, photoCardH);
-    }
-  }
-
-  // ═════════════════════════════════════════════════════════════════════════════
-  // GLOBAL FOOTER (Page X of Y on all pages via bufferPages)
+  // GLOBAL FOOTER (Page X of Y on Survey pages only)
   // ═════════════════════════════════════════════════════════════════════════════
   const range = doc.bufferedPageRange();
-  for (let pIdx = 0; pIdx < range.count; pIdx++) {
+  const surveyTotalPages = Math.max(1, range.count - startPageIndex);
+  for (let pIdx = startPageIndex; pIdx < range.count; pIdx++) {
     doc.switchToPage(pIdx);
-    drawDocumentFooter(pIdx, range.count);
+    drawDocumentFooter(pIdx - startPageIndex, surveyTotalPages);
   }
 }
 
@@ -2257,66 +2441,72 @@ function renderPhotoSlot(
   x: number,
   y: number,
   width: number,
-  height: number
+  height: number,
+  fieldsCfg: any = {},
+  borderColor: string = '#94a3b8',
+  textColor: string = '#0f172a',
+  fontBold: string = 'Helvetica-Bold',
+  fontBase: string = 'Helvetica'
 ) {
-  // Border around the photo card
-  doc.rect(x, y, width, height).strokeColor('#94a3b8').lineWidth(0.75).stroke();
+  doc.rect(x, y, width, height).strokeColor(borderColor).lineWidth(0.75).stroke();
 
-  // Top Caption Bar
-  const captionBarH = 22;
-  const numBoxW = 24;
+  const showNums = fieldsCfg.show_photo_numbers !== false;
+  const showCaptions = fieldsCfg.show_photo_captions !== false;
+  const hasBar = showNums || showCaptions;
+  const captionBarH = hasBar ? 22 : 0;
+  const numBoxW = showNums ? 24 : 0;
 
-  // Number Box
-  doc.rect(x, y, numBoxW, captionBarH).strokeColor('#94a3b8').lineWidth(0.75).stroke();
-  doc
-    .fillColor('#0f172a')
-    .font('Helvetica-Bold')
-    .fontSize(9)
-    .text(String(seqNumber), x, y + 6, { width: numBoxW, align: 'center' });
+  if (showNums) {
+    doc.rect(x, y, numBoxW, captionBarH).strokeColor(borderColor).lineWidth(0.75).stroke();
+    doc.fillColor(textColor).font(fontBold).fontSize(9).text(String(seqNumber), x, y + 6, { width: numBoxW, align: 'center' });
+  }
 
-  // Caption Text
-  const captionStr = photo.caption || photo.photo_name || `Site Photo #${seqNumber}`;
-  doc.rect(x + numBoxW, y, width - numBoxW, captionBarH).strokeColor('#94a3b8').lineWidth(0.75).stroke();
-  doc
-    .fillColor('#0f172a')
-    .font('Helvetica-Bold')
-    .fontSize(8.5)
-    .text(captionStr, x + numBoxW + 8, y + 6, { width: width - numBoxW - 16, ellipsis: true });
+  if (showCaptions) {
+    const captionStr = photo.caption || photo.photo_name || `Site Photo #${seqNumber}`;
+    doc.rect(x + numBoxW, y, width - numBoxW, captionBarH).strokeColor(borderColor).lineWidth(0.75).stroke();
+    doc.fillColor(textColor).font(fontBold).fontSize(8.5).text(captionStr, x + numBoxW + 8, y + 6, { width: width - numBoxW - 16, align: 'center', ellipsis: true });
+  }
 
-  // Image Frame
   const imgBoxX = x + 4;
   const imgBoxY = y + captionBarH + 4;
   const imgBoxW = width - 8;
   const imgBoxH = height - captionBarH - 8;
 
   let imgRendered = false;
+  let imgSource: string | Buffer | null = null;
   if (photo.file_path) {
     const cleanPath = photo.file_path.startsWith('/') ? photo.file_path.slice(1) : photo.file_path;
     const fullPath = path.join(process.cwd(), cleanPath);
-    if (fs.existsSync(fullPath)) {
-      try {
-        doc.image(fullPath, imgBoxX, imgBoxY, {
-          fit: [imgBoxW, imgBoxH],
-          align: 'center',
-          valign: 'center',
-        });
-        imgRendered = true;
-      } catch (e) {
-        imgRendered = false;
-      }
+    if (fs.existsSync(fullPath)) imgSource = fullPath;
+  }
+  if (!imgSource && photo.file_base64) {
+    try {
+      const cleaned = photo.file_base64.includes('base64,') ? photo.file_base64.split('base64,')[1] : photo.file_base64;
+      imgSource = Buffer.from(cleaned, 'base64');
+    } catch {
+      imgSource = null;
+    }
+  }
+
+  if (imgSource) {
+    try {
+      doc.image(imgSource, imgBoxX, imgBoxY, {
+        fit: [imgBoxW, imgBoxH],
+        align: 'center',
+        valign: 'center',
+      });
+      imgRendered = true;
+    } catch {
+      imgRendered = false;
     }
   }
 
   if (!imgRendered) {
     doc.rect(imgBoxX, imgBoxY, imgBoxW, imgBoxH).fill('#f8fafc');
-    doc
-      .fillColor('#94a3b8')
-      .font('Helvetica')
-      .fontSize(9)
-      .text('[Image file preview not available on server]', imgBoxX, imgBoxY + imgBoxH / 2 - 8, {
-        width: imgBoxW,
-        align: 'center',
-      });
+    doc.fillColor('#94a3b8').font(fontBase).fontSize(9).text('[Image file preview not available on server]', imgBoxX, imgBoxY + imgBoxH / 2 - 8, {
+      width: imgBoxW,
+      align: 'center',
+    });
   }
 }
 
@@ -2325,6 +2515,7 @@ function renderPhotoSlot(
 // ═════════════════════════════════════════════════════════════════════════════
 
 export const generateDemandNotePDFBuffer = async (demand: any): Promise<Buffer> => {
+  await attachResolvedCompanyToDoc(demand, 'demand', demand?.demand_id, Boolean(demand?.status && demand.status !== 'draft'));
   return new Promise(async (resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
@@ -2343,6 +2534,7 @@ export const generateDemandNotePDFBuffer = async (demand: any): Promise<Buffer> 
 };
 
 export const generateDemandNotePDF = async (demand: any, res: Response) => {
+  await attachResolvedCompanyToDoc(demand, 'demand', demand?.demand_id, Boolean(demand?.status && demand.status !== 'draft'));
   const doc = new PDFDocument({
     size: 'A4',
     margins: { top: 30, bottom: 30, left: 35, right: 35 },
@@ -2360,6 +2552,8 @@ export const generateDemandNotePDF = async (demand: any, res: Response) => {
 };
 
 export const generateInvoiceOnlyPDF = async (invoice: InvoiceRow, res: Response) => {
+  const isFinal = Boolean(invoice.status && invoice.status !== 'draft');
+  await attachResolvedCompanyToDoc(invoice, 'invoice', invoice.invoice_id, isFinal);
   const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
 
   res.setHeader('Content-Type', 'application/pdf');
@@ -2371,6 +2565,11 @@ export const generateInvoiceOnlyPDF = async (invoice: InvoiceRow, res: Response)
 };
 
 export const generateInvoiceWithSurveyPDF = async (invoice: InvoiceRow, survey: any, res: Response) => {
+  const isFinal = Boolean(invoice.status && invoice.status !== 'draft');
+  await attachResolvedCompanyToDoc(invoice, 'invoice', invoice.invoice_id, isFinal);
+  if (survey) {
+    await attachResolvedCompanyToDoc(survey, 'site_survey', survey.survey_id, Boolean(survey.status && survey.status !== 'draft'));
+  }
   const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
 
   const filename = `Invoice-${invoice.invoice_number}-Survey.pdf`;
@@ -2381,11 +2580,32 @@ export const generateInvoiceWithSurveyPDF = async (invoice: InvoiceRow, survey: 
   renderInvoiceContent(doc, invoice);
 
   if (survey) {
+    try {
+      if (!survey.template_snapshot) {
+        const { SiteSurveyTemplateRepository } = await import('../repositories/siteSurveyTemplate.repository');
+        const tplId = survey.template_id ? Number(survey.template_id) : null;
+        const tpl = (tplId ? await SiteSurveyTemplateRepository.getById(tplId) : null) || (await SiteSurveyTemplateRepository.getDefault());
+        if (tpl) survey.template_snapshot = tpl;
+      }
+      if (!survey.company_profile) {
+        const { SettingService } = await import('../services/setting.service');
+        survey.company_profile = await new SettingService().getCompanyProfile().catch(() => ({}));
+      }
+    } catch (err) {
+      console.error('Error loading survey template/company profile:', err);
+    }
+
+    let tplObj: any = survey.template_snapshot || {};
+    if (typeof tplObj === 'string') {
+      try { tplObj = JSON.parse(tplObj); } catch { tplObj = {}; }
+    }
+    const invoicePagesCount = doc.bufferedPageRange().count;
     doc.addPage({
-      size: 'A4',
+      size: tplObj.page_size === 'Letter' ? 'LETTER' : 'A4',
+      layout: tplObj.orientation === 'landscape' ? 'landscape' : 'portrait',
       margins: { top: 25, bottom: 25, left: 25, right: 25 },
     });
-    renderPhotographicReport(doc, survey);
+    renderPhotographicReport(doc, survey, invoicePagesCount);
   }
 
   doc.end();
@@ -2467,13 +2687,14 @@ export function renderDemandNoteContent(doc: any, demand: any) {
 
   // Company Information (Left Column - bounded)
   const isAed = curCode === 'AED';
-  const compName = headerCfg.company_name || (isAed ? 'PMS Engineering & Contracting LLC' : 'PMS Engineering & Infrastructure Ltd.');
-  const compAddr = headerCfg.address || (isAed
-    ? 'Level 14, Business Bay Tower, P.O. Box 48512, Dubai, UAE'
-    : 'Corporate Towers, 24 Wallstreet Commercial Hub, Pune - 411014');
-  const compGst = isAed
-    ? `${headerCfg.tax_id_label || 'TRN'}: ${headerCfg.tax_id_value || '100234567800003'}`
-    : `${headerCfg.tax_id_label || 'GSTIN'}: ${headerCfg.tax_id_value || '27AABCP1234F1Z9'}`;
+  const cp = demand.company_profile || {};
+  const compName = headerCfg.company_name || cp.company_name || 'PMS Construction & Engineering';
+  const compAddr = headerCfg.address || [cp.address, cp.city, cp.state, cp.pincode, cp.country].filter(Boolean).join(', ') || 'Registered Office';
+  const compTaxLabel = headerCfg.tax_id_label || (isAed ? 'TRN' : 'GSTIN');
+  const compTaxVal = headerCfg.tax_id_value || cp.gst_number || '';
+  const compGst = compTaxVal ? `${compTaxLabel}: ${compTaxVal}` : '';
+  const compEmail = headerCfg.email || cp.email || '';
+  const compPhone = headerCfg.contact || cp.phone || '';
 
   if (showHeader) {
     doc
@@ -2486,7 +2707,7 @@ export function renderDemandNoteContent(doc: any, demand: any) {
       .fillColor('#475569')
       .text(compAddr, leftX, startY + 28, { width: 250 })
       .text(compGst, leftX, startY + 41, { width: 250 })
-      .text(`Email: ${headerCfg.email || 'billing@pmserp.com'} | Phone: ${headerCfg.contact || (isAed ? '+971 4 234 5678' : '+91 20 4455 6677')}`, leftX, startY + 54, { width: 250 });
+      .text([compEmail ? `Email: ${compEmail}` : '', compPhone ? `Phone: ${compPhone}` : ''].filter(Boolean).join(' | '), leftX, startY + 54, { width: 250 });
   }
 
   doc.rect(leftX, metaStartY + 40, contentWidth, 0.5).fill('#cbd5e1');

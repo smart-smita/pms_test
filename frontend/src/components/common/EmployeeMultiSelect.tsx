@@ -36,11 +36,17 @@ export const EmployeeMultiSelect: React.FC<EmployeeMultiSelectProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filtered employees by search
+  const isExcludedAdmin = (emp: Employee) => {
+    const role = String(emp.role_name || '').trim().toLowerCase();
+    return role === 'super admin' || role === 'superadmin' || role === 'admin';
+  };
+
+  // Filtered employees by search (excluding Super Admin & Admin)
   const filteredEmployees = useMemo(() => {
+    const nonAdmin = employees.filter((emp) => !isExcludedAdmin(emp));
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return employees;
-    return employees.filter((emp) => {
+    if (!term) return nonAdmin;
+    return nonAdmin.filter((emp) => {
       const name = (emp.name || '').toLowerCase();
       const code = (emp.employee_code || '').toLowerCase();
       const role = (emp.role_name || '').toLowerCase();

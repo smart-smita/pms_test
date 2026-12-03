@@ -12,9 +12,11 @@ import { parseApiErrors } from '../services/api';
 import { WorkCategorySettings } from './WorkCategorySettings';
 import { CountrySelect } from '../components/common/i18n';
 import { getCountryConfig, CountryConfig } from '../utils/countryConfig';
+import { CentralizedCompanyProfileTab } from '../components/settings/CentralizedCompanyProfileTab';
+import { TerminologyManagementTab } from '../components/settings/TerminologyManagementTab';
 
 interface SettingsProps {
-  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'notifications' | 'email';
+  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email';
 }
 
 export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
@@ -26,7 +28,7 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
     (Array.isArray(user?.permissions) && user.permissions.includes('*'));
 
   // Super Admin defaults to project-config/company; other roles (Admin, Manager, Employee) only have access to personal settings (Profile & Security)
-  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'notifications' | 'email'>(
+  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email'>(
     initialTab || (isSuperAdmin ? 'project-config' : 'profile')
   );
 
@@ -452,6 +454,26 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
             </button>
 
             <button
+              onClick={() => setActiveTab('terminology')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.65rem 1rem',
+                borderRadius: '8px',
+                border: 'none',
+                background: activeTab === 'terminology' ? '#4f46e5' : 'transparent',
+                color: activeTab === 'terminology' ? '#ffffff' : 'var(--text-secondary)',
+                fontWeight: activeTab === 'terminology' ? 600 : 500,
+                fontSize: '0.88rem',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <FileText size={16} /> Terminology Management
+            </button>
+
+            <button
               onClick={() => setActiveTab('notifications')}
               style={{
                 display: 'flex',
@@ -542,8 +564,23 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
         <WorkCategorySettings />
       )}
 
-      {/* 2. Super Admin: Company & Statutory Profile */}
+      {/* 2. Super Admin: Centralized Company Profile, Branding, Banking & Branches */}
       {activeTab === 'company' && isSuperAdmin && (
+        <div style={{ maxWidth: '1120px' }}>
+          <div
+            className="glass-card"
+            style={{
+              padding: '1.75rem',
+              borderRadius: '12px',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <CentralizedCompanyProfileTab />
+          </div>
+        </div>
+      )}
+      {false && activeTab === 'company' && isSuperAdmin && (
         <div style={{ maxWidth: '960px' }}>
           <div
             className="glass-card"
@@ -852,6 +889,23 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2.5 Super Admin: Terminology Management */}
+      {activeTab === 'terminology' && isSuperAdmin && (
+        <div style={{ maxWidth: '1120px' }}>
+          <div
+            className="glass-card"
+            style={{
+              padding: '1.75rem',
+              borderRadius: '12px',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <TerminologyManagementTab />
           </div>
         </div>
       )}

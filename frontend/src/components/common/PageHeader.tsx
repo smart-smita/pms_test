@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useTerminology } from '../../context/TerminologyContext';
 
 export interface BreadcrumbItem {
   label: string;
@@ -23,6 +24,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   badge,
   sticky = false,
 }) => {
+  const { translateText } = useTerminology();
   return (
     <div
       style={{
@@ -62,11 +64,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
                     onMouseEnter={(e) => (e.currentTarget.style.color = '#818cf8')}
                     onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-secondary)')}
                   >
-                    {bc.label}
+                    {translateText(bc.label)}
                   </button>
                 ) : (
                   <span style={{ color: isLast ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: isLast ? 600 : 400 }}>
-                    {bc.label}
+                    {translateText(bc.label)}
                   </span>
                 )}
               </React.Fragment>
@@ -81,13 +83,13 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
               <h1 style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0, lineHeight: 1.2 }}>
-                {title}
+                {translateText(title)}
               </h1>
               {badge}
             </div>
             {subtitle && (
               <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '0.25rem 0 0 0' }}>
-                {subtitle}
+                {translateText(subtitle)}
               </p>
             )}
           </div>

@@ -9,6 +9,7 @@ router.use(authenticateJwt);
 
 router.get('/', requirePermission('projects', 'view'), PlanningController.getAll);
 router.get('/:id', requirePermission('projects', 'view'), PlanningController.getById);
+router.get('/:id/pdf', requirePermission('projects', 'view'), PlanningController.downloadPdf);
 
 router.post('/from-quotation/:quotationId', requirePermission('projects', 'create'), PlanningController.createFromQuotation);
 router.post('/:id/save-draft', requirePermission('projects', 'update'), PlanningController.saveDraft);

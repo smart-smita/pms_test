@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkCategory } from '../../context/WorkCategoryContext';
 import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useTerminology } from '../../context/TerminologyContext';
 import {
   LayoutDashboard,
+  Camera,
   FileText,
   CalendarCheck,
   FolderKanban,
@@ -65,6 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { user, hasPermission } = useAuth();
   const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled, clientModuleConfiguration } = useWorkCategory();
   const { moduleFilter, setModuleFilter } = useModuleFilter();
+  const { translateText } = useTerminology();
 
   const roleName = String(user?.role_name || '');
   const isSuperAdmin = roleName === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
@@ -204,6 +207,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         tabSlug: 'invoice-management',
         label: 'Invoice Management',
         icon: Receipt,
+      },
+      {
+        id: 'site-survey-templates',
+        tabSlug: 'site-survey-templates',
+        label: 'Site Survey Templates',
+        icon: Camera,
       },
       {
         id: 'masters?tab=wbs-templates',
@@ -492,7 +501,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'reports/attendance',
       label: 'Attendance Report',
       icon: CalendarCheck,
-      isAllowed: !isEmployee && isLabourEnabled && (hasPermission('reports', 'view') || isAdminOrManager),
+      isAllowed: hasPermission('attendance', 'view') || hasPermission('reports', 'view') || isAdminOrManager || isEmployee,
       isActive: currentPage === 'reports/attendance',
     },
     {
@@ -551,6 +560,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (isDisciplineWorkspace) {
       const allowedDisciplineReports = [
         'reports',
+        'reports/attendance',
         'reports/project-work',
         'reports/quotation',
         'reports/wbs',
@@ -571,6 +581,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (isMaterialsWorkspace) {
       const allowedMaterialReports = [
         'reports',
+        'reports/attendance',
         'reports/procurement',
         'reports/project-work',
         'reports/project-profit-loss',
@@ -997,7 +1008,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
                             transition: 'all 0.15s ease',
                           }}
-                          title={subItem.label}
+                          title={translateText(subItem.label)}
                         >
                           <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
                           <span
@@ -1010,7 +1021,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               lineHeight: 1.3,
                             }}
                           >
-                            {subItem.label}
+                            {translateText(subItem.label)}
                           </span>
                         </button>
                       );
@@ -1090,7 +1101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
                             transition: 'all 0.15s ease',
                           }}
-                          title={subItem.label}
+                          title={translateText(subItem.label)}
                         >
                           <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
                           <span
@@ -1103,7 +1114,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               lineHeight: 1.3,
                             }}
                           >
-                            {subItem.label}
+                            {translateText(subItem.label)}
                           </span>
                         </button>
                       );
@@ -1111,6 +1122,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Employee Self-Service Attendance Access (All Modules) */}
+            {isEmployee && renderNavButton(
+              'reports/attendance',
+              'My Attendance',
+              CalendarCheck,
+              currentPage === 'reports/attendance',
+              true
             )}
 
             {/* 8. Reports Menu (Accordion) */}
@@ -1174,7 +1194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           minWidth: 0,
                           transition: 'all 0.15s ease',
                         }}
-                        title={subItem.label}
+                        title={translateText(subItem.label)}
                       >
                         <subItem.icon size={15} color={subItem.isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
                         <span
@@ -1187,7 +1207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             lineHeight: 1.3,
                           }}
                         >
-                          {subItem.label}
+                          {translateText(subItem.label)}
                         </span>
                       </button>
                     ))}

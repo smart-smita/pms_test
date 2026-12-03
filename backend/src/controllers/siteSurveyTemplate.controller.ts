@@ -6,7 +6,8 @@ export class SiteSurveyTemplateController {
     try {
       const is_active = req.query.is_active !== undefined ? (req.query.is_active === 'true' || req.query.is_active === '1') : undefined;
       const design_style = req.query.design_style ? String(req.query.design_style) : undefined;
-      const rows = await SiteSurveyTemplateRepository.getAll({ is_active, design_style });
+      const country_id = req.query.country_id ? Number(req.query.country_id) : undefined;
+      const rows = await SiteSurveyTemplateRepository.getAll({ is_active, design_style, country_id });
       res.json({ success: true, data: rows });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message || 'Failed to fetch site survey templates' });

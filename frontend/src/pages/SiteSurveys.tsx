@@ -51,16 +51,20 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
   const [surveyTemplates, setSurveyTemplates] = useState<any[]>([]);
   const [selectedSurveyTemplateId, setSelectedSurveyTemplateId] = useState<string>('');
 
-  useEffect(() => {
+  const loadSurveyTemplates = () => {
     apiRequest<any[]>('/site-survey-templates?is_active=true')
       .then((res) => {
         if (res.success && Array.isArray(res.data)) {
           setSurveyTemplates(res.data);
           const def = res.data.find((t) => t.is_default) || res.data[0];
-          if (def) setSelectedSurveyTemplateId(String(def.template_id));
+          if (def && !selectedSurveyTemplateId) setSelectedSurveyTemplateId(String(def.template_id));
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadSurveyTemplates();
   }, []);
 
   // Create / Edit Modal State
@@ -509,11 +513,22 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
           <h1 className="page-title">Site Inspection & Surveys</h1>
           <p className="page-subtitle">Record site surveys, upload inspection photos, map disciplines, and attach reports</p>
         </div>
-        {isAdminOrManager && (
-          <Button variant="primary" onClick={openCreateModal}>
-            <Plus size={18} /> New Site Survey
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              window.history.pushState({}, '', '/site-survey-templates');
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }}
+          >
+            <Layers size={16} /> Manage Survey Templates
           </Button>
-        )}
+          {isAdminOrManager && (
+            <Button variant="primary" onClick={openCreateModal}>
+              <Plus size={18} /> New Site Survey
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Filter Bar */}

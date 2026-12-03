@@ -348,6 +348,12 @@ const AppContent: React.FC = () => {
       return <RequirePermission module="quotations" action="view" fallback={fallback}><QuotationView quotationId={id} onBack={() => setCurrentPage('quotations')} onNavigate={nav} /></RequirePermission>;
     }
 
+    // ── 3.4 Site Survey Template Edit Route ──
+    if (currentPage.startsWith('site-survey-templates/edit/')) {
+      const id = parseInt(currentPage.split('/').pop() || '0', 10);
+      return <RequirePermission module="site_surveys" action="update" fallback={fallback}><SiteSurveyTemplates initialMode="edit" initialEditId={id} onNavigate={nav} /></RequirePermission>;
+    }
+
     // ── 3.5 Master Routes (Single Master Workspace with Tab Routing) ──
     if (currentPage.startsWith('masters')) {
       if (!isSuperOrAdmin) return fallback;
@@ -486,8 +492,7 @@ const AppContent: React.FC = () => {
         if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="equipment" onNavigate={nav} /></RequirePermission>;
       case 'reports/attendance':
-        if (isEmployee) return fallback;
-        return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="emp-attendance-1" onNavigate={nav} /></RequirePermission>;
+        return <ReportsHub initialTab="attendance" initialReport="emp-attendance-1" onNavigate={nav} />;
       case 'reports/quotation':
         if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="quotation" onNavigate={nav} /></RequirePermission>;
@@ -542,7 +547,9 @@ const AppContent: React.FC = () => {
         );
 
       case 'site-survey-templates':
-        return <RequirePermission module="site_surveys" action="view" fallback={fallback}><SiteSurveyTemplates /></RequirePermission>;
+        return <RequirePermission module="site_surveys" action="view" fallback={fallback}><SiteSurveyTemplates onNavigate={nav} /></RequirePermission>;
+      case 'site-survey-templates/create':
+        return <RequirePermission module="site_surveys" action="create" fallback={fallback}><SiteSurveyTemplates initialMode="create" onNavigate={nav} /></RequirePermission>;
       case 'materials':
         return <RequirePermission module="materials" action="view" fallback={fallback}><Materials /></RequirePermission>;
       case 'material-quotations':
@@ -615,17 +622,20 @@ const AppContent: React.FC = () => {
 
 import { ConfirmationProvider } from './context/ConfirmationContext';
 import { ModuleFilterProvider } from './context/ModuleFilterContext';
+import { TerminologyProvider } from './context/TerminologyContext';
 
 export const App: React.FC = () => {
   return (
     <AuthProvider>
       <ModuleFilterProvider>
         <WorkCategoryProvider>
-          <ConfirmationProvider>
-            <ToastContainer />
-            <AppContent />
-            <PWAInstallPrompt />
-          </ConfirmationProvider>
+          <TerminologyProvider>
+            <ConfirmationProvider>
+              <ToastContainer />
+              <AppContent />
+              <PWAInstallPrompt />
+            </ConfirmationProvider>
+          </TerminologyProvider>
         </WorkCategoryProvider>
       </ModuleFilterProvider>
     </AuthProvider>

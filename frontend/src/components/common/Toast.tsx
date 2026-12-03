@@ -52,10 +52,10 @@ export const ToastContainer: React.FC = () => {
       {currentToasts.map(toast => {
         const getColors = () => {
           switch (toast.type) {
-            case 'success': return { bg: '#121929', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', icon: '✓' };
-            case 'error': return { bg: '#121929', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', icon: '✕' };
-            case 'warning': return { bg: '#121929', color: '#f59e0b', border: '1px solid rgba(245, 158, 11, 0.3)', icon: '⚠️' };
-            case 'info': return { bg: '#121929', color: '#06b6d4', border: '1px solid rgba(6, 182, 212, 0.3)', icon: 'ℹ️' };
+            case 'success': return { bg: '#ecfdf5', color: '#047857', border: '1.5px solid #10b981', icon: '✓' };
+            case 'error': return { bg: '#fef2f2', color: '#b91c1c', border: '1.5px solid #ef4444', icon: '✕' };
+            case 'warning': return { bg: '#fffbeb', color: '#b45309', border: '1.5px solid #f59e0b', icon: '⚠️' };
+            case 'info': return { bg: '#ecfeff', color: '#0e7490', border: '1.5px solid #06b6d4', icon: 'ℹ️' };
           }
         };
         const colors = getColors();

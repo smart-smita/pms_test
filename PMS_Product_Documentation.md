@@ -26,7 +26,7 @@
 **PMS (Project Management System & Workforce ERP)** is an enterprise-grade cloud operating platform engineered from the ground up for **construction companies, civil contractors, infrastructure builders, MEP/HVAC contractors, industrial EPC firms, and real estate developers**. Developed by **Unitglo Solutions Private Limited**, PMS unifies traditionally disconnected field and head-office operations into a synchronized, transparent, and auditable digital ecosystem.
 
 Commercial physical projects operate under constant volatility across three critical vectors:
-1. **Time:** Master project schedule, Work Breakdown Structure (WBS), task velocity, worker headcounts, and field productivity.
+1. **Time:** Master project schedule, Discipline, task velocity, worker headcounts, and field productivity.
 2. **Material:** Requisitions, vendor purchase orders, quality control receiving (GRN), and atomic append-only inventory issuance.
 3. **Money:** Pre-bid quotation costing, progressive Running Account (RA) billing, certified milestone demands, contractual retention, and project-level Profit & Loss (P&L).
 

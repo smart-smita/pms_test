@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { MasterController } from '../controllers/master.controller';
 import { VendorController } from '../controllers/vendor.controller';
+import { LabourMasterController } from '../controllers/labourMaster.controller';
 import { authenticateJwt } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission.middleware';
 
@@ -77,5 +78,21 @@ router.get('/allocation-categories', ctrl.getAllocationCategories);
 router.post('/allocation-categories', requirePermission('masters', 'manage'), ctrl.createAllocationCategory);
 router.put('/allocation-categories/:id', requirePermission('masters', 'manage'), ctrl.updateAllocationCategory);
 router.delete('/allocation-categories/:id', requirePermission('masters', 'manage'), ctrl.deleteAllocationCategory);
+
+// Labour Category, Skill & Rate Masters
+router.get('/labour-categories', requirePermission('masters', 'view'), LabourMasterController.getCategories);
+router.post('/labour-categories', requirePermission('masters', 'manage'), LabourMasterController.createCategory);
+router.put('/labour-categories/:id', requirePermission('masters', 'manage'), LabourMasterController.updateCategory);
+router.delete('/labour-categories/:id', requirePermission('masters', 'manage'), LabourMasterController.deleteCategory);
+
+router.get('/labour-skills', requirePermission('masters', 'view'), LabourMasterController.getSkills);
+router.post('/labour-skills', requirePermission('masters', 'manage'), LabourMasterController.createSkill);
+router.put('/labour-skills/:id', requirePermission('masters', 'manage'), LabourMasterController.updateSkill);
+router.delete('/labour-skills/:id', requirePermission('masters', 'manage'), LabourMasterController.deleteSkill);
+
+router.get('/labour-rates', requirePermission('masters', 'view'), LabourMasterController.getRates);
+router.post('/labour-rates', requirePermission('masters', 'manage'), LabourMasterController.createRate);
+router.put('/labour-rates/:id', requirePermission('masters', 'manage'), LabourMasterController.updateRate);
+router.delete('/labour-rates/:id', requirePermission('masters', 'manage'), LabourMasterController.deleteRate);
 
 export default router;

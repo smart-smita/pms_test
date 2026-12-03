@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Printer, Download } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { showSuccess, showError } from '../utils/toast';
@@ -56,6 +57,62 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
   // Reject Modal State
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
+
+  // PDF Preview Modal State (Discipline Quotation Templates format)
+  const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [formatTemplates, setFormatTemplates] = useState<any[]>([]);
+  const [selectedPdfTplId, setSelectedPdfTplId] = useState<string>('');
+  const pdfIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const loadPlanningPdf = async (tplId?: string) => {
+    if (!selectedPlanningId) return;
+    setPdfLoading(true);
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const baseUrl = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000/api/v1';
+      const qs = tplId ? `?template_id=${tplId}` : '';
+      const response = await fetch(`${baseUrl}/planning/${selectedPlanningId}/pdf${qs}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to load Planning Quotation PDF');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      setPdfUrl((prev) => {
+        if (prev) window.URL.revokeObjectURL(prev);
+        return url;
+      });
+    } catch {
+      showError('Failed to render updated Planning PDF');
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const handleOpenPdfModal = async () => {
+    setIsPdfModalOpen(true);
+    if (formatTemplates.length === 0) {
+      apiRequest<any[]>('/quotation-format-templates')
+        .then((r) => {
+          if (r.success && Array.isArray(r.data)) setFormatTemplates(r.data);
+        })
+        .catch(() => {});
+    }
+    const initTpl = selectedPdfTplId || (planningData?.format_template_id ? String(planningData.format_template_id) : '');
+    if (initTpl && !selectedPdfTplId) setSelectedPdfTplId(initTpl);
+    await loadPlanningPdf(initTpl || undefined);
+  };
+
+  const handleDownloadPlanningPdf = () => {
+    if (!pdfUrl) return;
+    const link = document.createElement('a');
+    link.href = pdfUrl;
+    link.download = `${planningData?.quotation_code || `Planning-${selectedPlanningId}`}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   useEffect(() => {
     if (propPlanningId && propPlanningId !== selectedPlanningId) {
@@ -473,6 +530,7 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
                 onSyncSlabs={handleSyncSlabsToDisciplineBudget}
                 onSyncTasks={handleSyncTasksToDisciplineBudget}
                 onSyncAllBudgets={handleSyncAllBudgets}
+                onOpenPdfModal={handleOpenPdfModal}
                 isSaving={isSaving}
                 isAdminOrManager={isAdminOrManager}
               />
@@ -584,6 +642,74 @@ export const PlanningWorkspace: React.FC<PlanningWorkspaceProps> = ({
                       Confirm Rejection
                     </Button>
                   </div>
+                </div>
+              </Modal>
+
+              {/* Updated Planning Quotation PDF Preview Modal (Discipline Quotation Templates) */}
+              <Modal
+                isOpen={isPdfModalOpen}
+                onClose={() => setIsPdfModalOpen(false)}
+                title="Planning Quotation PDF (Discipline Template Format)"
+                size="xl"
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: '240px' }}>
+                      <label className="form-label" style={{ margin: 0, whiteSpace: 'nowrap' }}>Discipline Template:</label>
+                      <select
+                        className="form-select"
+                        value={selectedPdfTplId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSelectedPdfTplId(val);
+                          loadPlanningPdf(val || undefined);
+                        }}
+                        style={{ maxWidth: '320px' }}
+                      >
+                        <option value="">Default Quotation Format</option>
+                        {formatTemplates.map((tpl: any) => (
+                          <option key={tpl.id} value={String(tpl.id)}>
+                            {tpl.template_name} ({tpl.layout_variant || 'standard'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <Button
+                        variant="secondary"
+                        onClick={handleDownloadPlanningPdf}
+                        disabled={!pdfUrl || pdfLoading}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                      >
+                        <Download size={14} /> Download PDF
+                      </Button>
+                      <Button
+                        variant="primary"
+                        onClick={() => pdfIframeRef.current?.contentWindow?.print()}
+                        disabled={!pdfUrl || pdfLoading}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                      >
+                        <Printer size={14} /> Print
+                      </Button>
+                    </div>
+                  </div>
+
+                  {pdfLoading ? (
+                    <div style={{ padding: '4rem', display: 'flex', justifyContent: 'center' }}>
+                      <LoadingSpinner />
+                    </div>
+                  ) : pdfUrl ? (
+                    <iframe
+                      ref={pdfIframeRef}
+                      src={pdfUrl}
+                      title="Planning Quotation PDF Preview"
+                      style={{ width: '100%', height: '70vh', border: '1px solid var(--border-color)', borderRadius: '8px', background: '#fff' }}
+                    />
+                  ) : (
+                    <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      Unable to load PDF preview.
+                    </div>
+                  )}
                 </div>
               </Modal>
             </>

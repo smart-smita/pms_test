@@ -5,9 +5,9 @@ import { apiRequest } from '../services/api';
 import { Project, Project360Data, Customer } from '../types';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { WorkspaceHeader } from '../components/projects/WorkspaceHeader';
-import { WorkspaceTabs } from '../components/projects/WorkspaceTabs';
+import { WorkspaceTabs, OVERVIEW_SUB_TABS, BILLING_SUB_TABS, WORK_SUB_TABS } from '../components/projects/WorkspaceTabs';
 import { ProjectListTab } from '../components/projects/tabs/ProjectListTab';
-import { ManageWorkTab } from '../components/projects/tabs/ManageWorkTab';
+// Removed ManageWorkTab (disciplines & tasks are now managed strictly inside each quotation in WorkspaceQuotationsTab)
 import { TaskManagementTab } from '../components/projects/tabs/TaskManagementTab';
 import { MaterialTab } from '../components/projects/tabs/MaterialTab';
 import { SiteSurveyTab } from '../components/projects/tabs/SiteSurveyTab';
@@ -17,6 +17,10 @@ import { LabourWorkTab } from '../components/projects/tabs/LabourWorkTab';
 import { GanttTab } from '../components/projects/tabs/GanttTab';
 import { InvoicesTab } from '../components/projects/tabs/InvoicesTab';
 import { CustomerAllotmentTab } from '../components/projects/tabs/CustomerAllotmentTab';
+import { WorkspaceQuotationsTab } from '../components/projects/tabs/WorkspaceQuotationsTab';
+import { ProjectOverviewTab } from '../components/projects/tabs/ProjectOverviewTab';
+import { WorkspaceSlabsTab } from '../components/projects/tabs/WorkspaceSlabsTab';
+import { WorkspaceBillingPipelineTab } from '../components/projects/tabs/WorkspaceBillingPipelineTab';
 import { DisciplineDemands } from './DisciplineDemands';
 import { Receipts } from './Receipts';
 import { showSuccess, showError } from '../utils/toast';
@@ -36,7 +40,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 }) => {
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(propProjectId || null);
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'list');
-  const { isMaterialEnabled, isLabourEnabled } = useWorkCategory();
+  const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
   const { moduleFilter } = useModuleFilter();
 
   useEffect(() => {
@@ -63,7 +67,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   useEffect(() => {
     apiRequest<Project[]>('/projects').then((res) => {
       if (res.success && res.data) setAllProjectsList(res.data);
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
   // Sync prop changes
@@ -110,8 +114,8 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   const handleSelectProject = (id: number) => {
     setSelectedProjectId(id);
-    setActiveTab('manage-work');
-    onNavigate(`project/workspace/${id}/manage-work`);
+    setActiveTab('overview');
+    onNavigate(`project/workspace/${id}/overview`);
   };
 
   const handleTabChange = (tabId: string) => {
@@ -151,7 +155,7 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%', background: 'var(--bg-primary)' }}>
-      
+
       {/* 1. Project Workspace Hero Banner Card */}
       {selectedProjectId && projectData?.project ? (
         <WorkspaceHeader
@@ -207,11 +211,118 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       {/* 2. Horizontal Navigation Tabs Bar - ONLY visible when viewing a specific project */}
       {selectedProjectId && (
         <WorkspaceTabs
-          activeTab={activeTab === 'list' ? 'manage-work' : activeTab}
+          activeTab={activeTab === 'list' ? 'overview' : activeTab}
           onSelectTab={handleTabChange}
           hasSelectedProject={true}
           customerManagementType={(projectData?.project as any)?.customer_management_type}
         />
+      )}
+
+      {/* 2.4 Contextual Sub-Navigation Bar for Project Overview & Quotation Execution */}
+      {selectedProjectId && OVERVIEW_SUB_TABS.includes(activeTab) && (
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', padding: '0.65rem 1.5rem', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+          {[
+            { id: 'overview', label: 'Project Summary' },
+            { id: 'quotations', label: 'Quotation-Wise Execution' },
+            ...(isLabourEnabled && moduleFilter !== 'discipline' && moduleFilter !== 'materials' ? [
+              { id: 'timesheets', label: 'Timesheets' },
+              { id: 'attendance', label: 'GPS Attendance' },
+              { id: 'labour-work', label: 'Labour Work' },
+            ] : []),
+            ...(isMaterialEnabled && moduleFilter !== 'discipline' && moduleFilter !== 'labour' ? [{ id: 'materials', label: 'Materials' }] : []),
+          ].map((sub) => {
+            const active = activeTab === sub.id || (sub.id === 'quotations' && activeTab === 'manage-work');
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                style={{
+                  padding: '0.38rem 0.8rem',
+                  borderRadius: '7px',
+                  border: active ? '1px solid #4f46e5' : '1px solid var(--border-color)',
+                  background: active ? '#4f46e5' : 'var(--bg-card)',
+                  color: active ? '#fff' : 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {sub.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 2.5 Contextual Sub-Navigation Bar for Demand & Invoicing / Manage Project Work */}
+      {selectedProjectId && BILLING_SUB_TABS.includes(activeTab) && (
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', padding: '0.65rem 1.5rem', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+          {[
+            { id: 'billing-pipeline', label: 'Billing & Demands Pipeline' },
+            { id: 'site-surveys', label: 'Site Surveys' },
+            { id: 'invoices', label: 'Customer Invoices & Receipts' },
+            { id: 'allotments', label: 'Customers & Units' },
+          ].map((sub) => {
+            const active = activeTab === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                style={{
+                  padding: '0.38rem 0.8rem',
+                  borderRadius: '7px',
+                  border: active ? '1px solid #4f46e5' : '1px solid var(--border-color)',
+                  background: active ? '#4f46e5' : 'var(--bg-card)',
+                  color: active ? '#fff' : 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {sub.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedProjectId && WORK_SUB_TABS.includes(activeTab) && (
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', padding: '0.65rem 1.5rem', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+          {[
+            { id: 'manage-work', label: moduleFilter === 'labour' ? 'Work Breakdown (WBS)' : 'Project Disciplines & Scope' },
+            { id: 'tasks', label: 'Task Management' },
+            { id: 'gantt', label: 'Gantt Chart' },
+            ...(isLabourEnabled && moduleFilter !== 'discipline' && moduleFilter !== 'materials' ? [
+              { id: 'timesheets', label: 'Timesheets' },
+              { id: 'attendance', label: 'GPS Attendance' },
+              { id: 'labour-work', label: 'Labour / Employee Work' },
+            ] : []),
+            ...(isMaterialEnabled && moduleFilter !== 'discipline' && moduleFilter !== 'labour' ? [{ id: 'materials', label: 'Material Management' }] : []),
+          ].map((sub) => {
+            const active = activeTab === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => handleTabChange(sub.id)}
+                style={{
+                  padding: '0.38rem 0.8rem',
+                  borderRadius: '7px',
+                  border: active ? '1px solid #4f46e5' : '1px solid var(--border-color)',
+                  background: active ? '#4f46e5' : 'var(--bg-card)',
+                  color: active ? '#fff' : 'var(--text-primary)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {sub.label}
+              </button>
+            );
+          })}
+        </div>
       )}
 
       {/* 3. Tab Content Body */}
@@ -223,11 +334,42 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
           />
         ) : (
           <>
-            {activeTab === 'manage-work' && (
-              <ManageWorkTab
+            {activeTab === 'overview' && (
+              <ProjectOverviewTab
                 projectId={selectedProjectId || 0}
-                onNavigate={onNavigate}
-                canManage={true}
+                projectName={projectData?.project?.project_name || ''}
+                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                customerManagementType={(projectData?.project as any)?.customer_management_type}
+                onSelectTab={handleTabChange}
+                onOpenQuotationWorkspace={() => handleTabChange('quotations')}
+              />
+            )}
+
+            {(activeTab === 'quotations' || activeTab === 'manage-work') && (
+              <WorkspaceQuotationsTab
+                projectId={selectedProjectId || 0}
+                projectName={projectData?.project?.project_name || ''}
+                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                onSelectTab={handleTabChange}
+              />
+            )}
+
+            {activeTab === 'slabs' && (
+              <WorkspaceSlabsTab
+                projectId={selectedProjectId || 0}
+                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                onSelectTab={handleTabChange}
+              />
+            )}
+
+            {activeTab === 'billing-pipeline' && (
+              <WorkspaceBillingPipelineTab
+                projectId={selectedProjectId || 0}
+                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                onSelectTab={handleTabChange}
               />
             )}
 

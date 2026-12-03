@@ -502,7 +502,10 @@ export class InvoiceService {
 
     for (const t of tasks) {
       const [existing]: any = await dbPool.query(
-        `SELECT invoice_id FROM invoices WHERE task_id = ? AND status != 'cancelled'`,
+        `SELECT ii.invoice_id
+         FROM invoice_items ii
+         JOIN invoices inv ON ii.invoice_id = inv.invoice_id
+         WHERE ii.task_id = ? AND inv.status != 'cancelled'`,
         [t.task_id]
       );
       if (existing.length === 0) {
@@ -1245,13 +1248,22 @@ export class InvoiceService {
       [reason, reason, invoiceId]
     );
 
-    // If linked to slab, reset slab status
+    // If linked to slab, reset slab status and log reversal event
     if (inv.slab_id) {
       await dbPool.query(
         `UPDATE payment_slabs SET is_invoiced = 0, invoiced_at = NULL, status = 'pending' WHERE id = ?`,
         [inv.slab_id]
       );
+      await dbPool.query(
+        `UPDATE discipline_demands SET invoice_id = NULL, status = 'cancelled', remarks = COALESCE(?, remarks) WHERE invoice_id = ?`,
+        [reason || 'Invoice cancelled', invoiceId]
+      );
     }
+    await dbPool.query(
+      `INSERT INTO project_billing_events (project_id, quotation_id, slab_id, customer_id, event_type, amount, details, created_by)
+       VALUES (?, ?, ?, ?, 'INVOICE_CANCELLED', ?, ?, ?)`,
+      [inv.project_id, inv.quotation_id || null, inv.slab_id || null, inv.customer_id, inv.total_amount || 0, `Invoice #${inv.invoice_number} cancelled: ${reason}`, userId]
+    ).catch(() => {});
   }
 
   // ── Project Costs for Invoicing ────────────────────────────────────────────

@@ -66,6 +66,7 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
 
   const [templates, setTemplates] = useState<QuotationFormatTemplate[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [vendors, setVendors] = useState<any[]>([]);
   const [projectTypes, setProjectTypes] = useState<{ type_id: number; type_name: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,10 +75,10 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
 
-  // Assign Customer Modal
+  // Assign Customer / Vendor Modal
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [assigningTemplate, setAssigningTemplate] = useState<QuotationFormatTemplate | null>(null);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | ''>('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [isDefaultFormat, setIsDefaultFormat] = useState(true);
   const [isAssigning, setIsAssigning] = useState(false);
 
@@ -101,10 +102,12 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
 
   const fetchCustomers = useCallback(async () => {
     try {
-      const res = await apiRequest<Customer[]>('/customers');
-      if (res.success && res.data) {
-        setCustomers(res.data);
-      }
+      const [cRes, vRes] = await Promise.all([
+        apiRequest<Customer[]>('/customers'),
+        apiRequest<any[]>('/vendors').catch(() => ({ success: false, data: [] })),
+      ]);
+      if (cRes.success && cRes.data) setCustomers(cRes.data);
+      if (vRes.success && Array.isArray(vRes.data)) setVendors(vRes.data);
     } catch (_err) {}
   }, []);
 
@@ -188,10 +191,19 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
 
     try {
       setIsAssigning(true);
+      let targetCustomerId = Number(selectedCustomerId);
+      if (String(selectedCustomerId).startsWith('v:')) {
+        const vId = Number(String(selectedCustomerId).slice(2));
+        const vRes = await apiRequest<any>(`/vendors/${vId}/ensure-customer`, { method: 'POST' });
+        if (!vRes.success || !vRes.data?.customer_id) {
+          throw new Error(vRes.message || 'Failed to resolve vendor as customer');
+        }
+        targetCustomerId = Number(vRes.data.customer_id);
+      }
       await apiRequest('/quotation-format-templates/assign-customer', {
         method: 'POST',
         body: JSON.stringify({
-          customer_id: Number(selectedCustomerId),
+          customer_id: targetCustomerId,
           template_id: assigningTemplate.id,
           is_default: isDefaultFormat ? 1 : 0,
         }),
@@ -341,7 +353,7 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <Button variant="outline" size="sm" onClick={() => handleOpenAssign(t)}>
-                  <Users size={14} /> Assign Customer
+                  <Users size={14} /> Assign Customer / Vendor
                 </Button>
                 {canManage && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -407,18 +419,22 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
       >
         <form onSubmit={handleAssignSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-            Choose a customer who will automatically use this layout when generating quotations.
+            Choose a customer or vendor/contractor who will automatically use this layout when generating quotations.
           </p>
 
           <FormSelect
-            label="Select Customer"
-            value={selectedCustomerId !== '' ? String(selectedCustomerId) : ''}
-            onChange={(e) => setSelectedCustomerId(Number(e.target.value))}
+            label="Select Customer / Vendor"
+            value={selectedCustomerId}
+            onChange={(e) => setSelectedCustomerId(e.target.value)}
             options={[
-              { value: '', label: '-- Choose Customer --' },
+              { value: '', label: '-- Choose Customer or Vendor --' },
               ...customers.map((c) => ({
                 value: String(c.customer_id),
                 label: `${c.customer_name} (${c.customer_code})`,
+              })),
+              ...vendors.map((v) => ({
+                value: `v:${v.vendor_id}`,
+                label: `[Vendor] ${v.vendor_name} (${v.vendor_code || v.vendor_id})`,
               })),
             ]}
             required

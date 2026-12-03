@@ -183,6 +183,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
   // Masters
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [vendorsList, setVendorsList] = useState<any[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectTypesList, setProjectTypesList] = useState<ProjectType[]>([]);
   const [termsTemplates, setTermsTemplates] = useState<TermsTemplate[]>([]);
@@ -432,6 +433,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         ]);
 
         if (custRes.success && custRes.data) setCustomers(custRes.data);
+        apiRequest<any[]>('/vendors').then((vRes) => {
+          if (vRes.success && Array.isArray(vRes.data)) setVendorsList(vRes.data);
+        }).catch(() => {});
         if (projRes.success && projRes.data) setProjects(projRes.data);
         if (ptRes.success && ptRes.data) setProjectTypesList(ptRes.data);
         if (termsRes.success && termsRes.data) setTermsTemplates(termsRes.data);
@@ -866,8 +870,21 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
   }, [taxesList]);
 
   // Handler for customer change: auto-select customer's currency & sync taxes
-  const handleCustomerChange = useCallback((val: string | number) => {
-    const custId = String(val || '');
+  const handleCustomerChange = useCallback(async (val: string | number) => {
+    let custId = String(val || '');
+    if (custId.startsWith('vendor_')) {
+      const vId = Number(custId.replace('vendor_', ''));
+      try {
+        const vRes = await apiRequest<Customer>(`/vendors/${vId}/ensure-customer`, { method: 'POST' });
+        if (vRes.success && vRes.data?.customer_id) {
+          const resolvedCust = vRes.data;
+          custId = String(resolvedCust.customer_id);
+          setCustomers((prev) => (prev.some((c) => c.customer_id === resolvedCust.customer_id) ? prev : [...prev, resolvedCust]));
+        }
+      } catch (_err) {
+        return;
+      }
+    }
     setFormData((prev) => ({ ...prev, customer_id: custId, project_id: '' }));
     if (errors.customer_id) setErrors((prev) => ({ ...prev, customer_id: '' }));
     if (!custId) return;
@@ -986,9 +1003,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     return filtered.length > 0 ? filtered : taxesList;
   }, [taxesList, showAllTaxes, selectedCurrency]);
 
-  // Customer Select Options
+  // Customer & Vendor Select Options
   const customerOptions: SearchableOption[] = useMemo(() => {
-    return customers.map((c) => ({
+    const cOpts = customers.map((c) => ({
       value: String(c.customer_id),
       label: `${c.customer_name} (${c.customer_code})`,
       subLabel: [
@@ -997,7 +1014,15 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         c.email || null,
       ].filter(Boolean).join(' | '),
     }));
-  }, [customers]);
+    const vOpts = vendorsList
+      .filter((v) => !customers.some((c: any) => Number(c.linked_vendor_id) === Number(v.vendor_id)))
+      .map((v) => ({
+        value: `vendor_${v.vendor_id}`,
+        label: `[Vendor] ${v.vendor_name} (${v.vendor_code || v.vendor_id})`,
+        subLabel: [v.contact_person ? `Contact: ${v.contact_person}` : null, v.email || null].filter(Boolean).join(' | '),
+      }));
+    return [...cOpts, ...vOpts];
+  }, [customers, vendorsList]);
 
 
   const labourOptions: SearchableOption[] = useMemo(() => laboursList.map(l => ({ value: String(l.labour_id), label: l.name, subLabel: l.labour_type })), [laboursList]);
@@ -1017,29 +1042,27 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     return [...matOpts, ...eqOpts];
   }, [materialsList, equipmentList]);
 
-  // Project Select Options (show all projects, prioritizing projects linked to selected customer)
+  // Project Select Options (always show ALL projects; prioritize customer & module matches at the top)
   const projectOptions: SearchableOption[] = useMemo(() => {
-    let list = projects;
-    if (moduleFilter && moduleFilter !== 'all') {
-      const modMatched = list.filter((p: any) => {
-        const pMods = p.modules || (p.module_types ? p.module_types.split(',') : []);
-        return pMods.includes(moduleFilter);
-      });
-      if (modMatched.length > 0) {
-        list = modMatched;
+    const list = [...projects].sort((a: any, b: any) => {
+      if (formData.customer_id) {
+        const aCust = String(a.customer_id) === formData.customer_id || a.customer_management_type === 'multiple_customers' ? 0 : 1;
+        const bCust = String(b.customer_id) === formData.customer_id || b.customer_management_type === 'multiple_customers' ? 0 : 1;
+        if (aCust !== bCust) return aCust - bCust;
       }
-    }
-    if (formData.customer_id) {
-      list = [...list].sort((a: any, b: any) => {
-        const aMatch = String(a.customer_id) === formData.customer_id || a.customer_management_type === 'multiple_customers' ? 0 : 1;
-        const bMatch = String(b.customer_id) === formData.customer_id || b.customer_management_type === 'multiple_customers' ? 0 : 1;
-        return aMatch - bMatch;
-      });
-    }
+      if (moduleFilter && moduleFilter !== 'all') {
+        const aMods = a.modules || (a.module_types ? a.module_types.split(',') : []);
+        const bMods = b.modules || (b.module_types ? b.module_types.split(',') : []);
+        const aMod = aMods.includes(moduleFilter) ? 0 : 1;
+        const bMod = bMods.includes(moduleFilter) ? 0 : 1;
+        if (aMod !== bMod) return aMod - bMod;
+      }
+      return 0;
+    });
     return list.map((p: any) => ({
       value: String(p.project_id),
       label: `${p.project_name} (${p.project_code || 'PROJ'})`,
-      subLabel: p.project_type_name ? `Type: ${p.project_type_name} • Modules: ${(p.modules || (p.module_types ? p.module_types.split(',') : [])).join(', ')}` : undefined,
+      subLabel: p.project_type_name ? `Type: ${p.project_type_name} • Modules: ${(p.modules || (p.module_types ? p.module_types.split(',') : [])).join(', ') || 'All'}` : undefined,
     }));
   }, [projects, formData.customer_id, moduleFilter]);
 
@@ -2596,7 +2619,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
                       <label className="form-label" style={{ marginBottom: 0 }}>
-                        Customer <span style={{ color: 'var(--danger)' }}>*</span>
+                        Customer / Vendor <span style={{ color: 'var(--danger)' }}>*</span>
                       </label>
                       <button
                         type="button"
@@ -2620,7 +2643,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                       options={customerOptions}
                       value={formData.customer_id}
                       onChange={(val) => handleCustomerChange(val)}
-                      placeholder="Search customer by name or code..."
+                      placeholder="Search customer or vendor by name or code..."
                     />
                     {errors.customer_id && (
                       <span style={{ color: 'var(--danger)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>

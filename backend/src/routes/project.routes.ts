@@ -69,4 +69,16 @@ router.get('/:projectId/customer-schedules', requirePermission('invoices', 'view
 router.get('/customer-allotments/:projectCustomerId/schedules', requirePermission('invoices', 'view'), billingCtrl.getSchedulesByProjectCustomer);
 router.post('/customer-allotments/:projectCustomerId/generate-milestones', requirePermission('invoices', 'create'), billingCtrl.generateDefaultMilestones);
 
+import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
+router.get('/:id/quotations/summary', requirePermission('projects', 'view'), requireProjectAccess('id'), WorkspaceBillingController.getProjectQuotationsSummary);
+router.get('/:id/slabs/status', requirePermission('projects', 'view'), requireProjectAccess('id'), WorkspaceBillingController.getProjectSlabsStatus);
+router.get('/:id/customer-slabs', requirePermission('projects', 'view'), requireProjectAccess('id'), WorkspaceBillingController.getProjectCustomerSlabsStatus);
+router.put('/:id/customer-slabs', requirePermission('projects', 'update'), requireProjectAccess('id'), WorkspaceBillingController.saveProjectCustomerSlabs);
+router.post('/:id/customer-slabs/demand', requirePermission('invoices', 'create'), requireProjectAccess('id'), WorkspaceBillingController.createDemandFromCustomerSlab);
+router.get('/:id/customer-slabs/customers', requirePermission('projects', 'view'), requireProjectAccess('id'), WorkspaceBillingController.getProjectCustomersWithCatchup);
+router.post('/:id/customer-slabs/customers', requirePermission('projects', 'update'), requireProjectAccess('id'), WorkspaceBillingController.addProjectCustomerWithCatchup);
+router.post('/:id/customer-extra-payment', requirePermission('invoices', 'create'), requireProjectAccess('id'), WorkspaceBillingController.createCustomerExtraPayment);
+router.post('/:id/invoices/:invoiceId/pending-demand', requirePermission('invoices', 'create'), requireProjectAccess('id'), WorkspaceBillingController.createPendingBalanceDemand);
+router.get('/:id/overview-summary', requirePermission('projects', 'view'), requireProjectAccess('id'), WorkspaceBillingController.getProjectOverviewSummary);
+
 export default router;

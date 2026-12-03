@@ -133,4 +133,14 @@ export class PlanningController {
       next(err);
     }
   }
+
+  static async downloadPdf(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Number(req.params.id);
+      const templateId = req.query.template_id ? Number(req.query.template_id) : undefined;
+      await PlanningService.generatePdf(id, res, templateId);
+    } catch (err) {
+      next(err);
+    }
+  }
 }

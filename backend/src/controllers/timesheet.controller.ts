@@ -60,11 +60,33 @@ export class TimesheetController {
       const user = (req as any).user;
       const payload = { ...req.body };
 
-      // Multi-employee batch logging support
+      // Multi-employee batch logging support (same task, same time -> hours & cost apply ONCE across the group)
       if (Array.isArray(payload.employee_ids) && payload.employee_ids.length > 0) {
+        const empIds = Array.from(new Set(payload.employee_ids.map(Number).filter((n: number) => n > 0)));
+        const count = empIds.length;
+        const totalHours = Number(payload.working_hours || 0);
+        const hasExplicitCost = payload.cost !== undefined && payload.cost !== null && payload.cost !== '' && !isNaN(Number(payload.cost));
+        const totalCost = hasExplicitCost ? Number(payload.cost) : null;
+
+        const baseHours = count > 1 ? Math.floor((totalHours / count) * 100) / 100 : totalHours;
+        const remHours = count > 1 ? Math.round((totalHours - baseHours * count) * 100) / 100 : 0;
+
+        const baseCost = totalCost !== null ? (count > 1 ? Math.floor((totalCost / count) * 100) / 100 : totalCost) : null;
+        const remCost = totalCost !== null && count > 1 ? Math.round((totalCost - (baseCost as number) * count) * 100) / 100 : 0;
+
         const results = [];
-        for (const empId of payload.employee_ids) {
-          const itemPayload = { ...payload, employee_id: Number(empId) };
+        for (let idx = 0; idx < empIds.length; idx++) {
+          const empId = empIds[idx];
+          const empHours = idx === 0 ? Math.round((baseHours + remHours) * 100) / 100 : baseHours;
+          const empCost = baseCost !== null
+            ? (idx === 0 ? Math.round((baseCost + remCost) * 100) / 100 : baseCost)
+            : undefined;
+          const itemPayload = {
+            ...payload,
+            employee_id: empId,
+            working_hours: empHours,
+            cost: empCost,
+          };
           delete itemPayload.employee_ids;
           const newTs = await this.timesheetService.createTimesheet(itemPayload);
           results.push(newTs);

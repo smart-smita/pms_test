@@ -23,4 +23,9 @@ router.post('/:id/generate-invoice', requirePermission('demands', 'create'), Dem
 router.post('/:id/record-payment', requirePermission('demands', 'update'), DemandController.recordPayment);
 router.post('/:id/send-email', requirePermission('demands', 'view'), DemandController.sendEmail);
 
+import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
+router.post('/from-slab', requirePermission('demands', 'create'), WorkspaceBillingController.createDemandFromSlab);
+router.post('/generate-eligible', requirePermission('demands', 'create'), WorkspaceBillingController.generateAllEligibleDemands);
+router.post('/:id/invoice', requirePermission('invoices', 'create'), WorkspaceBillingController.createInvoiceFromDemand);
+
 export default router;

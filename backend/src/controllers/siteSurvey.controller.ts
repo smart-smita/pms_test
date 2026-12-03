@@ -85,14 +85,14 @@ export class SiteSurveyController {
       if (!template) {
         template = await SiteSurveyTemplateRepository.getDefault();
       }
-      const { dbPool } = await import('../config/db');
-      const [compRows]: any = await dbPool.query(`SELECT * FROM company_settings LIMIT 1`).catch(() => [[]]);
+      const { SettingService } = await import('../services/setting.service');
+      const companyProfile = await new SettingService().getCompanyProfile().catch(() => ({}));
       res.json({
         success: true,
         data: {
           survey,
           template,
-          company: compRows?.[0] || null,
+          company: companyProfile || null,
         },
       });
     } catch (err) {
@@ -116,6 +116,8 @@ export class SiteSurveyController {
       if (template) {
         (survey as any).template_snapshot = template;
       }
+      const { SettingService } = await import('../services/setting.service');
+      (survey as any).company_profile = await new SettingService().getCompanyProfile().catch(() => ({}));
       const { generatePhotographicReportPDF, generateInvoiceWithSurveyPDF } = await import('../utils/pdfGenerator');
       const { dbPool } = await import('../config/db');
       const [invLinkRows]: any = await dbPool.query(

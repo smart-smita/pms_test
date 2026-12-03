@@ -18,17 +18,17 @@ export const PlanningDetailTab: React.FC<PlanningDetailTabProps> = ({ planningDa
       <div className="glass-card" style={{ padding: '1.5rem' }}>
         <h3 style={{ margin: '0 0 1rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.1rem' }}>
           <Layers size={18} style={{ color: 'var(--accent-primary)' }} />
-          Work Breakdown Structure (WBS)
+          Discipline
         </h3>
-        
+
         {wbsList.length === 0 ? (
           <p style={{ color: 'var(--text-secondary)' }}>No WBS imported from quotation.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {wbsList.map((wbs: any) => (
-              <div key={wbs.id} style={{ 
-                border: '1px solid var(--border-color)', 
-                borderRadius: '8px', 
+              <div key={wbs.id} style={{
+                border: '1px solid var(--border-color)',
+                borderRadius: '8px',
                 padding: '1rem',
                 background: 'var(--bg-secondary)'
               }}>
@@ -40,15 +40,15 @@ export const PlanningDetailTab: React.FC<PlanningDetailTabProps> = ({ planningDa
                     <Badge variant="info">{wbs.duration} Days</Badge>
                   </div>
                 </div>
-                
+
                 {/* WBS Tasks */}
                 <div style={{ marginTop: '1rem', paddingLeft: '1rem', borderLeft: '2px solid var(--border-color)' }}>
                   <h5 style={{ margin: '0 0 0.5rem 0', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Tasks</h5>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                     {tasksList.filter((t: any) => t.planning_wbs_id === wbs.id).map((task: any) => (
-                      <div key={task.id} style={{ 
-                        display: 'flex', 
-                        justifyContent: 'space-between', 
+                      <div key={task.id} style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
                         alignItems: 'center',
                         padding: '0.75rem',
                         background: 'var(--bg-primary)',

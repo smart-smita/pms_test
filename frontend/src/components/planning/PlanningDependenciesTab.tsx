@@ -14,6 +14,7 @@ import {
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
+import { showError } from '../../utils/toast';
 
 interface PlanningDependenciesTabProps {
   planning: any;
@@ -44,11 +45,35 @@ export const PlanningDependenciesTab: React.FC<PlanningDependenciesTabProps> = (
     SF: { label: 'Start-to-Finish (SF)', desc: 'Task finishes when predecessor starts', badgeVariant: 'neutral' },
   };
 
+  const wouldCreateCycle = (predId: number, succId: number, existingDeps: any[]): boolean => {
+    // Adding predId -> succId creates a cycle if predId is already reachable from succId
+    const adj = new Map<number, number[]>();
+    for (const d of existingDeps) {
+      const p = Number(d.predecessor_task_id);
+      const s = Number(d.task_id);
+      if (!adj.has(p)) adj.set(p, []);
+      adj.get(p)!.push(s);
+    }
+    const visited = new Set<number>();
+    const stack = [succId];
+    while (stack.length > 0) {
+      const curr = stack.pop()!;
+      if (curr === predId) return true;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      for (const nxt of adj.get(curr) || []) {
+        stack.push(nxt);
+      }
+    }
+    return false;
+  };
+
   const handleAddDependency = () => {
-    if (!selectedTaskId || !selectedPredecessorId) return;
+    if (!selectedTaskId || !selectedPredecessorId) {
+      return showError('Please select both a predecessor task and a successor task.');
+    }
     if (selectedTaskId === selectedPredecessorId) {
-      alert('A task cannot depend on itself!');
-      return;
+      return showError('A task cannot depend on itself!');
     }
 
     // Check if already exists
@@ -56,8 +81,16 @@ export const PlanningDependenciesTab: React.FC<PlanningDependenciesTabProps> = (
       (d: any) => d.task_id === selectedTaskId && d.predecessor_task_id === selectedPredecessorId
     );
     if (exists) {
-      alert('This dependency relationship already exists.');
-      return;
+      return showError('This dependency relationship already exists.');
+    }
+
+    // Check circular dependency chain (e.g. A -> B -> C -> A)
+    if (wouldCreateCycle(Number(selectedPredecessorId), Number(selectedTaskId), dependenciesList)) {
+      return showError('Circular dependency detected! This rule would create a dependency loop.');
+    }
+
+    if (Number(lagDays || 0) < 0) {
+      return showError('Lag days cannot be negative.');
     }
 
     const taskObj = tasksList.find((t: any) => t.id === selectedTaskId);

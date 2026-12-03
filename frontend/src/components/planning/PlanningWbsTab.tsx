@@ -20,6 +20,7 @@ import { Modal } from '../common/Modal';
 import { useConfirm } from '../../context/ConfirmationContext';
 import { useModuleFilter } from '../../context/ModuleFilterContext';
 import { useWorkCategory } from '../../context/WorkCategoryContext';
+import { showError } from '../../utils/toast';
 
 interface PlanningWbsTabProps {
   planning: any;
@@ -47,6 +48,11 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
     clientModuleConfiguration === 'discipline_only';
 
   const curSym = planning.currency_symbol || planning.currency_code || 'AED';
+  const minQuoteDate = planning.quotation_date
+    ? String(planning.quotation_date).split('T')[0]
+    : planning.created_at
+    ? String(planning.created_at).split('T')[0]
+    : '';
 
   const [expandedWbs, setExpandedWbs] = useState<Record<number, boolean>>({});
   const [editingWbsId, setEditingWbsId] = useState<number | null>(null);
@@ -151,12 +157,30 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
 
   const handleSaveEdit = () => {
     if (!editingWbsId) return;
-    const dur = calculateWorkingDays6(editForm.start_date, editForm.end_date);
-    const plannedHours = dur * 8;
+    const sDate = editForm.start_date ? String(editForm.start_date).split('T')[0] : '';
+    const eDate = editForm.end_date ? String(editForm.end_date).split('T')[0] : '';
+    if (!sDate || !eDate) {
+      return showError('Planned Start Date and Planned End Date are required');
+    }
+    if (minQuoteDate && sDate < minQuoteDate) {
+      return showError(`Planned Start Date (${sDate}) cannot be earlier than Quotation Date (${minQuoteDate})`);
+    }
+    if (eDate <= sDate) {
+      return showError('Planned End Date must be strictly greater than Planned Start Date');
+    }
+    const dur = calculateWorkingDays6(sDate, eDate);
+    const plannedHours = Number(editForm.planned_hours || 0) > 0 ? Number(editForm.planned_hours) : dur * 8;
+    const finalBudget = Number(editForm.budget_amount || (Number(editForm.planned_quantity || 1) * Number(editForm.rate || 0)) || 0);
+    if (finalBudget < 0) {
+      return showError('Discipline Budget Amount cannot be negative');
+    }
     const finalEditForm = {
       ...editForm,
+      start_date: sDate,
+      end_date: eDate,
       duration: dur,
       planned_hours: plannedHours,
+      budget_amount: finalBudget,
     };
     const updated = wbsList.map((w: any) => (w.id === editingWbsId ? { ...finalEditForm } : w));
 
@@ -228,6 +252,12 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
 
   const handleCreateWbs = () => {
     if (!newWbsName.trim()) return;
+    if (minQuoteDate && newWbsStartDate && newWbsStartDate < minQuoteDate) {
+      return showError(`Planned Start Date (${newWbsStartDate}) cannot be earlier than Quotation Date (${minQuoteDate})`);
+    }
+    if (newWbsStartDate && newWbsEndDate && newWbsEndDate <= newWbsStartDate) {
+      return showError('Planned End Date must be strictly greater than Planned Start Date');
+    }
 
     const dur = calculateWorkingDays6(newWbsStartDate, newWbsEndDate);
     const plannedHours = dur * 8;
@@ -947,6 +977,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={minQuoteDate || undefined}
                 value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const s = e.target.value;
@@ -960,6 +991,7 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={editForm.start_date ? String(editForm.start_date).split('T')[0] : (minQuoteDate || undefined)}
                 value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const end = e.target.value;
@@ -984,14 +1016,23 @@ export const PlanningWbsTab: React.FC<PlanningWbsTabProps> = ({
             </div>
           </div>
 
-          <div style={{ background: 'var(--bg-secondary)', padding: '0.65rem 0.85rem', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+          <div style={{ background: 'var(--bg-secondary)', padding: '0.65rem 0.85rem', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', fontSize: '0.82rem' }}>
             <span style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
               <Clock size={15} color="var(--accent-primary)" />
-              Planned Hours (8 hrs/day × {editForm.duration || 1} working days):
+              Planned Hours (Auto: {editForm.duration || 1}d × 8h = {(editForm.duration || 1) * 8} hrs — Editable):
             </span>
-            <strong style={{ fontSize: '1rem', color: 'var(--accent-primary)' }}>
-              {(editForm.duration || 1) * 8} hrs
-            </strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <input
+                type="number"
+                min="1"
+                step="0.5"
+                className="form-input"
+                style={{ width: '110px', textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}
+                value={editForm.planned_hours ?? (editForm.duration || 1) * 8}
+                onChange={(e) => setEditForm({ ...editForm, planned_hours: Number(e.target.value) })}
+              />
+              <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>hrs</span>
+            </div>
           </div>
 
           {isDisciplineOnly && (

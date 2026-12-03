@@ -412,9 +412,18 @@ export class QuotationService {
     return QuotationRepository.softDelete(id, userId, ipAddress);
   }
 
-  static async generatePdf(id: number, res: Response) {
+  static async generatePdf(id: number, res: Response, templateId?: number) {
     const quotation = await QuotationRepository.getById(id);
     if (!quotation) throw new Error(`Quotation with ID ${id} not found`);
+
+    if (templateId) {
+      const [tplRows]: any = await dbPool.query(`SELECT * FROM quotation_format_templates WHERE id = ?`, [templateId]);
+      if (tplRows.length > 0) {
+        quotation.format_template_id = tplRows[0].id;
+        quotation.format_template_name = tplRows[0].template_name;
+        quotation.template_snapshot = tplRows[0];
+      }
+    }
 
     return generateQuotationPDF(quotation, res);
   }

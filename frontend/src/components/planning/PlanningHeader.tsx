@@ -18,6 +18,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Printer,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
@@ -39,6 +40,7 @@ interface PlanningHeaderProps {
   onSyncSlabs?: () => void;
   onSyncTasks?: () => void;
   onSyncAllBudgets?: () => void;
+  onOpenPdfModal?: () => void;
   isSaving: boolean;
   isAdminOrManager: boolean;
 }
@@ -58,6 +60,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
   onSyncSlabs,
   onSyncTasks,
   onSyncAllBudgets,
+  onOpenPdfModal,
   isSaving,
   isAdminOrManager,
 }) => {
@@ -325,6 +328,17 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
               <ShieldAlert size={14} /> Validate
             </Button>
 
+            {onOpenPdfModal && (
+              <Button
+                variant="secondary"
+                onClick={onOpenPdfModal}
+                title="Preview / Print updated quotation PDF in Discipline Template format"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              >
+                <Printer size={14} /> Quotation PDF
+              </Button>
+            )}
+
             {planning.status !== 'approved' && (
               <Button
                 variant="secondary"
@@ -407,11 +421,10 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
             return sum + Number(s.calculated_amount || s.fixed_amount || 0);
           }, 0);
 
-          const tasksDiff = Math.abs(totalDisciplineBudget - totalTasksBudget);
-          const isTasksBalanced = tasksList.length === 0 || tasksDiff < 1.0;
-          const slabsDiff = Math.abs(totalDisciplineBudget - totalSlabsAmount);
-          const isSlabsBalanced = slabsList.length === 0 || slabsDiff < 1.0;
-          const isFullyBalanced = isTasksBalanced && isSlabsBalanced;
+          const tasksExceedDiscipline = totalDisciplineBudget > 0 && totalTasksBudget > totalDisciplineBudget + 0.01;
+          const tasksExceedSlabs = totalSlabsAmount > 0 && totalTasksBudget > totalSlabsAmount + 0.01;
+          const disciplineExceedsSlabs = totalSlabsAmount > 0 && totalDisciplineBudget > totalSlabsAmount + 0.01;
+          const hasCeilingViolation = tasksExceedDiscipline || tasksExceedSlabs || disciplineExceedsSlabs;
 
           return (
             <div
@@ -419,12 +432,12 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                 marginTop: '1rem',
                 padding: '0.85rem 1.15rem',
                 borderRadius: '8px',
-                background: isFullyBalanced
-                  ? 'rgba(16, 185, 129, 0.06)'
-                  : 'rgba(245, 158, 11, 0.08)',
-                border: isFullyBalanced
-                  ? '1px solid rgba(16, 185, 129, 0.25)'
-                  : '1px solid rgba(245, 158, 11, 0.35)',
+                background: hasCeilingViolation
+                  ? 'rgba(239, 68, 68, 0.08)'
+                  : 'rgba(16, 185, 129, 0.06)',
+                border: hasCeilingViolation
+                  ? '1px solid rgba(239, 68, 68, 0.35)'
+                  : '1px solid rgba(16, 185, 129, 0.25)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -437,7 +450,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <Layers size={16} color="var(--accent-primary)" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Discipline Budget:</span>
-                  <strong style={{ fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                  <strong style={{ fontSize: '0.92rem', color: disciplineExceedsSlabs ? '#dc2626' : 'var(--text-primary)' }}>
                     {curSym} {totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
@@ -447,7 +460,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <Briefcase size={16} color="#6366f1" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Tasks Budget:</span>
-                  <strong style={{ fontSize: '0.92rem', color: isTasksBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
+                  <strong style={{ fontSize: '0.92rem', color: (tasksExceedDiscipline || tasksExceedSlabs) ? '#dc2626' : 'var(--text-primary)' }}>
                     {curSym} {totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
@@ -457,15 +470,15 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <DollarSign size={16} color="#10b981" />
                   <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Slabs Total:</span>
-                  <strong style={{ fontSize: '0.92rem', color: isSlabsBalanced ? 'var(--text-primary)' : 'var(--warning)' }}>
+                  <strong style={{ fontSize: '0.92rem', color: 'var(--text-primary)' }}>
                     {curSym} {totalSlabsAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
               </div>
 
-              {/* Status pill & reconciliation indicator */}
+              {/* Ceiling status indicator */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                {isFullyBalanced ? (
+                {!hasCeilingViolation ? (
                   <span
                     style={{
                       display: 'inline-flex',
@@ -479,58 +492,28 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
                       borderRadius: '12px',
                     }}
                   >
-                    <CheckCircle2 size={13} /> Amounts 100% Matched
+                    <CheckCircle2 size={13} /> Within Budget Limits
                   </span>
                 ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    {!isTasksBalanced && (
-                      <span
-                        style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          color: '#d97706',
-                          background: 'rgba(245, 158, 11, 0.12)',
-                          padding: '0.25rem 0.55rem',
-                          borderRadius: '12px',
-                        }}
-                      >
-                        Tasks Delta: {curSym} {(totalDisciplineBudget - totalTasksBudget).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                      </span>
-                    )}
-                    {!isSlabsBalanced && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            color: '#d97706',
-                            background: 'rgba(245, 158, 11, 0.12)',
-                            padding: '0.25rem 0.55rem',
-                            borderRadius: '12px',
-                          }}
-                        >
-                          Slabs Delta: {curSym} {(totalDisciplineBudget - totalSlabsAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </span>
-                        {onSyncSlabs && (
-                          <Button
-                            variant="secondary"
-                            onClick={onSyncSlabs}
-                            title="Recalculate payment slab amounts from Discipline Budget"
-                            style={{
-                              fontSize: '0.72rem',
-                              padding: '0.2rem 0.55rem',
-                              background: 'rgba(245, 158, 11, 0.15)',
-                              borderColor: '#f59e0b',
-                              color: '#b45309',
-                              fontWeight: 600,
-                            }}
-                          >
-                            Sync Slabs
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      color: '#dc2626',
+                      background: 'rgba(239, 68, 68, 0.12)',
+                      padding: '0.25rem 0.65rem',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    {disciplineExceedsSlabs
+                      ? 'Discipline total exceeds Slabs total'
+                      : tasksExceedSlabs
+                      ? 'Tasks total exceeds Slabs total'
+                      : 'Tasks total exceeds Discipline total'}
+                  </span>
                 )}
               </div>
             </div>

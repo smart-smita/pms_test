@@ -248,12 +248,12 @@ The Project Registration screen captures core project attributes, commercial bud
 
 ---
 
-### Screen 4: Work Breakdown Structure (WBS) & Discipline Tree
+### Screen 4: Discipline & Discipline Tree
 *Route: `/project/workspace/:id/manage-work` | File: `frontend/src/components/projects/tabs/ManageWorkTab.tsx`*
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ Work Breakdown Structure (WBS)                           [ + Add Discipline / Node ]    │
+│ Discipline                           [ + Add Discipline / Node ]    │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │ Filter by Discipline: [ All Disciplines ▼ ]               Search WBS: [ Search...    ] │
 ├────────────────────────────────────────────────────────────────────────────────────────┤

@@ -39,6 +39,8 @@ import customerPortalRoutes from './customerPortal.routes';
 import invoiceTemplateRoutes from './invoiceTemplate.routes';
 import labourDisciplineTemplateRoutes from './labourDisciplineTemplate.routes';
 import siteSurveyTemplateRoutes from './siteSurveyTemplate.routes';
+import companyProfileRoutes from './companyProfile.routes';
+import terminologyRoutes from './terminology.routes';
 
 const router = Router();
 router.use('/auth', authRoutes);
@@ -83,5 +85,7 @@ router.use('/portal', customerPortalRoutes);
 router.use('/invoice-templates', invoiceTemplateRoutes);
 router.use('/labour-discipline-templates', labourDisciplineTemplateRoutes);
 router.use('/site-survey-templates', siteSurveyTemplateRoutes);
+router.use('/company-profile', companyProfileRoutes);
+router.use('/terminology', terminologyRoutes);
 
 export default router;

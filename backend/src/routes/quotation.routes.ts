@@ -28,4 +28,25 @@ const costSheetCtrl = new QuotationCostSheetController();
 router.get('/:quotationId/cost-sheet', requirePermission('quotations', 'view'), costSheetCtrl.getCostSheet);
 router.post('/:quotationId/cost-sheet', requirePermission('quotations', 'update'), costSheetCtrl.saveCostSheet);
 
+import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
+import { QuotationVendorBillingController } from '../controllers/quotationVendorBilling.controller';
+
+// Quotation-Wise Vendor Slab Invoices & Payment Receipts (Tab 1 Vendor Execution Side)
+router.get('/vendor-invoices/:vendorInvoiceId/pdf', requirePermission('quotations', 'view'), QuotationVendorBillingController.downloadInvoicePdf);
+router.post('/vendor-invoices/:vendorInvoiceId/payments', requirePermission('quotations', 'update'), QuotationVendorBillingController.recordPayment);
+router.get('/vendor-payments/:paymentId/receipt-pdf', requirePermission('quotations', 'view'), QuotationVendorBillingController.downloadReceiptPdf);
+router.get('/:id/vendor-slabs', requirePermission('quotations', 'view'), QuotationVendorBillingController.getVendorBilling);
+router.post('/:id/slabs/:slabId/vendor-invoice', requirePermission('quotations', 'update'), QuotationVendorBillingController.generateSlabInvoice);
+
+router.get('/:id/workspace-financials', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationWorkspaceFinancials);
+router.get('/:id/disciplines/progress', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationDisciplinesProgress);
+router.post('/:id/disciplines', requirePermission('quotations', 'update'), WorkspaceBillingController.addQuotationDiscipline);
+router.put('/:id/disciplines/:qdId', requirePermission('quotations', 'update'), WorkspaceBillingController.updateQuotationDiscipline);
+router.delete('/:id/disciplines/:qdId', requirePermission('quotations', 'update'), WorkspaceBillingController.deleteQuotationDiscipline);
+router.post('/:id/disciplines/:qdId/tasks', requirePermission('tasks', 'create'), WorkspaceBillingController.addTaskToQuotationDiscipline);
+router.get('/:id/slabs/status', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationSlabsStatus);
+router.put('/:id/slabs', requirePermission('quotations', 'update'), WorkspaceBillingController.saveQuotationSlabs);
+router.post('/:id/slabs/:slabId/vendor-pay', requirePermission('quotations', 'update'), WorkspaceBillingController.recordVendorSlabPayment);
+router.post('/:id/extra', requirePermission('quotations', 'create'), WorkspaceBillingController.createExtraQuotation);
+
 export default router;

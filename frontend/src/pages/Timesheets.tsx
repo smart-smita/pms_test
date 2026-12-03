@@ -133,7 +133,13 @@ export const Timesheets: React.FC<{ projectId?: number, onNavigate?: (page: stri
       if (projRes.data) setProjects(projRes.data.map((p) => ({ id: p.project_id, name: p.project_name })));
       if (wbsRes.data) setWbsList(wbsRes.data.map((w) => ({ id: w.id, name: w.wbs_name, project_id: w.project_id })));
       if (taskRes.data) setTasks(taskRes.data.map((t) => ({ id: t.task_id, name: t.task_name, project_id: t.project_id, wbs_id: t.wbs_id })));
-      if (empRes.data) setEmployees(empRes.data.map((e) => ({ id: e.employee_id, name: e.name })));
+      if (empRes.data) {
+        setEmployees(
+          empRes.data
+            .filter((e: any) => !['super admin', 'superadmin', 'admin'].includes(String(e.role_name || '').trim().toLowerCase()))
+            .map((e) => ({ id: e.employee_id, name: e.name }))
+        );
+      }
     } catch (err) {
       console.error('Error fetching master data:', err);
     }

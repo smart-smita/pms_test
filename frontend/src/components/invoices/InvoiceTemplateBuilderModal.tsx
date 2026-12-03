@@ -46,6 +46,8 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
   const [currencies, setCurrencies] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'basic' | 'sections' | 'header' | 'customer' | 'columns' | 'payment' | 'footer' | 'preview'>('basic');
   const [previewMode, setPreviewMode] = useState<'visual_drag' | 'clean_preview'>('visual_drag');
+  const [showSplitPreview, setShowSplitPreview] = useState(true);
+  const [companyResolved, setCompanyResolved] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
 
@@ -169,12 +171,34 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
 
     const fetchMasters = async () => {
       try {
-        const [cRes, currRes] = await Promise.all([
+        const [cRes, currRes, compRes] = await Promise.all([
           apiRequest('/masters/countries'),
           apiRequest('/masters/currencies'),
+          apiRequest<any>('/company-profile/resolved').catch(() => null),
         ]);
         if (cRes.success) setCountries(cRes.data || []);
         if (currRes.success) setCurrencies(currRes.data || []);
+        if (compRes?.success && compRes.data?.effective) {
+          const eff = compRes.data.effective;
+          setCompanyResolved(compRes.data);
+          if (!templateId) {
+            setHeaderConfig((prev: any) => ({
+              ...prev,
+              company_name: eff.company_name || prev.company_name,
+              address: eff.full_address || eff.address || prev.address,
+              contact: eff.phone || prev.contact,
+              email: eff.email || prev.email,
+              website: eff.website_url || prev.website,
+              tax_id_value: eff.tax_reg_number || eff.gstin || prev.tax_id_value,
+              pan_number: eff.pan || prev.pan_number,
+              logo_base64: eff.invoice_logo || eff.main_logo || prev.logo_base64 || '',
+            }));
+            setFooterConfig((prev: any) => ({
+              ...prev,
+              signatory_label: `For ${eff.company_name || 'Company'}\nAuthorized Signatory`,
+            }));
+          }
+        }
       } catch (e) {
         console.error('Failed to load countries/currencies:', e);
       }
@@ -559,7 +583,7 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
     <div
       style={{
         width: '100%',
-        maxWidth: isFullPage ? '100%' : (activeTab === 'preview' ? '1120px' : '980px'),
+        maxWidth: isFullPage ? '100%' : (showSplitPreview || activeTab === 'preview' ? '1380px' : '980px'),
         height: isFullPage ? 'auto' : '90vh',
         minHeight: isFullPage ? '82vh' : undefined,
         backgroundColor: 'var(--bg-card, #ffffff)',
@@ -786,7 +810,9 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
         </div>
 
         {/* Modal Body / Tab Content */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '1.75rem', backgroundColor: activeTab === 'preview' ? 'var(--bg-primary, #f1f5f9)' : 'var(--bg-card, #ffffff)' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: '1.5rem', backgroundColor: activeTab === 'preview' ? 'var(--bg-primary, #f1f5f9)' : 'var(--bg-card, #ffffff)' }}>
+          <div style={activeTab !== 'preview' && showSplitPreview ? { display: 'grid', gridTemplateColumns: 'minmax(400px, 1fr) 460px', gap: '1.5rem', alignItems: 'start' } : undefined}>
+          <div>
           {/* TAB 1: BASIC SETUP */}
           {activeTab === 'basic' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
@@ -1395,6 +1421,65 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
                   </div>
                 )}
               </div>
+              <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-primary, #f8fafc)', border: '1px dashed var(--border-color, #cbd5e1)', borderRadius: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  {(headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo) ? (
+                    <img
+                      src={headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo}
+                      alt="Logo"
+                      style={{ height: '38px', maxWidth: '85px', objectFit: 'contain', background: '#fff', padding: '2px', borderRadius: '4px' }}
+                    />
+                  ) : (
+                    <Building2 size={22} color="#64748b" />
+                  )}
+                  <div>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700 }}>Company Logo & Branding</div>
+                    <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Auto-synced from Settings → Company Profile</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+                  {companyResolved?.effective && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const eff = companyResolved.effective;
+                        setHeaderConfig({
+                          ...headerConfig,
+                          company_name: eff.company_name || headerConfig.company_name,
+                          address: eff.full_address || eff.address || headerConfig.address,
+                          contact: eff.phone || headerConfig.contact,
+                          email: eff.email || headerConfig.email,
+                          website: eff.website_url || headerConfig.website,
+                          tax_id_value: eff.tax_reg_number || eff.gstin || headerConfig.tax_id_value,
+                          pan_number: eff.pan || headerConfig.pan_number,
+                          logo_base64: eff.invoice_logo || eff.main_logo || headerConfig.logo_base64 || '',
+                        });
+                      }}
+                      style={{ padding: '0.35rem 0.65rem', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Sync Company Profile
+                    </button>
+                  )}
+                  <label style={{ padding: '0.35rem 0.65rem', borderRadius: '6px', background: '#4f46e5', color: '#fff', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer' }}>
+                    Upload Logo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const r = new FileReader();
+                        r.onload = () => {
+                          if (typeof r.result === 'string') setHeaderConfig({ ...headerConfig, logo_base64: r.result });
+                        };
+                        r.readAsDataURL(f);
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div style={{ gridColumn: 'span 2' }}>
                 <label style={labelStyle}>
                   Company Name (Header Title)
@@ -1978,6 +2063,110 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
             </div>
           )}
 
+          </div>{/* End Left Form Column */}
+
+          {/* RIGHT COLUMN: IMMEDIATE LIVE INVOICE PREVIEW */}
+          {activeTab !== 'preview' && showSplitPreview && (
+            <div style={{ position: 'sticky', top: '0.25rem', backgroundColor: 'var(--bg-primary, #f1f5f9)', border: '1px solid var(--border-color, #e2e8f0)', borderRadius: '10px', padding: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#4f46e5', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Eye size={14} /> Immediate Live Preview
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSplitPreview(false)}
+                  style={{ fontSize: '0.72rem', border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }}
+                >
+                  Hide
+                </button>
+              </div>
+              <div style={{ background: '#ffffff', color: textColor, border: `1px solid ${borderColor}`, borderRadius: '6px', padding: '1rem', fontSize: '0.72rem', boxShadow: '0 4px 14px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {/* Header */}
+                {headerConfig.show_header !== false && (
+                  <div style={{ background: designStyle.includes('modern') || designStyle === 'premium_business' ? headerBg : 'transparent', color: designStyle.includes('modern') || designStyle === 'premium_business' ? '#fff' : textColor, borderBottom: `2px solid ${primaryColor}`, padding: '0.6rem', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start' }}>
+                      {headerConfig.show_logo !== false && (headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo) && (
+                        <img src={headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo} alt="Logo" style={{ maxHeight: '36px', maxWidth: '72px', objectFit: 'contain', background: '#fff', padding: '2px', borderRadius: '3px' }} />
+                      )}
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>{headerConfig.company_name || companyResolved?.effective?.company_name || 'Company Name'}</div>
+                        <div style={{ fontSize: '0.68rem', opacity: 0.85 }}>{headerConfig.address || companyResolved?.effective?.full_address || 'Company Address'}</div>
+                        <div style={{ fontSize: '0.66rem', opacity: 0.85 }}>
+                          {[headerConfig.contact && `Ph: ${headerConfig.contact}`, headerConfig.email && `Email: ${headerConfig.email}`].filter(Boolean).join(' • ')}
+                        </div>
+                        {headerConfig.tax_id_value && <div style={{ fontSize: '0.68rem', fontWeight: 700 }}>{headerConfig.tax_id_label || 'Tax ID'}: {headerConfig.tax_id_value}</div>}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontWeight: 900, fontSize: '0.88rem', color: designStyle.includes('modern') || designStyle === 'premium_business' ? '#fff' : primaryColor }}>{headerConfig.invoice_title || 'TAX INVOICE'}</div>
+                      <div style={{ fontWeight: 700 }}>#{invoicePrefix}-2026-0001</div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Customer & Project */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', background: accentColor, padding: '0.5rem', borderRadius: '4px' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, color: primaryColor, fontSize: '0.66rem' }}>BILLED TO</div>
+                    <div style={{ fontWeight: 700 }}>{customerConfig.show_name !== false ? 'Al Noor Construction LLC' : 'Customer'}</div>
+                    {customerConfig.show_address !== false && <div style={{ fontSize: '0.66rem', color: '#475569' }}>Business Bay, Tower B</div>}
+                    {customerConfig.show_tax_id !== false && <div style={{ fontSize: '0.66rem' }}>Tax ID: 1004567890</div>}
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontWeight: 700, color: primaryColor, fontSize: '0.66rem' }}>PROJECT</div>
+                    <div style={{ fontWeight: 700 }}>PRJ-2026-001</div>
+                    <div style={{ fontSize: '0.66rem', color: '#475569' }}>Date: {new Date().toLocaleDateString()}</div>
+                  </div>
+                </div>
+
+                {/* Columns Preview */}
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.68rem' }}>
+                  <thead>
+                    <tr style={{ background: tableHeaderBg, color: '#fff' }}>
+                      {itemColumnsConfig.filter((c) => c.visible).map((c) => (
+                        <th key={c.key} style={{ padding: '0.35rem 0.4rem', textAlign: c.align || 'left' }}>{c.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style={{ borderBottom: `1px solid ${borderColor}` }}>
+                      {itemColumnsConfig.filter((c) => c.visible).map((c, idx) => (
+                        <td key={c.key} style={{ padding: '0.35rem 0.4rem', textAlign: c.align || 'left' }}>
+                          {c.key === 'sr_no' ? '1' : c.key === 'description' ? 'Civil & Structural Works' : c.key === 'qty' ? '1' : idx === itemColumnsConfig.filter((x) => x.visible).length - 1 ? '50,000.00' : '50,000'}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+
+                {/* Totals */}
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ width: '190px', fontSize: '0.7rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal:</span><span>50,000.00</span></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Tax (5%):</span><span>2,500.00</span></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, color: primaryColor, borderTop: `1px solid ${borderColor}`, paddingTop: '2px', marginTop: '2px' }}>
+                      <span>Grand Total:</span><span>52,500.00</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bank & Footer */}
+                {paymentConfig.show_bank_details !== false && (
+                  <div style={{ fontSize: '0.66rem', background: footerBg, padding: '0.4rem', borderRadius: '4px', border: `1px solid ${borderColor}` }}>
+                    <strong>Bank:</strong> {paymentConfig.bank_name || companyResolved?.bank?.bank_name || 'HDFC / Emirates NBD'} • <strong>A/C:</strong> {paymentConfig.account_number || companyResolved?.bank?.account_number || 'XXXX1234'}
+                  </div>
+                )}
+                {footerConfig.show_footer !== false && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '0.64rem', color: '#64748b', borderTop: `1px solid ${borderColor}`, paddingTop: '0.4rem' }}>
+                    <div style={{ maxWidth: '60%', whiteSpace: 'pre-line' }}>{footerConfig.terms_and_conditions}</div>
+                    <div style={{ textAlign: 'right', fontWeight: 700, color: textColor, whiteSpace: 'pre-line' }}>{footerConfig.signatory_label}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          </div>{/* End Split Grid Wrapper */}
+
           {/* TAB: LIVE A4 DOCUMENT PREVIEW WITH DRAG & DROP & LETTERHEAD */}
           {activeTab === 'preview' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', alignItems: 'center' }}>
@@ -2187,24 +2376,42 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
                             )}
                           </div>
                         ) : (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid #0f172a', paddingBottom: '1.25rem' }}>
-                            <div>
-                              <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                                {headerConfig.company_name || 'PMS Construction Pvt Ltd'}
-                              </div>
-                              <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: '0.25rem', maxWidth: '380px' }}>
-                                {headerConfig.address || 'Company Address Line'}
-                              </div>
-                              {headerConfig.tax_id_label && (
-                                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginTop: '0.35rem' }}>
-                                  {headerConfig.tax_id_label}: <span style={{ color: '#4f46e5' }}>{headerConfig.tax_id_value || 'PENDING-REG'}</span>
-                                </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `2px solid ${primaryColor}`, paddingBottom: '1.25rem', gap: '1rem' }}>
+                            <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'flex-start' }}>
+                              {headerConfig.show_logo !== false && (headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo) && (
+                                <img
+                                  src={headerConfig.logo_base64 || companyResolved?.effective?.invoice_logo || companyResolved?.effective?.main_logo}
+                                  alt="Company Logo"
+                                  style={{ maxHeight: '56px', maxWidth: '110px', objectFit: 'contain' }}
+                                />
                               )}
-                              {headerConfig.pan_number && (
-                                <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                                  PAN / Reg: {headerConfig.pan_number}
+                              <div>
+                                <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+                                  {headerConfig.company_name || companyResolved?.effective?.company_name || 'Company Name'}
                                 </div>
-                              )}
+                                <div style={{ fontSize: '0.82rem', color: '#475569', marginTop: '0.2rem', maxWidth: '380px' }}>
+                                  {headerConfig.address || companyResolved?.effective?.full_address || 'Company Address Line'}
+                                </div>
+                                {(headerConfig.contact || headerConfig.email || headerConfig.website) && (
+                                  <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: '0.2rem' }}>
+                                    {[
+                                      headerConfig.contact ? `Ph: ${headerConfig.contact}` : '',
+                                      headerConfig.email ? `Email: ${headerConfig.email}` : '',
+                                      headerConfig.website || '',
+                                    ].filter(Boolean).join(' • ')}
+                                  </div>
+                                )}
+                                {headerConfig.tax_id_label && (
+                                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', marginTop: '0.3rem' }}>
+                                    {headerConfig.tax_id_label}: <span style={{ color: primaryColor }}>{headerConfig.tax_id_value || 'PENDING-REG'}</span>
+                                  </div>
+                                )}
+                                {headerConfig.pan_number && (
+                                  <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                                    PAN / Reg: {headerConfig.pan_number}
+                                  </div>
+                                )}
+                              </div>
                             </div>
 
                             <div style={{ textAlign: 'right' }}>

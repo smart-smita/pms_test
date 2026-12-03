@@ -453,9 +453,17 @@ export const ProjectListTab: React.FC<ProjectListTabProps> = ({
                     {formatDate(proj.end_date)}
                   </td>
 
-                  {/* Budget Amount */}
-                  <td style={{ padding: '0.9rem 1rem', fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
-                    {proj.currency_symbol || proj.currency_code || '₹'} {Number(proj.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
+                  {/* Budget & Quotation Financials */}
+                  <td style={{ padding: '0.9rem 1rem', fontSize: '0.82rem' }}>
+                    <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.88rem' }}>
+                      {proj.currency_symbol || proj.currency_code || '₹'} {Number((proj as any).total_quotation_value || proj.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '0.15rem' }}>
+                      Quotes: <strong>{(proj as any).quotations_count ?? 0}</strong> • Inv: <strong style={{ color: '#3b82f6' }}>{Number((proj as any).invoiced_amount || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                      Rec: <strong style={{ color: '#10b981' }}>{Number((proj as any).received_amount || 0).toLocaleString('en-IN')}</strong> • Out: <strong style={{ color: '#ef4444' }}>{Number(Math.max(0, Number((proj as any).invoiced_amount || 0) - Number((proj as any).received_amount || 0))).toLocaleString('en-IN')}</strong>
+                    </div>
                   </td>
 
                   {/* Progress */}

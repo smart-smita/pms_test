@@ -12,6 +12,7 @@ export class ProjectRepository {
         p.customer_id, cust.customer_name,
         COALESCE(p.customer_management_type, 'single_customer') AS customer_management_type,
         p.project_type_id, pt.type_name AS project_type_name,
+        p.company_location_id, cl.location_name AS company_location_name, cl.location_code AS company_location_code,
         p.start_date, p.end_date, 
         COALESCE(p.currency_id, q.currency_id, q_plan.currency_id) AS currency_id, 
         COALESCE(cur.currency_code, cur_q.currency_code, cur_qp.currency_code, 'AED') AS currency_code, 
@@ -38,8 +39,13 @@ export class ProjectRepository {
         p.nationality_id, n.nationality_name, p.country_id, co.country_name,
         p.latitude, p.longitude, p.radius_meters, p.project_date, p.status, p.note, p.budget_amount, p.created_at, p.updated_at, p.is_deleted,
         (SELECT GROUP_CONCAT(DISTINCT module_type) FROM project_modules WHERE project_id = p.project_id) AS module_types,
+        COALESCE((SELECT COUNT(*) FROM quotations qm WHERE qm.project_id = p.project_id AND qm.is_deleted = 0 AND qm.status = 'approved' AND NOT EXISTS (SELECT 1 FROM planning pl WHERE pl.quotation_id = qm.quotation_id AND pl.id = (SELECT MAX(p2.id) FROM planning p2 WHERE p2.quotation_id = qm.quotation_id) AND pl.status != 'approved')), 0) AS quotations_count,
+        COALESCE((SELECT SUM(qm.total_amount) FROM quotations qm WHERE qm.project_id = p.project_id AND qm.is_deleted = 0 AND qm.status = 'approved' AND NOT EXISTS (SELECT 1 FROM planning pl WHERE pl.quotation_id = qm.quotation_id AND pl.id = (SELECT MAX(p2.id) FROM planning p2 WHERE p2.quotation_id = qm.quotation_id) AND pl.status != 'approved')), 0) AS total_quotation_value,
+        COALESCE((SELECT SUM(inv.total_amount) FROM invoices inv WHERE inv.project_id = p.project_id AND inv.status != 'cancelled' AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)), 0) AS invoiced_amount,
+        COALESCE((SELECT SUM(ip.amount) FROM invoice_payments ip JOIN invoices inv ON ip.invoice_id = inv.invoice_id WHERE inv.project_id = p.project_id AND inv.status != 'cancelled'), 0) AS received_amount,
         COALESCE(wbs_stats.total_wbs, 0) AS task_count,
         COALESCE(wbs_stats.completed_wbs, 0) AS completed_task_count,
+        COALESCE(wbs_stats.discipline_progress_sum, 0) AS discipline_progress_sum,
         COALESCE(wbs_stats.total_planned_hours, 0) AS total_planned_hours,
         COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_actual_hours,
@@ -50,6 +56,7 @@ export class ProjectRepository {
       LEFT JOIN employees     pm   ON p.project_manager_id  = pm.employee_id
       LEFT JOIN customers     cust ON p.customer_id         = cust.customer_id
       LEFT JOIN project_types pt   ON p.project_type_id = pt.type_id
+      LEFT JOIN company_locations cl ON p.company_location_id = cl.location_id
       LEFT JOIN countries     co   ON p.country_id      = co.country_id
       LEFT JOIN communities   cm   ON p.community_id    = cm.community_id
       LEFT JOIN nationalities n    ON p.nationality_id  = n.nationality_id
@@ -63,6 +70,14 @@ export class ProjectRepository {
         SELECT pw.project_id,
           COUNT(pw.id) AS total_wbs,
           SUM(pw.total_hours) AS total_planned_hours,
+          SUM(
+            COALESCE(
+              (SELECT AVG(CASE WHEN t_sub.status = 'completed' THEN 100 ELSE COALESCE(t_sub.progress_percentage, 0) END)
+               FROM tasks t_sub
+               WHERE t_sub.wbs_id = pw.id AND (t_sub.is_deleted = 0 OR t_sub.is_deleted IS NULL)),
+              0
+            )
+          ) AS discipline_progress_sum,
           SUM(CASE WHEN 
             GREATEST(
               COALESCE(pw.actual_hours, 0),
@@ -140,7 +155,7 @@ export class ProjectRepository {
       const modules = moduleTypesStr ? moduleTypesStr.split(',') : [];
       const taskCount = Number(r.task_count || 0);
       const completedCount = Number(r.completed_task_count || 0);
-      const progress = taskCount > 0 ? Math.round((completedCount / taskCount) * 100) : 0;
+      const progress = taskCount > 0 ? Math.round((Number(r.discipline_progress_sum || 0) / taskCount) * 100) / 100 : 0;
       
       const plannedHrs = Number(r.total_planned_hours || 0);
       const actualHrs = Number(r.total_actual_hours || 0);
@@ -195,6 +210,7 @@ export class ProjectRepository {
     project_name: string;
     customer_id?: number | null;
     project_type_id?: number | null;
+    company_location_id?: number | null;
     emreads_id?: string | null;
     contact_email?: string | null;
     community_id?: number | null;
@@ -219,15 +235,16 @@ export class ProjectRepository {
   }): Promise<number> {
     const [result] = await dbPool.execute<ResultSetHeader>(
       `INSERT INTO projects (
-        project_code, project_name, customer_id, project_type_id, emreads_id, contact_email,
+        project_code, project_name, customer_id, project_type_id, company_location_id, emreads_id, contact_email,
         community_id, nationality_id, country_id, currency_id, project_address, client_name, client_code,
         latitude, longitude, radius_meters, project_date, start_date, end_date, status, note, budget_amount, planning_required, planning_id
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.project_code,
         data.project_name,
         data.customer_id || null,
         data.project_type_id || null,
+        data.company_location_id || null,
         data.emreads_id || null,
         data.contact_email || null,
         data.community_id || null,
@@ -273,6 +290,7 @@ export class ProjectRepository {
     if (data.project_name !== undefined) { fields.push('project_name = ?'); params.push(data.project_name); }
     if (data.customer_id !== undefined) { fields.push('customer_id = ?'); params.push(data.customer_id); }
     if (data.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(data.project_type_id || null); }
+    if ((data as any).company_location_id !== undefined) { fields.push('company_location_id = ?'); params.push((data as any).company_location_id || null); }
     if (data.emreads_id !== undefined) { fields.push('emreads_id = ?'); params.push(data.emreads_id); }
     if (data.contact_email !== undefined) { fields.push('contact_email = ?'); params.push(data.contact_email); }
     if (data.community_id !== undefined) { fields.push('community_id = ?'); params.push(data.community_id); }

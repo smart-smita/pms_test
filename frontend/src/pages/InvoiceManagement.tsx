@@ -39,7 +39,7 @@ export const InvoiceManagement: React.FC<InvoiceManagementProps> = ({ initialTab
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [countryFilter, setCountryFilter] = useState<number | ''>('');
   const [moduleFilter, setModuleFilter] = useState<string>(globalModule && globalModule !== 'all' ? globalModule : 'all');
-  const [documentTypeFilter, setDocumentTypeFilter] = useState<'all' | 'invoice' | 'demand' | 'receipt'>('all');
+  const [documentTypeFilter, setDocumentTypeFilter] = useState<'all' | 'invoice' | 'demand' | 'receipt'>('invoice');
   const [designStyleFilter, setDesignStyleFilter] = useState<'all' | 'classic' | 'modern' | 'minimalist' | 'compact'>('all');
   const [builderModalOpen, setBuilderModalOpen] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<number | null>(null);

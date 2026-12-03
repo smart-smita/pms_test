@@ -18,7 +18,7 @@ export class AttendanceController {
 
     try {
       let targetEmployeeId = req.user.employee_id;
-      if (req.user.role_name === 'Admin' && parseResult.data.employee_id) {
+      if ((req.user.role_name === 'Admin' || req.user.role_name === 'Super Admin') && parseResult.data.employee_id) {
         targetEmployeeId = parseResult.data.employee_id;
       }
       

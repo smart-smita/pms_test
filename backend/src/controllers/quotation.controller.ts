@@ -146,7 +146,8 @@ export class QuotationController {
           return res.status(403).json({ success: false, message: 'Forbidden: Quotation does not belong to you.' });
         }
       }
-      await QuotationService.generatePdf(id, res);
+      const templateId = req.query.template_id ? Number(req.query.template_id) : undefined;
+      await QuotationService.generatePdf(id, res, templateId);
     } catch (err) {
       next(err);
     }

@@ -131,6 +131,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   const [sourceQuotationId, setSourceQuotationId] = useState('');
   const [quotationReference, setQuotationReference] = useState('');
   const [projectTypeId, setProjectTypeId] = useState('');
+  const [companyLocationId, setCompanyLocationId] = useState('');
+  const [companyLocations, setCompanyLocations] = useState<any[]>([]);
   const [projectManagerId, setProjectManagerId] = useState('');
   const [managersList, setManagersList] = useState<any[]>([]);
   const [currencyId, setCurrencyId] = useState('1');
@@ -339,7 +341,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       apiRequest<any[]>('/materials/master'),
       apiRequest<any[]>('/equipment'),
       apiRequest<any[]>('/employees'),
-    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes, empRes]) => {
+      apiRequest<any[]>('/company-profile/locations?active=true'),
+    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes, empRes, locRes]) => {
       if (cRes.success && cRes.data) setCustomers(cRes.data);
       if (qRes.success && qRes.data) setQuotations(qRes.data);
       if (ptRes.success && ptRes.data) setProjectTypes(ptRes.data);
@@ -350,6 +353,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       if (matRes.success && matRes.data) setMaterialsList(matRes.data);
       if (eqRes.success && eqRes.data) setEquipmentList(eqRes.data);
       if (empRes.success && empRes.data) setManagersList(empRes.data);
+      if (locRes.success && locRes.data) setCompanyLocations(locRes.data);
     });
 
     if (projectId) {
@@ -370,6 +374,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           if (p.source_quotation_id) setSourceQuotationId(String(p.source_quotation_id));
           if (p.quotation_reference) setQuotationReference(p.quotation_reference);
           setProjectTypeId(p.project_type_id ? String(p.project_type_id) : '');
+          setCompanyLocationId(p.company_location_id ? String(p.company_location_id) : '');
           if (p.project_manager_id) setProjectManagerId(String(p.project_manager_id));
           setCurrencyId(p.currency_id ? String(p.currency_id) : '1');
           setBudgetAmount(p.budget_amount ? String(p.budget_amount) : '0');
@@ -393,7 +398,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               if (qRes.success && qRes.data && Array.isArray(qRes.data.disciplines)) {
                 sourceQuotDisciplines = qRes.data.disciplines;
               }
-            } catch (_e) {}
+            } catch (_e) { }
           }
         }
 
@@ -409,7 +414,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                   if (Array.isArray(parsed.labours)) wLabours = parsed.labours;
                   if (Array.isArray(parsed.materials)) wMaterials = parsed.materials;
                   if (Array.isArray(parsed.contractors)) wContractors = parsed.contractors;
-                } catch (_e) {}
+                } catch (_e) { }
               }
 
               // Fallback match from source quotation if labours & materials still empty
@@ -1222,6 +1227,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       source_quotation_id: sourceQuotationId ? Number(sourceQuotationId) : null,
       quotation_reference: quotationReference || null,
       project_type_id: projectTypeId ? Number(projectTypeId) : null,
+      company_location_id: companyLocationId ? Number(companyLocationId) : null,
       project_manager_id: projectManagerId ? Number(projectManagerId) : null,
       currency_id: Number(currencyId || 1),
       budget_amount: finalBudget,
@@ -1247,8 +1253,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
         const matCost = hasMaterials ? Number(w.planned_material_cost || 0) : 0;
         const taskBudget = Number(w.budget_amount) > 0 ? Number(w.budget_amount) : (labCost + matCost);
 
-        const calculatedType = isDisciplineOnly 
-          ? 'discipline' 
+        const calculatedType = isDisciplineOnly
+          ? 'discipline'
           : (hasLabour && hasMaterials ? (w.wbs_type || 'both') : hasLabour ? 'labour' : hasMaterials ? 'material' : 'discipline');
 
         return {
@@ -1589,6 +1595,20 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                 required
               />
 
+              {/* Company Branch / Location */}
+              <FormSelect
+                label="Company Branch / Location (for Document Branding)"
+                value={companyLocationId}
+                onChange={(e) => setCompanyLocationId(e.target.value)}
+                options={[
+                  { value: '', label: 'Default Company Head Office' },
+                  ...companyLocations.map((loc) => ({
+                    value: String(loc.location_id),
+                    label: `${loc.location_name} (${loc.location_code})${loc.is_default ? ' — Default' : ''}`,
+                  })),
+                ]}
+              />
+
               {/* Assigned Project Manager */}
               <FormSelect
                 label="Assign Project Manager"
@@ -1731,7 +1751,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Layers size={18} color={(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? '#4f46e5' : '#a855f7'} /> {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? 'Project Disciplines & Turnkey Scope' : 'Work Breakdown Structure (WBS)'}
+                  <Layers size={18} color={(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? '#4f46e5' : '#a855f7'} /> {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? 'Project Disciplines & Turnkey Scope' : 'Discipline'}
                 </h3>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
                   {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline))
@@ -2018,7 +2038,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                       style={{
                         display: 'grid',
                         gridTemplateColumns: (isDisciplineOnly || wbs.wbs_type === 'discipline')
-                          ? 'repeat(auto-fit, minmax(130px, 1fr))' 
+                          ? 'repeat(auto-fit, minmax(130px, 1fr))'
                           : 'repeat(auto-fit, minmax(140px, 1fr))',
                         gap: '0.75rem',
                         background: 'rgba(0,0,0,0.15)',
@@ -2039,7 +2059,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                               onChange={(e) => {
                                 const q = Math.max(0, parseFloat(e.target.value) || 0);
                                 const r = Number(wbs.rate || 0);
-                                handleUpdateWbs(wbs.id, { 
+                                handleUpdateWbs(wbs.id, {
                                   planned_quantity: q,
                                   budget_amount: r > 0 ? Math.round(q * r * 100) / 100 : wbs.budget_amount,
                                 });
@@ -2069,7 +2089,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                               onChange={(e) => {
                                 const r = Math.max(0, parseFloat(e.target.value) || 0);
                                 const q = Number(wbs.planned_quantity || 1);
-                                handleUpdateWbs(wbs.id, { 
+                                handleUpdateWbs(wbs.id, {
                                   rate: r,
                                   budget_amount: Math.round(q * r * 100) / 100,
                                 });
@@ -2586,131 +2606,131 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
                     {/* CONTRACTOR DETAILS SECTION (Only when Labour module is active for this project) */}
                     {hasLabour && wbs.wbs_type !== 'material' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
-                    <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
-                          <span>🤝</span> CONTRACTOR DETAILS ({(wbs.contractors || []).length})
+                      <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
+                            <span>🤝</span> CONTRACTOR DETAILS ({(wbs.contractors || []).length})
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleAddContractorToWbs(wbs.id)}
+                            style={{
+                              fontSize: '0.75rem',
+                              color: '#8b5cf6',
+                              background: 'rgba(139, 92, 246, 0.08)',
+                              border: '1px dashed rgba(139, 92, 246, 0.3)',
+                              padding: '0.25rem 0.6rem',
+                              borderRadius: 'var(--radius-sm, 4px)',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.2rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Plus size={12} /> Add Contractor
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAddContractorToWbs(wbs.id)}
-                          style={{
-                            fontSize: '0.75rem',
-                            color: '#8b5cf6',
-                            background: 'rgba(139, 92, 246, 0.08)',
-                            border: '1px dashed rgba(139, 92, 246, 0.3)',
-                            padding: '0.25rem 0.6rem',
-                            borderRadius: 'var(--radius-sm, 4px)',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.2rem',
-                            fontWeight: 600,
-                          }}
-                        >
-                          <Plus size={12} /> Add Contractor
-                        </button>
-                      </div>
 
-                      {(wbs.contractors || []).length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                          {wbs.contractors!.map((c) => (
-                            <div
-                              key={c.id}
-                              style={{
-                                background: 'var(--bg-secondary, rgba(255,255,255,0.03))',
-                                border: '1px solid var(--border-color)',
-                                borderLeft: '4px solid #8b5cf6',
-                                borderRadius: '8px',
-                                padding: '0.85rem',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.75rem',
-                                position: 'relative',
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveContractorFromWbs(wbs.id, c.id)}
-                                style={{
-                                  position: 'absolute',
-                                  top: '0.75rem',
-                                  right: '0.75rem',
-                                  color: 'var(--danger, #ef4444)',
-                                  background: 'rgba(239, 68, 68, 0.1)',
-                                  width: '26px',
-                                  height: '26px',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  borderRadius: '4px',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                }}
-                                title="Remove Contractor"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-
+                        {(wbs.contractors || []).length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                            {wbs.contractors!.map((c) => (
                               <div
+                                key={c.id}
                                 style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                                  background: 'var(--bg-secondary, rgba(255,255,255,0.03))',
+                                  border: '1px solid var(--border-color)',
+                                  borderLeft: '4px solid #8b5cf6',
+                                  borderRadius: '8px',
+                                  padding: '0.85rem',
+                                  display: 'flex',
+                                  flexDirection: 'column',
                                   gap: '0.75rem',
-                                  paddingRight: '2.5rem',
+                                  position: 'relative',
                                 }}
                               >
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
-                                  <input
-                                    className="form-input"
-                                    value={c.contractor_name}
-                                    onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { contractor_name: e.target.value })}
-                                    placeholder="Contractor Firm Name"
-                                  />
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
-                                  <input
-                                    className="form-input"
-                                    value={c.work_description}
-                                    onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { work_description: e.target.value })}
-                                    placeholder="Scope / Work Execution Details"
-                                  />
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.1"
-                                    className="form-input"
-                                    value={c.quantity || ''}
-                                    onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { quantity: Number(e.target.value) })}
-                                  />
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                  <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    className="form-input"
-                                    value={c.rate || ''}
-                                    onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { rate: Number(e.target.value) })}
-                                  />
-                                </div>
-                              </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveContractorFromWbs(wbs.id, c.id)}
+                                  style={{
+                                    position: 'absolute',
+                                    top: '0.75rem',
+                                    right: '0.75rem',
+                                    color: 'var(--danger, #ef4444)',
+                                    background: 'rgba(239, 68, 68, 0.1)',
+                                    width: '26px',
+                                    height: '26px',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    borderRadius: '4px',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                  }}
+                                  title="Remove Contractor"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
 
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                <span>Calculation: {Number(c.quantity || 0)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
-                                <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                                    gap: '0.75rem',
+                                    paddingRight: '2.5rem',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
+                                    <input
+                                      className="form-input"
+                                      value={c.contractor_name}
+                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { contractor_name: e.target.value })}
+                                      placeholder="Contractor Firm Name"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
+                                    <input
+                                      className="form-input"
+                                      value={c.work_description}
+                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { work_description: e.target.value })}
+                                      placeholder="Scope / Work Execution Details"
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.1"
+                                      className="form-input"
+                                      value={c.quantity || ''}
+                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { quantity: Number(e.target.value) })}
+                                    />
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className="form-input"
+                                      value={c.rate || ''}
+                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { rate: Number(e.target.value) })}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                  <span>Calculation: {Number(c.quantity || 0)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
+                                  <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
+                                </div>
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                     )}
                   </div>
                 );

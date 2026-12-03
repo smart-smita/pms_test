@@ -197,12 +197,16 @@ export class PlanningRepository {
       [planning.quotation_id]
     );
 
-    // 10. Fetch Payment Slabs & Milestones Schedule
+    // 10. Fetch Payment Slabs & Milestones Schedule (strictly scoped to this planning's quotation)
     const [slabRows]: any = await dbPool.query(
       `SELECT * FROM payment_slabs 
-       WHERE (quotation_id = ? OR (project_id IS NOT NULL AND project_id = ?))
+       WHERE (is_deleted = 0 OR is_deleted IS NULL)
+         AND (
+           quotation_id = ?
+           OR (? IS NULL AND project_id IS NOT NULL AND project_id = ? AND quotation_id IS NULL)
+         )
        ORDER BY sort_order ASC, id ASC`,
-      [planning.quotation_id, planning.project_id || 0]
+      [planning.quotation_id || null, planning.quotation_id || null, planning.project_id || 0]
     );
 
     // 11. Quotation Change Detection Diff
@@ -913,6 +917,9 @@ export class PlanningRepository {
     const errors: Array<{ field: string; message: string; tab: string; id?: number }> = [];
     const warnings: string[] = [];
 
+    const fmtDate = (d: any) => (d ? String(d).slice(0, 10) : '');
+    const minQuoteDate = fmtDate(planning.quotation_date || planning.created_at);
+
     // Header validations
     if (!planning.start_date) {
       errors.push({ field: 'start_date', message: 'Planning start date is required', tab: 'Overview' });
@@ -920,31 +927,44 @@ export class PlanningRepository {
     if (!planning.end_date) {
       errors.push({ field: 'end_date', message: 'Planning end date is required', tab: 'Overview' });
     }
-    if (planning.start_date && planning.end_date && planning.start_date > planning.end_date) {
-      errors.push({ field: 'end_date', message: 'Planning start date must be before or equal to end date', tab: 'Overview' });
+    if (minQuoteDate && planning.start_date && fmtDate(planning.start_date) < minQuoteDate) {
+      errors.push({ field: 'start_date', message: `Planning start date (${fmtDate(planning.start_date)}) cannot be earlier than Quotation Date (${minQuoteDate})`, tab: 'Overview' });
+    }
+    if (planning.start_date && planning.end_date && fmtDate(planning.start_date) >= fmtDate(planning.end_date)) {
+      errors.push({ field: 'end_date', message: 'Planning end date must be strictly greater than start date', tab: 'Overview' });
     }
 
     // WBS validations
     if (!planning.wbs || planning.wbs.length === 0) {
-      errors.push({ field: 'wbs', message: 'At least one Work Breakdown Structure (WBS) item is required', tab: 'WBS Planning' });
+      errors.push({ field: 'wbs', message: 'At least one Discipline item is required', tab: 'WBS Planning' });
     } else {
       planning.wbs.forEach((w: any) => {
         if (!w.wbs_name || !w.wbs_name.trim()) {
           errors.push({ field: 'wbs_name', message: `WBS ID ${w.id} has an empty name`, tab: 'WBS Planning', id: w.id });
         }
         if (!w.start_date) {
-          errors.push({ field: 'start_date', message: `WBS "${w.wbs_name}" is missing start date`, tab: 'WBS Planning', id: w.id });
+          errors.push({ field: 'start_date', message: `Discipline "${w.wbs_name}" is missing start date`, tab: 'WBS Planning', id: w.id });
         }
         if (!w.end_date) {
-          errors.push({ field: 'end_date', message: `WBS "${w.wbs_name}" is missing end date`, tab: 'WBS Planning', id: w.id });
+          errors.push({ field: 'end_date', message: `Discipline "${w.wbs_name}" is missing end date`, tab: 'WBS Planning', id: w.id });
         }
-        if (w.start_date && w.end_date && w.start_date > w.end_date) {
-          errors.push({ field: 'dates', message: `WBS "${w.wbs_name}" start date is after end date`, tab: 'WBS Planning', id: w.id });
+        if (minQuoteDate && w.start_date && fmtDate(w.start_date) < minQuoteDate) {
+          errors.push({ field: 'start_date', message: `Discipline "${w.wbs_name}" start date (${fmtDate(w.start_date)}) cannot be earlier than Quotation Date (${minQuoteDate})`, tab: 'WBS Planning', id: w.id });
+        }
+        if (w.start_date && w.end_date && fmtDate(w.start_date) >= fmtDate(w.end_date)) {
+          errors.push({ field: 'dates', message: `Discipline "${w.wbs_name}" end date must be strictly greater than start date`, tab: 'WBS Planning', id: w.id });
+        }
+        if (w.wbs_type !== 'material' && Number(w.planned_hours ?? w.total_hours ?? 0) <= 0) {
+          errors.push({ field: 'planned_hours', message: `Discipline "${w.wbs_name}" planned hours must be greater than 0`, tab: 'WBS Planning', id: w.id });
+        }
+        if (Number(w.budget_amount || 0) < 0) {
+          errors.push({ field: 'budget_amount', message: `Discipline "${w.wbs_name}" budget cannot be negative`, tab: 'WBS Planning', id: w.id });
         }
       });
     }
 
-    // Tasks validations
+    // Tasks validations (dates must fall between selected discipline start & end dates)
+    const wbsById = new Map<number, any>((planning.wbs || []).map((w: any) => [Number(w.id), w]));
     if (planning.tasks && planning.tasks.length > 0) {
       planning.tasks.forEach((t: any) => {
         if (!t.task_name || !t.task_name.trim()) {
@@ -956,8 +976,31 @@ export class PlanningRepository {
         if (!t.end_date) {
           errors.push({ field: 'end_date', message: `Task "${t.task_name}" is missing end date`, tab: 'Task Planning', id: t.id });
         }
-        if (t.start_date && t.end_date && t.start_date > t.end_date) {
+        if (t.start_date && t.end_date && fmtDate(t.start_date) > fmtDate(t.end_date)) {
           errors.push({ field: 'dates', message: `Task "${t.task_name}" start date is after end date`, tab: 'Task Planning', id: t.id });
+        }
+        const parentWbs = t.planning_wbs_id ? wbsById.get(Number(t.planning_wbs_id)) : null;
+        if (parentWbs) {
+          const tStart = fmtDate(t.start_date);
+          const tEnd = fmtDate(t.end_date);
+          const wStart = fmtDate(parentWbs.start_date);
+          const wEnd = fmtDate(parentWbs.end_date);
+          if (tStart && wStart && tStart < wStart) {
+            errors.push({
+              field: 'start_date',
+              message: `Task "${t.task_name}" start date (${tStart}) must be within discipline "${parentWbs.wbs_name}" start date (${wStart})`,
+              tab: 'Task Planning',
+              id: t.id,
+            });
+          }
+          if (tEnd && wEnd && tEnd > wEnd) {
+            errors.push({
+              field: 'end_date',
+              message: `Task "${t.task_name}" end date (${tEnd}) must be within discipline "${parentWbs.wbs_name}" end date (${wEnd})`,
+              tab: 'Task Planning',
+              id: t.id,
+            });
+          }
         }
       });
     }
@@ -972,38 +1015,146 @@ export class PlanningRepository {
       });
     }
 
-    // Financial and Budget Parity validations
+    // Financial ceiling validations (Tasks <= Discipline <= Slabs; exact match is NOT required)
+    const curSym = planning.currency_symbol || 'AED';
+    const fmtMoney = (n: number) => `${curSym} ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
     const totalDisciplineBudget = (planning.wbs || []).reduce((sum: number, w: any) => sum + Number(w.budget_amount || 0), 0);
-    const totalTasksBudget = (planning.tasks || []).reduce((sum: number, t: any) => sum + Number(t.budget || t.estimated_cost || 0), 0);
-    const totalSlabsBaseAmount = (planning.payment_slabs || []).reduce((sum: number, s: any) => {
-      if (s.base_amount != null && Number(s.base_amount) > 0) return sum + Number(s.base_amount);
-      if (totalDisciplineBudget > 0 && s.percentage != null && Number(s.percentage) > 0) {
-        return sum + ((totalDisciplineBudget * Number(s.percentage)) / 100);
-      }
-      return sum + Number(s.calculated_amount || s.fixed_amount || 0);
+    const getTaskCost = (t: any) =>
+      Number(
+        t.budget_amount ??
+        t.budget ??
+        t.estimated_cost ??
+        (Number(t.planned_labour_cost || 0) + Number(t.planned_material_cost || 0) + Number(t.planned_other_cost || 0))
+      );
+    const totalTasksBudget = (planning.tasks || []).reduce((sum: number, t: any) => sum + getTaskCost(t), 0);
+    const totalSlabsAmount = (planning.payment_slabs || []).reduce((sum: number, s: any) => {
+      return sum + Number(s.calculated_amount || s.fixed_amount || s.base_amount || 0);
     }, 0);
     const totalSlabsPercentage = (planning.payment_slabs || []).reduce((sum: number, s: any) => sum + Number(s.percentage || 0), 0);
 
-    // Payment Slabs total percentage warning
-    if (planning.payment_slabs && planning.payment_slabs.length > 0) {
-      if (Math.abs(totalSlabsPercentage - 100) > 0.1) {
-        warnings.push(`Payment slabs allocation is ${totalSlabsPercentage.toFixed(1)}% (expected 100%).`);
-      }
+    // Payment Slabs total percentage check
+    if (planning.payment_slabs && planning.payment_slabs.length > 0 && Math.abs(totalSlabsPercentage - 100) > 0.1) {
+      warnings.push(`Payment slabs allocation is ${totalSlabsPercentage.toFixed(1)}% (expected 100%).`);
     }
 
-    // Task Budget vs Discipline Budget parity check (without discount and taxes)
-    if (planning.tasks && planning.tasks.length > 0 && totalDisciplineBudget > 0) {
-      const taskDiff = Math.abs(totalTasksBudget - totalDisciplineBudget);
-      if (taskDiff > 0.01) {
-        warnings.push(`Task budgets total (${planning.currency_symbol || 'AED'}${totalTasksBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (${planning.currency_symbol || 'AED'}${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ${planning.currency_symbol || 'AED'}${taskDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
-      }
+    // 1. Discipline total must NOT be greater than Slabs total
+    if (totalSlabsAmount > 0 && totalDisciplineBudget > totalSlabsAmount + 0.01) {
+      errors.push({
+        field: 'discipline_budget',
+        message: `Discipline budget total (${fmtMoney(totalDisciplineBudget)}) cannot be greater than Slabs total (${fmtMoney(totalSlabsAmount)})`,
+        tab: 'Discipline Planning',
+      });
     }
 
-    // Payment Slabs vs Discipline Budget parity check (matches main amount without discount and taxes)
-    if (planning.payment_slabs && planning.payment_slabs.length > 0 && totalDisciplineBudget > 0) {
-      const slabDiff = Math.abs(totalSlabsBaseAmount - totalDisciplineBudget);
-      if (slabDiff > 0.05) {
-        warnings.push(`Payment slabs base budget (${planning.currency_symbol || 'AED'}${totalSlabsBaseAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}) does not match Discipline budget (${planning.currency_symbol || 'AED'}${totalDisciplineBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}). Variance: ${planning.currency_symbol || 'AED'}${slabDiff.toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+    // 2. Task amount total must NOT be greater than Slabs total
+    if (totalSlabsAmount > 0 && totalTasksBudget > totalSlabsAmount + 0.01) {
+      errors.push({
+        field: 'tasks_budget',
+        message: `Tasks amount total (${fmtMoney(totalTasksBudget)}) cannot be greater than Slabs total (${fmtMoney(totalSlabsAmount)})`,
+        tab: 'Task Planning',
+      });
+    }
+
+    // 3. Task amount total must NOT be greater than Discipline total (overall & per-discipline)
+    if (totalDisciplineBudget > 0 && totalTasksBudget > totalDisciplineBudget + 0.01) {
+      errors.push({
+        field: 'tasks_budget',
+        message: `Tasks amount total (${fmtMoney(totalTasksBudget)}) cannot be greater than Discipline budget total (${fmtMoney(totalDisciplineBudget)})`,
+        tab: 'Task Planning',
+      });
+    }
+    (planning.wbs || []).forEach((w: any) => {
+      const wBudget = Number(w.budget_amount || 0);
+      if (wBudget <= 0) return;
+      const wTasksTotal = (planning.tasks || [])
+        .filter((t: any) => Number(t.planning_wbs_id) === Number(w.id))
+        .reduce((sum: number, t: any) => sum + getTaskCost(t), 0);
+      if (wTasksTotal > wBudget + 0.01) {
+        errors.push({
+          field: 'tasks_budget',
+          message: `Tasks total (${fmtMoney(wTasksTotal)}) under discipline "${w.wbs_name}" cannot be greater than discipline budget (${fmtMoney(wBudget)})`,
+          tab: 'Task Planning',
+          id: w.id,
+        });
+      }
+    });
+
+    // 4. Dependency Validations (self-loop, circular chain, and date order)
+    const deps = planning.dependencies || [];
+    const taskById = new Map<number, any>((planning.tasks || []).map((t: any) => [Number(t.id), t]));
+    const adj = new Map<number, number[]>();
+    deps.forEach((d: any) => {
+      const succ = Number(d.task_id);
+      const pred = Number(d.predecessor_task_id);
+      if (succ === pred) {
+        errors.push({
+          field: 'dependencies',
+          message: `Task ID ${succ} cannot depend on itself`,
+          tab: 'Dependencies',
+        });
+        return;
+      }
+      if (!adj.has(pred)) adj.set(pred, []);
+      adj.get(pred)!.push(succ);
+
+      const tSucc = taskById.get(succ);
+      const tPred = taskById.get(pred);
+      if (tSucc && tPred) {
+        const dType = d.dependency_type || 'FS';
+        const pStart = fmtDate(tPred.start_date);
+        const pEnd = fmtDate(tPred.end_date);
+        const sStart = fmtDate(tSucc.start_date);
+        const sEnd = fmtDate(tSucc.end_date);
+        if (dType === 'FS' && pEnd && sStart && sStart < pEnd) {
+          errors.push({
+            field: 'dependencies',
+            message: `Dependency conflict (FS): "${tSucc.task_name}" starts (${sStart}) before predecessor "${tPred.task_name}" ends (${pEnd}). Run Recalculate Propagation.`,
+            tab: 'Dependencies',
+          });
+        } else if (dType === 'SS' && pStart && sStart && sStart < pStart) {
+          errors.push({
+            field: 'dependencies',
+            message: `Dependency conflict (SS): "${tSucc.task_name}" starts (${sStart}) before predecessor "${tPred.task_name}" starts (${pStart}). Run Recalculate Propagation.`,
+            tab: 'Dependencies',
+          });
+        } else if (dType === 'FF' && pEnd && sEnd && sEnd < pEnd) {
+          errors.push({
+            field: 'dependencies',
+            message: `Dependency conflict (FF): "${tSucc.task_name}" ends (${sEnd}) before predecessor "${tPred.task_name}" ends (${pEnd}). Run Recalculate Propagation.`,
+            tab: 'Dependencies',
+          });
+        } else if (dType === 'SF' && pStart && sEnd && sEnd < pStart) {
+          errors.push({
+            field: 'dependencies',
+            message: `Dependency conflict (SF): "${tSucc.task_name}" ends (${sEnd}) before predecessor "${tPred.task_name}" starts (${pStart}). Run Recalculate Propagation.`,
+            tab: 'Dependencies',
+          });
+        }
+      }
+    });
+
+    // Cycle detection across dependency graph
+    const visited = new Set<number>();
+    const recStack = new Set<number>();
+    const hasCycle = (node: number): boolean => {
+      visited.add(node);
+      recStack.add(node);
+      for (const nxt of adj.get(node) || []) {
+        if (!visited.has(nxt) && hasCycle(nxt)) return true;
+        if (recStack.has(nxt)) return true;
+      }
+      recStack.delete(node);
+      return false;
+    };
+    for (const node of adj.keys()) {
+      if (!visited.has(node) && hasCycle(node)) {
+        errors.push({
+          field: 'dependencies',
+          message: 'Circular dependency chain detected! Please remove the loop in Dependencies tab.',
+          tab: 'Dependencies',
+        });
+        break;
       }
     }
 
@@ -1202,8 +1353,48 @@ export class PlanningRepository {
               projectId
             ]
           );
+        } else {
+          await connection.query(
+            `UPDATE projects SET 
+               start_date = COALESCE(?, start_date),
+               end_date = COALESCE(?, end_date),
+               project_type_id = COALESCE(?, project_type_id),
+               planning_id = ?,
+               terms_conditions = COALESCE(?, terms_conditions)
+             WHERE project_id = ?`,
+            [
+              planning.start_date,
+              planning.end_date,
+              planning.project_type_id,
+              id,
+              planning.terms_conditions,
+              projectId
+            ]
+          );
         }
         await connection.query(`UPDATE planning SET project_id = ? WHERE id = ?`, [projectId, id]);
+      }
+
+      // 3b. Compulsory Sync of Planning Changes back to the Source Quotation
+      if (quotation?.quotation_id) {
+        await connection.query(
+          `UPDATE quotations SET
+             start_date = COALESCE(?, start_date),
+             end_date = COALESCE(?, end_date),
+             project_type_id = COALESCE(?, project_type_id),
+             terms_conditions = COALESCE(?, terms_conditions),
+             total_amount = CASE WHEN ? > 0 THEN ? ELSE total_amount END
+           WHERE quotation_id = ?`,
+          [
+            planning.start_date || null,
+            planning.end_date || null,
+            planning.project_type_id || null,
+            planning.terms_conditions || null,
+            Number(planning.total_budget || 0),
+            Number(planning.total_budget || 0),
+            quotation.quotation_id,
+          ]
+        );
       }
 
       // 4. Smart Sync Project WBS
@@ -1213,7 +1404,7 @@ export class PlanningRepository {
       for (const pw of pWbsRows) {
         // Look up Master WBS by name or verify existing
         let wbsMasterId = pw.wbs_id;
-        
+
         if (wbsMasterId) {
           const [checkMaster]: any = await connection.query(
             `SELECT id FROM work_breakdown_structures WHERE id = ?`,
@@ -1285,7 +1476,7 @@ export class PlanningRepository {
             if (Array.isArray(parsed.contractors)) parsedContractors = parsed.contractors;
             if (Array.isArray(parsed.labours) && finalLabours.length === 0) finalLabours = parsed.labours;
             if (Array.isArray(parsed.materials) && finalMaterials.length === 0) finalMaterials = parsed.materials;
-          } catch (_e) {}
+          } catch (_e) { }
         }
 
         const noteObj = {
@@ -1392,6 +1583,71 @@ export class PlanningRepository {
         }
 
         wbsMapping.set(pw.id, projectWbsId);
+
+        // Compulsory Sync back to quotation_disciplines so Quotation & Overview match Planning
+        if (quotation?.quotation_id) {
+          if (pw.quotation_discipline_id) {
+            await connection.query(
+              `UPDATE quotation_disciplines SET
+                 discipline_name = ?,
+                 description = COALESCE(?, description),
+                 unit = COALESCE(?, unit),
+                 quantity = ?,
+                 rate = ?,
+                 amount = ?,
+                 start_date = COALESCE(?, start_date),
+                 end_date = COALESCE(?, end_date),
+                 labour_hours = ?,
+                 labour_cost = ?,
+                 material_cost = ?,
+                 project_id = COALESCE(project_id, ?)
+               WHERE id = ? AND quotation_id = ?`,
+              [
+                pw.wbs_name,
+                pw.description || null,
+                pw.unit || null,
+                Number(pw.planned_quantity || 1),
+                Number(pw.rate || 0),
+                Number(pw.budget_amount || 0),
+                pw.start_date || null,
+                pw.end_date || null,
+                Number(pw.planned_hours || 0),
+                Number(pw.planned_labour_cost || 0),
+                Number(pw.planned_material_cost || 0),
+                projectId,
+                pw.quotation_discipline_id,
+                quotation.quotation_id,
+              ]
+            );
+          } else {
+            const [insQd]: any = await connection.query(
+              `INSERT INTO quotation_disciplines (
+                 quotation_id, project_id, discipline_name, description, unit, quantity, rate, amount,
+                 wbs_type, labour_hours, labour_cost, material_cost, start_date, end_date, wbs_id
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                quotation.quotation_id,
+                projectId,
+                pw.wbs_name,
+                pw.description || null,
+                pw.unit || 'Nos',
+                Number(pw.planned_quantity || 1),
+                Number(pw.rate || 0),
+                Number(pw.budget_amount || 0),
+                pw.wbs_type || 'discipline',
+                Number(pw.planned_hours || 0),
+                Number(pw.planned_labour_cost || 0),
+                Number(pw.planned_material_cost || 0),
+                pw.start_date || null,
+                pw.end_date || null,
+                wbsMasterId || null,
+              ]
+            );
+            const newQdId = insQd.insertId;
+            await connection.query(`UPDATE planning_wbs SET quotation_discipline_id = ? WHERE id = ?`, [newQdId, pw.id]);
+            await connection.query(`UPDATE project_wbs SET quotation_discipline_id = ? WHERE id = ?`, [newQdId, projectWbsId]);
+          }
+        }
       }
 
       // 5. Smart Sync Project Tasks
@@ -1435,12 +1691,17 @@ export class PlanningRepository {
           [projectId, pt.id, targetProjWbsId, pt.task_name]
         );
 
+        const [pwQdRows]: any = await connection.query(`SELECT quotation_discipline_id FROM project_wbs WHERE id = ? LIMIT 1`, [targetProjWbsId]);
+        const resolvedQdId = pwQdRows[0]?.quotation_discipline_id || null;
+
         let finalTaskId: number;
         if (existingTasks.length > 0) {
           finalTaskId = existingTasks[0].task_id;
           await connection.query(
             `UPDATE tasks SET 
                wbs_id = COALESCE(?, wbs_id),
+               quotation_id = COALESCE(quotation_id, ?),
+               quotation_discipline_id = COALESCE(quotation_discipline_id, ?),
                task_name = ?,
                description = ?,
                start_date = COALESCE(?, start_date),
@@ -1454,7 +1715,7 @@ export class PlanningRepository {
                planning_task_id = ?
              WHERE task_id = ?`,
             [
-              targetProjWbsId, pt.task_name, pt.description,
+              targetProjWbsId, planning.quotation_id || null, resolvedQdId, pt.task_name, pt.description,
               pt.start_date, pt.end_date, taskHours,
               taskBudget,
               pt.priority || 'medium',
@@ -1466,12 +1727,12 @@ export class PlanningRepository {
         } else {
           const [newTaskRes]: any = await connection.query(
             `INSERT INTO tasks (
-               project_id, wbs_id, task_name, description, start_date, target_date,
+               project_id, quotation_id, quotation_discipline_id, wbs_id, task_name, description, start_date, target_date,
                estimated_hours, budget_amount, priority, planned_labour_cost, planned_material_cost,
                planned_other_cost, planning_task_id, status
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             [
-              projectId, targetProjWbsId, pt.task_name, pt.description,
+              projectId, planning.quotation_id || null, resolvedQdId, targetProjWbsId, pt.task_name, pt.description,
               pt.start_date, pt.end_date, taskHours, taskBudget,
               pt.priority || 'medium',
               taskLabourCost, pt.planned_material_cost, pt.planned_other_cost,
@@ -1482,6 +1743,17 @@ export class PlanningRepository {
         }
 
         taskMapping.set(pt.id, finalTaskId);
+      }
+
+      // Soft-delete project tasks that were removed from Planning
+      const activePlanTaskIds = Array.from(taskMapping.keys());
+      if (activePlanTaskIds.length > 0) {
+        const placeholders = activePlanTaskIds.map(() => '?').join(',');
+        await connection.query(
+          `UPDATE tasks SET is_deleted = 1
+           WHERE project_id = ? AND planning_task_id IS NOT NULL AND planning_task_id NOT IN (${placeholders}) AND is_deleted = 0`,
+          [projectId, ...activePlanTaskIds]
+        );
       }
 
       // 6. Smart Sync Task Dependencies

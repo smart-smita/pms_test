@@ -20,6 +20,7 @@ import { Modal } from '../common/Modal';
 import { useConfirm } from '../../context/ConfirmationContext';
 import { useModuleFilter } from '../../context/ModuleFilterContext';
 import { useWorkCategory } from '../../context/WorkCategoryContext';
+import { showError } from '../../utils/toast';
 
 interface PlanningTasksTabProps {
   planning: any;
@@ -190,10 +191,57 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
     setIsEditModalOpen(true);
   };
 
+  const getDiscBounds = (wbsId: any) => {
+    const parent = wbsList.find((w: any) => Number(w.id) === Number(wbsId));
+    return {
+      parent,
+      discStart: parent?.start_date ? String(parent.start_date).split('T')[0] : '',
+      discEnd: parent?.end_date ? String(parent.end_date).split('T')[0] : '',
+    };
+  };
+
+  const getDisciplinePendingBudget = (wbsId: any, excludeTaskId?: number | null) => {
+    const parent = wbsList.find((w: any) => Number(w.id) === Number(wbsId));
+    const discBudget = Number(parent?.budget_amount || (Number(parent?.planned_quantity || 1) * Number(parent?.rate || 0)) || 0);
+    const usedByOtherTasks = tasksList
+      .filter((t: any) => Number(t.planning_wbs_id) === Number(wbsId) && (!excludeTaskId || t.id !== excludeTaskId))
+      .reduce((sum: number, t: any) => {
+        const c = t.budget_amount !== undefined && t.budget_amount !== null
+          ? Number(t.budget_amount)
+          : (Number(t.planned_labour_cost || 0) + Number(t.planned_material_cost || 0));
+        return sum + c;
+      }, 0);
+    return {
+      discBudget,
+      usedByOtherTasks,
+      pendingBudget: Math.max(0, Number((discBudget - usedByOtherTasks).toFixed(2))),
+    };
+  };
+
   const handleSaveEdit = () => {
     if (!editingTaskId) return;
-    const parent = wbsList.find((w: any) => w.id === Number(editForm.planning_wbs_id));
+    const { parent, discStart, discEnd } = getDiscBounds(editForm.planning_wbs_id);
+    const sDate = editForm.start_date ? String(editForm.start_date).split('T')[0] : '';
+    const eDate = editForm.end_date ? String(editForm.end_date).split('T')[0] : '';
+    if (sDate && eDate && eDate < sDate) {
+      return showError('Task End Date cannot be earlier than Task Start Date');
+    }
+    if (discStart && sDate && sDate < discStart) {
+      return showError(`Task Start Date (${sDate}) must be within discipline "${parent?.wbs_name}" start date (${discStart})`);
+    }
+    if (discEnd && eDate && eDate > discEnd) {
+      return showError(`Task End Date (${eDate}) cannot exceed discipline "${parent?.wbs_name}" end date (${discEnd})`);
+    }
     const cost = Number(editForm.budget_amount ?? (editForm.planned_labour_cost || 0));
+    if (cost < 0) {
+      return showError('Task budget cannot be negative');
+    }
+    const { discBudget, pendingBudget } = getDisciplinePendingBudget(editForm.planning_wbs_id, editingTaskId);
+    if (discBudget > 0 && cost > pendingBudget + 0.01) {
+      return showError(
+        `Task budget (${curSym} ${cost.toLocaleString(undefined, { minimumFractionDigits: 2 })}) cannot exceed discipline "${parent?.wbs_name}" pending cost (${curSym} ${pendingBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })})`
+      );
+    }
     const updated = tasksList.map((t: any) =>
       t.id === editingTaskId
         ? {
@@ -234,8 +282,26 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
   const handleCreateTask = () => {
     if (!newTaskName.trim() || !newTaskWbsId) return;
 
-    const parentWbs = wbsList.find((w: any) => w.id === Number(newTaskWbsId));
+    const { parent: parentWbs, discStart, discEnd } = getDiscBounds(newTaskWbsId);
+    if (newTaskStartDate && newTaskEndDate && newTaskEndDate < newTaskStartDate) {
+      return showError('Task End Date cannot be earlier than Task Start Date');
+    }
+    if (discStart && newTaskStartDate && newTaskStartDate < discStart) {
+      return showError(`Task Start Date (${newTaskStartDate}) must be within discipline "${parentWbs?.wbs_name}" start date (${discStart})`);
+    }
+    if (discEnd && newTaskEndDate && newTaskEndDate > discEnd) {
+      return showError(`Task End Date (${newTaskEndDate}) cannot exceed discipline "${parentWbs?.wbs_name}" end date (${discEnd})`);
+    }
     const cost = isDisciplineOnly ? Number(newTaskLabourCost || 0) : (Number(newTaskLabourCost || 0) + Number(newTaskMaterialCost || 0));
+    if (cost < 0) {
+      return showError('Task budget cannot be negative');
+    }
+    const { discBudget, pendingBudget } = getDisciplinePendingBudget(newTaskWbsId);
+    if (discBudget > 0 && cost > pendingBudget + 0.01) {
+      return showError(
+        `Task budget (${curSym} ${cost.toLocaleString(undefined, { minimumFractionDigits: 2 })}) cannot exceed discipline "${parentWbs?.wbs_name}" pending cost (${curSym} ${pendingBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })})`
+      );
+    }
 
     const newTask = {
       id: undefined,
@@ -376,21 +442,21 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
 
         <div className="glass-card" style={{ padding: '1rem 1.25rem', borderRadius: '10px' }}>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase' }}>
-            Amount Matching
+            Budget Limit Check
           </div>
           <div style={{ fontSize: '1.1rem', fontWeight: 800, marginTop: '0.35rem' }}>
-            {isBudgetBalanced ? (
+            {totalTasksBudgetSum <= totalDisciplineBudgetSum + 0.01 ? (
               <span style={{ color: '#10b981', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                <Sparkles size={16} /> 100% Balanced
+                <Sparkles size={16} /> Within Discipline Budget
               </span>
             ) : (
-              <span style={{ color: '#d97706' }}>
-                Delta: {curSym} {budgetVariance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              <span style={{ color: '#dc2626' }}>
+                Exceeds by {curSym} {(totalTasksBudgetSum - totalDisciplineBudgetSum).toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </span>
             )}
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-            {isBudgetBalanced ? 'Tasks match Discipline Budget' : 'Unallocated budget remaining'}
+            {totalTasksBudgetSum <= totalDisciplineBudgetSum + 0.01 ? 'Tasks total ≤ Discipline total' : 'Tasks total must not exceed Discipline total'}
           </div>
         </div>
       </div>
@@ -779,6 +845,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={getDiscBounds(newTaskWbsId).discStart || undefined}
+                max={getDiscBounds(newTaskWbsId).discEnd || undefined}
                 value={newTaskStartDate}
                 onChange={(e) => {
                   const s = e.target.value;
@@ -794,6 +862,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={newTaskStartDate || getDiscBounds(newTaskWbsId).discStart || undefined}
+                max={getDiscBounds(newTaskWbsId).discEnd || undefined}
                 value={newTaskEndDate}
                 onChange={(e) => {
                   const end = e.target.value;
@@ -846,7 +916,9 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                   value={newTaskLabourCost}
                   onChange={(e) => setNewTaskLabourCost(Number(e.target.value))}
                 />
-                <span style={{ fontSize: '0.72rem', color: 'var(--success)' }}>Auto-fetched from parent discipline</span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--accent-primary)' }}>
+                  Discipline Pending Cost: {curSym} {getDisciplinePendingBudget(newTaskWbsId).pendingBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
               </div>
             ) : (
               <>
@@ -899,10 +971,17 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 const wId = Number(e.target.value);
                 const parent = wbsList.find((w: any) => w.id === wId);
                 const autoBudget = autoFetchBudgetForDiscipline(wId, editForm.id);
+                const dStart = parent?.start_date ? String(parent.start_date).split('T')[0] : editForm.start_date;
+                const dEnd = parent?.end_date ? String(parent.end_date).split('T')[0] : editForm.end_date;
+                const dDur = calculateWorkingDays6(dStart, dEnd);
                 setEditForm({
                   ...editForm,
                   planning_wbs_id: wId,
                   wbs_name: parent?.wbs_name || editForm.wbs_name,
+                  start_date: dStart,
+                  end_date: dEnd,
+                  duration: dDur,
+                  planned_hours: dDur * 8,
                   budget_amount: editForm.budget_amount || autoBudget,
                   planned_labour_cost: editForm.planned_labour_cost || autoBudget,
                 });
@@ -960,6 +1039,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={getDiscBounds(editForm.planning_wbs_id).discStart || undefined}
+                max={getDiscBounds(editForm.planning_wbs_id).discEnd || undefined}
                 value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const s = e.target.value;
@@ -973,6 +1054,8 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               <input
                 type="date"
                 className="form-input"
+                min={(editForm.start_date ? String(editForm.start_date).split('T')[0] : '') || getDiscBounds(editForm.planning_wbs_id).discStart || undefined}
+                max={getDiscBounds(editForm.planning_wbs_id).discEnd || undefined}
                 value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
                 onChange={(e) => {
                   const end = e.target.value;
@@ -990,8 +1073,14 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                 value={editForm.duration || 1}
                 onChange={(e) => {
                   const dur = Math.max(1, Number(e.target.value));
-                  const newEnd = calculateEndDate6(editForm.start_date, dur);
-                  setEditForm({ ...editForm, duration: dur, end_date: newEnd || editForm.end_date, planned_hours: dur * 8 });
+                  const { discEnd } = getDiscBounds(editForm.planning_wbs_id);
+                  let newEnd = calculateEndDate6(editForm.start_date, dur) || editForm.end_date;
+                  let finalDur = dur;
+                  if (discEnd && newEnd && newEnd > discEnd) {
+                    newEnd = discEnd;
+                    finalDur = calculateWorkingDays6(editForm.start_date, discEnd);
+                  }
+                  setEditForm({ ...editForm, duration: finalDur, end_date: newEnd, planned_hours: finalDur * 8 });
                 }}
               />
             </div>
@@ -1024,6 +1113,9 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                     setEditForm({ ...editForm, budget_amount: cost, planned_labour_cost: cost });
                   }}
                 />
+                <span style={{ fontSize: '0.72rem', color: 'var(--accent-primary)' }}>
+                  Discipline Pending Cost: {curSym} {getDisciplinePendingBudget(editForm.planning_wbs_id, editingTaskId).pendingBudget.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
               </div>
             ) : (
               <>

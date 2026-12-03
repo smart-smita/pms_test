@@ -221,7 +221,7 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Layers size={18} color="var(--accent-primary)" />
-              Work Breakdown Structure Milestones
+              Discipline Milestones
             </h3>
             <button
               onClick={() => onNavigateTab('wbs')}

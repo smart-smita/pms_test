@@ -232,10 +232,25 @@ export class TaskService {
     delete data.used_materials;
     delete data.materials;
 
+    // Normalize progress_percentage & status consistency
+    if (data.status === 'completed' && data.progress_percentage === undefined) {
+      data.progress_percentage = 100;
+    } else if (data.progress_percentage !== undefined) {
+      const pct = Math.min(100, Math.max(0, Number(data.progress_percentage || 0)));
+      data.progress_percentage = pct;
+      if (pct >= 100) {
+        data.status = 'completed';
+      } else if (pct > 0 && (!data.status || data.status === 'pending')) {
+        data.status = 'in-progress';
+      }
+    }
+
     // Check if dates changed, if they did, we might need to recalculate dependents.
     const oldTask = await this.taskRepo.findById(id);
 
     await this.taskRepo.update(id, data);
+    const { syncTaskAndDisciplineProgress } = await import('../utils/progressRollup');
+    await syncTaskAndDisciplineProgress(id, { recalculateTaskFromLogs: false });
 
     const effectiveWbsId = data.wbs_id !== undefined ? data.wbs_id : task.wbs_id;
     if (assignedEmployeeIds !== undefined || allocations !== undefined) {
@@ -363,6 +378,11 @@ export class TaskService {
     const task = await this.taskRepo.findById(id);
     if (!task) throw new Error('Task not found');
     await this.taskRepo.updateStatus(id, status);
+    if (status === 'completed') {
+      await this.taskRepo.update(id, { progress_percentage: 100 });
+    }
+    const { syncTaskAndDisciplineProgress } = await import('../utils/progressRollup');
+    await syncTaskAndDisciplineProgress(id, { recalculateTaskFromLogs: false });
 
     if (status === 'completed') {
       try {

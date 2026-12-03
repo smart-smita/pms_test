@@ -276,3 +276,27 @@ Executed via `backend/src/tests/test_all_17_scenarios.ts`:
 - Verified via `backend/src/tests/test_three_categories_and_role_access.ts`: 15/15 tests passed.
 - Regression suite `backend/src/tests/test_all_17_scenarios.ts`: 17/17 passed.
 - Regression suite `backend/src/tests/test_discipline_workflow_and_templates.ts`: 7/7 passed.
+
+
+## Quotation-Wise Vendor Slab Invoices, Payment Receipts & Exact Vendor P&L (Tab 1)
+- **Migration:** `database/migrations/157_quotation_vendor_slab_invoices_and_receipts.sql`
+  - Extended `vendor_invoices` (`quotation_id`, `slab_id`, `vendor_id`, `due_date`, `currency`, `subtotal_amount`, `taxable_amount`, `tax_percentage`, `other_charges`, `notes`, `terms_conditions`, `tax_snapshot`, `is_deleted`; made `po_id` and `wbs_id` nullable for quotation-slab invoices).
+  - Extended `vendor_payments` (`receipt_number`, `quotation_id`, `slab_id`, `vendor_id`, `attachment_url`, `created_by`, `is_cancelled`).
+- **Backend:**
+  - `QuotationVendorBillingRepository` (`backend/src/repositories/quotationVendorBilling.repository.ts`): Reconciles slab amounts to quotation total, prevents duplicate active slab invoices, records full/partial vendor payments transactionally with `FOR UPDATE` locking, generates unique `VINV/...` and `VRCP/...` numbers, and updates `payment_slabs.vendor_paid_amount` without touching customer-side `paid_amount`, `invoices`, or `customer_receipt_vouchers`.
+  - `QuotationVendorBillingController` & Zod validators (`backend/src/validators/quotationVendorBilling.validator.ts`, `backend/src/controllers/quotationVendorBilling.controller.ts`): Exposed under `/api/v1/quotations/:id/vendor-slabs`, `/api/v1/quotations/:id/slabs/:slabId/vendor-invoice`, `/api/v1/quotations/vendor-invoices/:vendorInvoiceId/payments`, `/api/v1/quotations/vendor-invoices/:vendorInvoiceId/pdf`, and `/api/v1/quotations/vendor-payments/:paymentId/receipt-pdf`.
+  - `WorkspaceBillingService.getQuotationWorkspaceFinancials`: Computes exact quotation-wise & consolidated project vendor P&L (`Approved Contract Value - Actual Execution Cost`) plus a separate Vendor Payment Reconciliation (`Approved Contract Value -> Vendor Invoiced -> Payments Recorded -> Vendor Outstanding`).
+- **Frontend:**
+  - `WorkspaceQuotationsTab.tsx` & `QuotationCostingAndPdfPanels.tsx` inside **Tab 1 → Project Overview → Quotation-Wise Execution → 6. Invoices & Receipts** and **5. Costing Report (Plan vs Actual)**.
+  - Strictly isolated from Tab 2 (Customer Project Payment Terms) and Tab 3 (Demand & Customer Invoicing).
+
+
+## Complete Labour & Contractor Masters Integration (Migration 158)
+- **Migration:** `database/migrations/158_labour_masters_categories_skills_rates.sql`
+  - Added `labour_categories`, `labour_skills`, and `labour_rates` tables (configurable by country, currency, category, skill, unit, standard/overtime rate, effective date, tax applicability).
+  - Extended `labours` (`labour_category_id`, `labour_skill_id`, `unit_id`, `standard_rate`, `payment_type`, `company_name`, `contractor_type`, `tax_reg_number`, `payment_terms`, `currency_id`) and `labour_discipline_template_items` (`labour_category_id`, `labour_skill_id`, `pricing_method`).
+- **Backend:**
+  - `LabourMasterRepository`, `LabourMasterController`, and Zod validators (`backend/src/validators/labourMaster.validator.ts`) exposed at `/api/v1/masters/labour-categories`, `/api/v1/masters/labour-skills`, and `/api/v1/masters/labour-rates`.
+  - Extended `LabourRepository` (`backend/src/repositories/labour.repository.ts`) to join and persist category, skill, rate, payment type, and contractor commercial fields.
+- **Frontend:**
+  - `LabourMastersPanel` (`frontend/src/components/masters/LabourMastersPanel.tsx`) mounted as the `Labour Categories, Skills & Rates` tab in `Masters.tsx`.

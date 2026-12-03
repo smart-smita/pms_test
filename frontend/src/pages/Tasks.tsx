@@ -301,7 +301,15 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
     if (tRes.success && tRes.data) setTasks(tRes.data);
     if (pRes?.success && pRes.data) setProjects(pRes.data);
-    if (eRes?.success && eRes.data) setEmployees(eRes.data.filter((e: Employee) => e.status === 'active'));
+    if (eRes?.success && eRes.data) {
+      setEmployees(
+        eRes.data.filter(
+          (e: Employee) =>
+            e.status === 'active' &&
+            !['super admin', 'superadmin', 'admin'].includes(String(e.role_name || '').trim().toLowerCase())
+        )
+      );
+    }
     if (lRes?.success && lRes.data) setLabours(lRes.data);
     if (matRes?.success && matRes.data) setMaterialsMaster(matRes.data);
     if (eqRes?.success && eqRes.data) setEquipmentMaster(eqRes.data);
@@ -619,9 +627,12 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
   const openLogTimesheetModal = (t: Task) => {
     setTimesheetTask(t);
-    const assigned = (t as any).assigned_employee_ids && Array.isArray((t as any).assigned_employee_ids)
+    const isUserAdmin = ['super admin', 'superadmin', 'admin'].includes(String(user?.role_name || '').trim().toLowerCase());
+    const validEmpIdSet = new Set(employees.map((e) => String(e.employee_id)));
+    const rawAssigned = (t as any).assigned_employee_ids && Array.isArray((t as any).assigned_employee_ids)
       ? (t as any).assigned_employee_ids.map(String)
-      : ((t as any).assigned_to ? [String((t as any).assigned_to)] : (user?.employee_id ? [String(user.employee_id)] : []));
+      : ((t as any).assigned_to ? [String((t as any).assigned_to)] : (!isUserAdmin && user?.employee_id ? [String(user.employee_id)] : []));
+    const assigned = rawAssigned.filter((id: string) => validEmpIdSet.has(id));
     setTimesheetEmployeeIds(assigned.length > 0 ? assigned : (employees[0] ? [String(employees[0].employee_id)] : []));
     setTimesheetForm({
       employee_id: assigned[0] || '',
@@ -658,29 +669,24 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
 
     setIsLoggingTimesheet(true);
     try {
-      const promises = timesheetEmployeeIds.map((empId) =>
-        apiService.post('/timesheets', {
-          project_id: timesheetTask.project_id,
-          wbs_id: timesheetTask.wbs_id || null,
-          task_id: timesheetTask.task_id,
-          employee_id: Number(empId),
-          log_date: timesheetForm.log_date,
-          working_hours: hrs,
-          cost: timesheetForm.cost !== '' ? Number(timesheetForm.cost) : undefined,
-          comment: timesheetForm.comment || null,
-        })
-      );
+      const res = await apiService.post('/timesheets', {
+        project_id: timesheetTask.project_id,
+        wbs_id: timesheetTask.wbs_id || null,
+        task_id: timesheetTask.task_id,
+        employee_ids: timesheetEmployeeIds.map(Number),
+        log_date: timesheetForm.log_date,
+        working_hours: hrs,
+        cost: timesheetForm.cost !== '' ? Number(timesheetForm.cost) : undefined,
+        comment: timesheetForm.comment || null,
+      });
 
-      const results = await Promise.all(promises);
-      const successCount = results.filter((r) => r.success).length;
-
-      if (successCount > 0) {
-        showSuccess(`Timesheet logged successfully for ${successCount} employee(s)`);
+      if (res.success) {
+        showSuccess(`Timesheet logged successfully (${hrs}h applied once across ${timesheetEmployeeIds.length} employee(s))`);
         setIsTimesheetModalOpen(false);
         setTimesheetTask(null);
         fetchData();
       } else {
-        showError('Failed to log timesheets for selected employees');
+        showError((res as any).message || 'Failed to log timesheets for selected employees');
       }
     } catch (err: any) {
       showError(err.message || 'Failed to log timesheet');
@@ -858,8 +864,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
       task_address: taskAddress,
       latitude: latitude ? parseFloat(latitude) : undefined,
       longitude: longitude ? parseFloat(longitude) : undefined,
-      used_materials: usedMaterials,
-      dependencies: dependencies
+      used_materials: usedMaterials
     };
 
     if (editingTask) {
@@ -1703,6 +1708,11 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 value={timesheetForm.cost}
                 onChange={(e) => setTimesheetForm({ ...timesheetForm, cost: e.target.value })}
               />
+              {timesheetEmployeeIds.length > 1 && (
+                <div style={{ fontSize: '0.74rem', color: 'var(--accent-primary)', marginTop: '0.25rem' }}>
+                  Multiple employees selected: entered hours &amp; cost apply once for this session (split across {timesheetEmployeeIds.length} employees).
+                </div>
+              )}
             </div>
 
             {/* Hours Exceeded Realtime Validation Banner */}
@@ -2027,66 +2037,6 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               onChange={(e) => setDescription(e.target.value)} 
               placeholder="Enter task description..." 
             />
-          </div>
-
-          {/* 10. Task Dependencies */}
-          <div className="form-group" style={{ marginBottom: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem', marginTop: '1.5rem' }}>
-            <div style={{ background: '#3b82f6', color: 'white', padding: '0.75rem 1rem', borderTopLeftRadius: '8px', borderTopRightRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
-              Task Dependencies / Predecessor (Optional)
-            </div>
-            <div style={{ border: '1px solid #e2e8f0', borderTop: 'none', padding: '1.5rem', borderBottomLeftRadius: '8px', borderBottomRightRadius: '8px' }}>
-              <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '1.25rem', fontSize: '0.85rem', lineHeight: '1.4' }}>
-                <strong style={{ color: 'var(--text-primary)' }}>What is a Predecessor Task?</strong>
-                <p style={{ color: 'var(--text-secondary)', margin: '0.25rem 0 0 0' }}>
-                  A <strong>Predecessor Task</strong> is a prerequisite task that must finish before this task can start (Finish-to-Start dependency).
-                  It sequences tasks in the <strong>Gantt Chart</strong> and project timeline. If a predecessor task is delayed or shifted, dependent tasks automatically adjust their schedule.
-                </p>
-              </div>
-
-              {!projectId ? (
-                <div style={{ padding: '0.75rem 1rem', background: 'rgba(59, 130, 246, 0.1)', color: '#2563eb', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1.25rem', border: '1px solid rgba(59, 130, 246, 0.25)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span>💡</span>
-                  <span><strong>Step 1 Required:</strong> Please select a <strong>Project</strong> at the top of this form to view and link its tasks as predecessors.</span>
-                </div>
-              ) : tasks.filter(t => Number(t.project_id) === Number(projectId) && (!editingTask || Number(t.task_id) !== Number(editingTask.task_id))).length === 0 ? (
-                <div style={{ padding: '0.75rem 1rem', background: 'rgba(234, 179, 8, 0.1)', color: '#ca8a04', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '1.25rem', border: '1px solid rgba(234, 179, 8, 0.25)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span>ℹ️</span>
-                  <span>No other tasks found in this project yet. This will be the project's first task (no predecessor needed).</span>
-                </div>
-              ) : (
-                <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(16, 185, 129, 0.1)', color: '#059669', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '1.25rem', border: '1px solid rgba(16, 185, 129, 0.2)' }}>
-                  ✓ Found {tasks.filter(t => Number(t.project_id) === Number(projectId) && (!editingTask || Number(t.task_id) !== Number(editingTask.task_id))).length} existing tasks in this project available as predecessors.
-                </div>
-              )}
-              
-              <FormSelect
-                label="Select Predecessor Task"
-                value={dependencies.length > 0 ? dependencies[0].predecessor_task_id : ''}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  if (val) {
-                    setDependencies([{ predecessor_task_id: val, dependency_type: 'FS', lag_days: 0 }]);
-                  } else {
-                    setDependencies([]);
-                  }
-                }}
-                options={
-                  !projectId
-                    ? [{ value: '', label: '-- Select a Project above first --' }]
-                    : tasks.filter(t => Number(t.project_id) === Number(projectId) && (!editingTask || Number(t.task_id) !== Number(editingTask.task_id))).length === 0
-                      ? [{ value: '', label: '-- No existing tasks in this project (First task) --' }]
-                      : [
-                          { value: '', label: '-- None (Independent Task - No Predecessor) --' },
-                          ...tasks
-                            .filter(t => Number(t.project_id) === Number(projectId) && (!editingTask || Number(t.task_id) !== Number(editingTask.task_id)))
-                            .map(t => ({
-                              value: t.task_id,
-                              label: `#${t.task_id} - ${t.task_name} [${(t.status || 'pending').toUpperCase()}${t.target_date ? ` · Target: ${t.target_date.split('T')[0]}` : ''}]`
-                            }))
-                        ]
-                }
-              />
-            </div>
           </div>
 
           {/* Labour / Contractor Daily Allocation (respects Global Work Category Settings) */}

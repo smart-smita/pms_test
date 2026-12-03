@@ -107,9 +107,47 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
   };
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isPrintPdfOpen, setIsPrintPdfOpen] = useState(false);
+  const [printPdfUrl, setPrintPdfUrl] = useState('');
+  const [printPdfLoading, setPrintPdfLoading] = useState(false);
+  const [formatTemplates, setFormatTemplates] = useState<any[]>([]);
+  const [selectedPrintTplId, setSelectedPrintTplId] = useState<string>('');
+  const printIframeRef = React.useRef<HTMLIFrameElement | null>(null);
 
-  const handlePrint = () => {
-    window.print();
+  const loadPrintPdf = async (tplId?: string) => {
+    if (!quotationId) return;
+    setPrintPdfLoading(true);
+    try {
+      const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
+      const baseUrl = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000/api/v1';
+      const qs = tplId ? `?template_id=${tplId}` : '';
+      const response = await fetch(`${baseUrl}/quotations/${quotationId}/pdf${qs}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error('Failed to load PDF design');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      setPrintPdfUrl((prev) => {
+        if (prev) window.URL.revokeObjectURL(prev);
+        return url;
+      });
+    } catch (_err) {
+      showError('Failed to render PDF design for printing');
+    } finally {
+      setPrintPdfLoading(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setIsPrintPdfOpen(true);
+    if (formatTemplates.length === 0) {
+      apiRequest<any[]>('/quotation-format-templates').then((r) => {
+        if (r.success && Array.isArray(r.data)) setFormatTemplates(r.data);
+      }).catch(() => {});
+    }
+    const initTpl = selectedPrintTplId || (quotation?.format_template_id ? String(quotation.format_template_id) : '');
+    if (initTpl && !selectedPrintTplId) setSelectedPrintTplId(initTpl);
+    await loadPrintPdf(initTpl || undefined);
   };
 
   const handleDownloadPdf = async () => {
@@ -154,19 +192,16 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
 
     const rows: (string | number)[][] = [
       ['Quotation Code', quotation.quotation_code || ''],
-      ['Customer', quotation.customer_name || ''],
+      ['Customer / Vendor', quotation.customer_name || ''],
       ['Contact Person', quotation.contact_person || ''],
       ['Project', quotation.project_name || 'New Project'],
       ['Project Type', quotation.project_type_name || 'General'],
       ['Quotation Date', quotation.quotation_date ? String(quotation.quotation_date).split('T')[0] : ''],
-      ['Currency', quotation.currency_code || 'INR'],
+      ['Currency', quotation.currency_code || 'AED'],
       ['Net Subtotal', quotation.subtotal_amount || 0],
       ['Discount', quotation.discount_amount || 0],
       ['Tax Amount', quotation.tax_amount || 0],
       ['Grand Total', quotation.total_amount || 0],
-      ['Status', (quotation.status || 'draft').toUpperCase()],
-      ['Created By', quotation.created_by_name || ''],
-      ['Approved By', quotation.approved_by_name || ''],
       [''],
       ['--- Discipline Line Items ---'],
       ['Discipline / Task', 'Type', 'Description', 'Quantity / Hours', 'Unit', 'Rate', 'Amount'],
@@ -206,6 +241,27 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
         d.amount || 0,
       ]);
     });
+
+    if ((quotation.payment_slabs || quotation.slabs || []).length > 0) {
+      const slabsList = quotation.payment_slabs || quotation.slabs || [];
+      rows.push(['']);
+      rows.push(['--- Payment Slabs & Milestones ---']);
+      rows.push(['#', 'Slab Name', 'Percentage (%)', 'Cumulative (%)', 'Trigger', '', 'Amount']);
+      let cumPct = 0;
+      slabsList.forEach((s: any, idx: number) => {
+        const pct = Number(s.percentage || 0);
+        cumPct = Math.round((cumPct + pct) * 100) / 100;
+        rows.push([
+          idx + 1,
+          s.slab_name || `Slab ${idx + 1}`,
+          `${pct}%`,
+          `${s.cumulative_percent ?? cumPct}%`,
+          s.trigger_type || 'completion_percent',
+          '',
+          s.calculated_amount ?? s.fixed_amount ?? 0,
+        ]);
+      });
+    }
 
     if ((quotation.taxes || []).length > 0) {
       rows.push(['']);
@@ -1185,6 +1241,69 @@ export const QuotationView: React.FC<QuotationViewProps> = ({ quotationId, onBac
         quotation={quotation}
         onSuccess={() => fetchQuotation()}
       />
+
+      {/* Print PDF Design Modal */}
+      <Modal
+        isOpen={isPrintPdfOpen}
+        onClose={() => {
+          if (printPdfUrl) window.URL.revokeObjectURL(printPdfUrl);
+          setPrintPdfUrl('');
+          setIsPrintPdfOpen(false);
+        }}
+        title={`Print Quotation PDF Design — ${quotation.quotation_code || ''}`}
+        size="xl"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>PDF Design Format:</label>
+              <select
+                className="form-input"
+                style={{ width: '250px' }}
+                value={selectedPrintTplId}
+                onChange={(e) => {
+                  setSelectedPrintTplId(e.target.value);
+                  loadPrintPdf(e.target.value || undefined);
+                }}
+              >
+                <option value="">Default / Assigned Format</option>
+                {formatTemplates.map((t) => (
+                  <option key={t.id} value={String(t.id)}>{t.template_name}</option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <Button variant="secondary" onClick={handleDownloadPdf} disabled={isExportingPdf}>
+                <Download size={14} /> Download PDF
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!printPdfUrl || printPdfLoading}
+                onClick={() => {
+                  if (printIframeRef.current?.contentWindow) {
+                    printIframeRef.current.contentWindow.focus();
+                    printIframeRef.current.contentWindow.print();
+                  }
+                }}
+              >
+                <Printer size={14} /> Print PDF Design
+              </Button>
+            </div>
+          </div>
+          {printPdfLoading ? (
+            <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Generating formatted PDF design...</div>
+          ) : printPdfUrl ? (
+            <iframe
+              ref={printIframeRef}
+              title="Quotation Print PDF Design"
+              src={printPdfUrl}
+              style={{ width: '100%', height: '650px', border: '1px solid var(--border-color)', borderRadius: '8px', background: '#f8fafc' }}
+            />
+          ) : (
+            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>Unable to preview PDF. Use Download PDF above.</div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

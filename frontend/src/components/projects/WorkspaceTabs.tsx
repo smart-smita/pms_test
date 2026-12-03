@@ -1,5 +1,6 @@
 import { useWorkCategory } from '../../context/WorkCategoryContext';
 import { useModuleFilter } from '../../context/ModuleFilterContext';
+import { useTerminology } from '../../context/TerminologyContext';
 import React, { useRef, useEffect, useState } from 'react';
 import {
   Home, Layers, CheckSquare, Package, MapPin, Clock,
@@ -20,21 +21,17 @@ interface WorkspaceTabsProps {
   customerManagementType?: 'single_customer' | 'multiple_customers';
 }
 
-// All tabs directly visible in the scrollable tabs header
+export const OVERVIEW_SUB_TABS = ['overview', 'quotations', 'manage-work', 'tasks', 'gantt', 'materials', 'timesheets', 'attendance', 'labour-work'];
+export const BILLING_SUB_TABS = ['billing-pipeline', 'demands', 'site-surveys', 'invoices', 'receipts', 'allotments'];
+export const WORK_SUB_TABS: string[] = [];
+
+// Required 3-tab structure inside a selected project:
+// 1. Project Overview | 2. Project Payment Terms (Slabs) | 3. Demand & Customer Invoicing
 export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'list', label: 'Project List', icon: Home },
-  { id: 'manage-work', label: 'Manage Project Work', icon: Layers },
-  { id: 'tasks', label: 'Task Management', icon: CheckSquare },
-  { id: 'demands', label: 'Payment Demands', icon: FileSpreadsheet },
-  { id: 'materials', label: 'Material Management', icon: Package },
-  { id: 'site-surveys', label: 'Site Survey', icon: MapPin },
-  { id: 'timesheets', label: 'Timesheets', icon: Clock },
-  { id: 'attendance', label: 'GPS Attendance', icon: MapPin },
-  { id: 'labour-work', label: 'Labour / Employee Work', icon: Users },
-  { id: 'gantt', label: 'Gantt Chart', icon: BarChart2 },
-  { id: 'allotments', label: 'Customers & Units', icon: Building2 },
-  { id: 'invoices', label: 'Monthly Invoices', icon: FileText },
-  { id: 'receipts', label: 'Receipts & Allocations', icon: Wallet },
+  { id: 'overview', label: '1. Project Overview', icon: Home },
+  { id: 'slabs', label: '2. Project Payment Terms (Slabs)', icon: Layers },
+  { id: 'billing-pipeline', label: '3. Demand & Customer Invoicing', icon: FileSpreadsheet },
 ];
 
 export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
@@ -47,6 +44,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
   const tabRefs = useRef<{ [key: string]: HTMLButtonElement | null }>({});
   const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
   const { moduleFilter } = useModuleFilter();
+  const { translateText } = useTerminology();
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -168,16 +166,17 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
           return true;
         }).map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive =
+            activeTab === tab.id ||
+            (tab.id === 'overview' && OVERVIEW_SUB_TABS.includes(activeTab)) ||
+            (tab.id === 'billing-pipeline' && BILLING_SUB_TABS.includes(activeTab)) ||
+            (tab.id === 'manage-work' && WORK_SUB_TABS.includes(activeTab));
 
-          const displayLabel =
-            tab.id === 'allotments' && customerManagementType === 'multiple_customers'
-              ? 'Allocations & Customers'
-              : (tab.id === 'invoices' && moduleFilter === 'discipline')
-                ? 'Invoices & Receipts'
-                : (tab.id === 'manage-work' && moduleFilter === 'labour')
-                  ? 'Work Breakdown (WBS)'
-                  : tab.label;
+          const rawLabel =
+            tab.id === 'manage-work' && moduleFilter === 'labour'
+              ? '2. Work Breakdown (WBS)'
+              : tab.label;
+          const displayLabel = translateText(rawLabel);
 
           return (
             <button

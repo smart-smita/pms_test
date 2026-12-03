@@ -219,7 +219,7 @@ export async function setupCleanLabourDemo() {
     }
     console.log(`✓ Configured 3 milestone payment slabs (Total: AED ${totalAmount.toLocaleString()}).`);
 
-    // 7. Work Breakdown Structure (WBS)
+    // 7. Discipline
     const wbsData = [
       { id: 1, name: 'Site Mobilization & Safety Setup', code: 'WBS-01', hours: 160, budget: 19200.00 },
       { id: 2, name: 'Structural Masonry & Steel Fixing', code: 'WBS-02', hours: 440, budget: 34000.00 },

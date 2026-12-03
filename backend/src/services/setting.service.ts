@@ -255,7 +255,14 @@ export class SettingService {
   }
 
   async getCompanyProfile(): Promise<Record<string, string>> {
-    return this.repo.getSettingsByGroup('company_profile');
+    const legacy = await this.repo.getSettingsByGroup('company_profile');
+    try {
+      const { CompanyProfileService } = await import('./companyProfile.service');
+      const resolved = await CompanyProfileService.getResolvedContext({ includeBanking: false });
+      return { ...legacy, ...resolved.flatProfile };
+    } catch {
+      return legacy;
+    }
   }
 
   async updateCompanyProfile(data: Record<string, string>, userId?: number): Promise<Record<string, string>> {

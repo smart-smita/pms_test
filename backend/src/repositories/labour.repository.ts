@@ -10,6 +10,16 @@ export interface LabourRow {
   national_id_type?: string | null;
   national_id_value?: string | null;
   labour_type: 'contractor' | 'direct_labour';
+  labour_category_id?: number | null;
+  labour_skill_id?: number | null;
+  unit_id?: number | null;
+  standard_rate?: number;
+  payment_type?: string;
+  company_name?: string | null;
+  contractor_type?: string | null;
+  tax_reg_number?: string | null;
+  payment_terms?: string | null;
+  currency_id?: number | null;
   contractor_id?: number | null;
   contractor_name?: string | null;
   assigned_project_id?: number | null;
@@ -33,9 +43,13 @@ export class LabourRepository {
     let sql = `
       SELECT l.labour_id, l.name, l.contact_number, l.phone_country_code, l.aadhar_id,
              l.national_id_type, l.national_id_value, l.labour_type, l.contractor_id,
+             l.labour_category_id, l.labour_skill_id, l.unit_id, l.standard_rate, l.payment_type,
+             l.company_name, l.contractor_type, l.tax_reg_number, l.payment_terms, l.currency_id,
              l.assigned_project_id, l.nationality_id, l.country_id, l.emreads_id, l.email,
              IFNULL(l.status, 'active') AS status, l.created_at, l.updated_at,
              c.name AS contractor_name,
+             lc.category_name AS labour_category_name,
+             ls.skill_name AS labour_skill_name,
              p.project_name AS assigned_project_name,
              n.nationality_name,
              co.country_name,
@@ -44,6 +58,8 @@ export class LabourRepository {
              (SELECT COUNT(*) FROM labours sub WHERE sub.contractor_id = l.labour_id) AS sub_worker_count
       FROM labours l
       LEFT JOIN labours c ON l.contractor_id = c.labour_id
+      LEFT JOIN labour_categories lc ON l.labour_category_id = lc.category_id
+      LEFT JOIN labour_skills ls ON l.labour_skill_id = ls.skill_id
       LEFT JOIN projects p ON l.assigned_project_id = p.project_id
       LEFT JOIN nationalities n ON l.nationality_id = n.nationality_id
       LEFT JOIN countries co ON l.country_id = co.country_id
@@ -157,6 +173,16 @@ export class LabourRepository {
     national_id_type?: string | null;
     national_id_value?: string | null;
     labour_type?: string;
+    labour_category_id?: number | null;
+    labour_skill_id?: number | null;
+    unit_id?: number | null;
+    standard_rate?: number;
+    payment_type?: string;
+    company_name?: string | null;
+    contractor_type?: string | null;
+    tax_reg_number?: string | null;
+    payment_terms?: string | null;
+    currency_id?: number | null;
     contractor_id?: number | null;
     assigned_project_id?: number | null;
     nationality_id?: number | null;
@@ -171,8 +197,10 @@ export class LabourRepository {
     const [result] = await dbPool.query<ResultSetHeader>(
       `INSERT INTO labours
         (name, contact_number, phone_country_code, aadhar_id, national_id_type, national_id_value,
-         labour_type, contractor_id, assigned_project_id, nationality_id, country_id, emreads_id, email, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         labour_type, labour_category_id, labour_skill_id, unit_id, standard_rate, payment_type,
+         company_name, contractor_type, tax_reg_number, payment_terms, currency_id,
+         contractor_id, assigned_project_id, nationality_id, country_id, emreads_id, email, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.name,
         data.contact_number || null,
@@ -181,6 +209,16 @@ export class LabourRepository {
         data.national_id_type || 'Aadhaar',
         nationalId,
         data.labour_type || 'direct_labour',
+        data.labour_category_id || null,
+        data.labour_skill_id || null,
+        data.unit_id || null,
+        Number(data.standard_rate || 0),
+        data.payment_type || 'hourly',
+        data.company_name || null,
+        data.contractor_type || null,
+        data.tax_reg_number || null,
+        data.payment_terms || null,
+        data.currency_id || null,
         data.contractor_id || null,
         data.assigned_project_id || null,
         data.nationality_id || null,
@@ -201,6 +239,16 @@ export class LabourRepository {
     national_id_type?: string | null;
     national_id_value?: string | null;
     labour_type?: string;
+    labour_category_id?: number | null;
+    labour_skill_id?: number | null;
+    unit_id?: number | null;
+    standard_rate?: number;
+    payment_type?: string;
+    company_name?: string | null;
+    contractor_type?: string | null;
+    tax_reg_number?: string | null;
+    payment_terms?: string | null;
+    currency_id?: number | null;
     contractor_id?: number | null;
     assigned_project_id?: number | null;
     nationality_id?: number | null;
@@ -222,6 +270,16 @@ export class LabourRepository {
     }
     if (data.national_id_type !== undefined) { fields.push('national_id_type = ?'); params.push(data.national_id_type || null); }
     if (data.labour_type !== undefined) { fields.push('labour_type = ?'); params.push(data.labour_type); }
+    if (data.labour_category_id !== undefined) { fields.push('labour_category_id = ?'); params.push(data.labour_category_id || null); }
+    if (data.labour_skill_id !== undefined) { fields.push('labour_skill_id = ?'); params.push(data.labour_skill_id || null); }
+    if (data.unit_id !== undefined) { fields.push('unit_id = ?'); params.push(data.unit_id || null); }
+    if (data.standard_rate !== undefined) { fields.push('standard_rate = ?'); params.push(Number(data.standard_rate || 0)); }
+    if (data.payment_type !== undefined) { fields.push('payment_type = ?'); params.push(data.payment_type || 'hourly'); }
+    if (data.company_name !== undefined) { fields.push('company_name = ?'); params.push(data.company_name || null); }
+    if (data.contractor_type !== undefined) { fields.push('contractor_type = ?'); params.push(data.contractor_type || null); }
+    if (data.tax_reg_number !== undefined) { fields.push('tax_reg_number = ?'); params.push(data.tax_reg_number || null); }
+    if (data.payment_terms !== undefined) { fields.push('payment_terms = ?'); params.push(data.payment_terms || null); }
+    if (data.currency_id !== undefined) { fields.push('currency_id = ?'); params.push(data.currency_id || null); }
     if (data.contractor_id !== undefined) { fields.push('contractor_id = ?'); params.push(data.contractor_id || null); }
     if (data.assigned_project_id !== undefined) { fields.push('assigned_project_id = ?'); params.push(data.assigned_project_id || null); }
     if (data.nationality_id !== undefined) { fields.push('nationality_id = ?'); params.push(data.nationality_id || null); }

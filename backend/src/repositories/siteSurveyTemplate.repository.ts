@@ -57,7 +57,7 @@ export class SiteSurveyTemplateRepository {
     };
   }
 
-  static async getAll(filters?: { is_active?: boolean; design_style?: string }): Promise<SiteSurveyTemplateRow[]> {
+  static async getAll(filters?: { is_active?: boolean; design_style?: string; country_id?: number }): Promise<SiteSurveyTemplateRow[]> {
     let sql = `SELECT * FROM site_survey_templates WHERE 1=1`;
     const params: any[] = [];
     if (filters?.is_active !== undefined) {
@@ -67,6 +67,10 @@ export class SiteSurveyTemplateRepository {
     if (filters?.design_style) {
       sql += ` AND design_style = ?`;
       params.push(filters.design_style);
+    }
+    if (filters?.country_id) {
+      sql += ` AND (country_id = ? OR country_id IS NULL)`;
+      params.push(filters.country_id);
     }
     sql += ` ORDER BY is_default DESC, template_id ASC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);

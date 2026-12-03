@@ -16,4 +16,7 @@ router.get('/:id/preview', requirePermission('site_surveys', 'view'), SiteSurvey
 router.get('/:id/pdf', requirePermission('site_surveys', 'view'), SiteSurveyController.downloadPDF);
 router.post('/:id/send-email', requirePermission('site_surveys', 'view'), SiteSurveyController.sendEmail);
 
+import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
+router.post('/:id/verify', requirePermission('site_surveys', 'update'), WorkspaceBillingController.verifySiteSurvey);
+
 export default router;

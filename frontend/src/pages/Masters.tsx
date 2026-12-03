@@ -24,6 +24,7 @@ import { Materials } from './Materials';
 import { QuotationFormatTemplates } from './QuotationFormatTemplates';
 import { InvoiceManagement } from './InvoiceManagement';
 import { LabourDisciplineTemplates } from './LabourDisciplineTemplates';
+import { LabourMastersPanel } from '../components/masters/LabourMastersPanel';
 import { LayoutTemplate } from 'lucide-react';
 
 export type MasterTab =
@@ -36,6 +37,7 @@ export type MasterTab =
   | 'stores'
   | 'employees'
   | 'labour_types'
+  | 'labour_masters'
   | 'labour_discipline_templates'
   | 'units'
   | 'communities'
@@ -65,6 +67,7 @@ export const masterTabDefinitions: MasterTabDef[] = [
   { key: 'stores', label: 'Stores & Warehouses', icon: Warehouse, slug: 'stores', modules: ['materials'] },
   { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees', modules: ['discipline', 'labour', 'shared'] },
   { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour', modules: ['labour'] },
+  { key: 'labour_masters', label: 'Labour Categories, Skills & Rates', icon: Sliders, slug: 'labour-masters', modules: ['labour'] },
   { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units', modules: ['discipline', 'materials', 'shared'] },
   { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities', modules: ['shared'] },
   { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency', modules: ['discipline', 'labour', 'materials', 'shared'] },
@@ -210,7 +213,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
   }, [activeTab]);
 
   const fetchData = async () => {
-    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'materials' || activeTab === 'quotation_format_templates' || activeTab === 'invoice_templates') {
+    if (activeTab === 'wbs_templates' || activeTab === 'employees' || activeTab === 'labour_types' || activeTab === 'labour_masters' || activeTab === 'materials' || activeTab === 'quotation_format_templates' || activeTab === 'invoice_templates') {
       setIsLoading(false);
       return;
     }
@@ -959,6 +962,10 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
 
       {activeTab === 'labour_types' && (
         <Labours isEmbedded={true} defaultTab="registry" initialAction={initialAction as any} onNavigate={onNavigate} />
+      )}
+
+      {activeTab === 'labour_masters' && (
+        <LabourMastersPanel />
       )}
 
       {activeTab === 'labour_discipline_templates' && (

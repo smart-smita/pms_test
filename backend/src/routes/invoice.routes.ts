@@ -130,4 +130,7 @@ router.get('/:id/pdf', requirePermission('invoices', 'view'), ctrl.downloadInvoi
 router.post('/:id/send-email', requirePermission('invoices', 'view'), ctrl.sendEmail);
 router.get('/:id', requirePermission('invoices', 'view'), ctrl.getInvoiceDetail);
 
+import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
+router.post('/extra', requirePermission('invoices', 'create'), WorkspaceBillingController.createExtraInvoice);
+
 export default router;

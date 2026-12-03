@@ -1,6 +1,7 @@
 import { TimesheetRepository, TimesheetRow } from '../repositories/timesheet.repository';
 import { TaskRepository } from '../repositories/task.repository';
 import { WbsRepository } from '../repositories/wbs.repository';
+import { syncTaskAndDisciplineProgress } from '../utils/progressRollup';
 
 export class TimesheetService {
   private timesheetRepo = new TimesheetRepository();
@@ -183,6 +184,10 @@ export class TimesheetService {
       cost: data.cost,
       comment: data.comment,
     });
+
+    if (finalTaskId) {
+      await syncTaskAndDisciplineProgress(finalTaskId, { recalculateTaskFromLogs: true });
+    }
 
     try {
       const { InvoiceService } = await import('./invoice.service');
@@ -380,12 +385,19 @@ export class TimesheetService {
     }
 
     await this.timesheetRepo.update(id, data);
+    if (ts.task_id) {
+      await syncTaskAndDisciplineProgress(Number(ts.task_id), { recalculateTaskFromLogs: true });
+    }
     return (await this.timesheetRepo.findById(id))!;
   }
 
   async deleteTimesheet(id: number): Promise<boolean> {
     const ts = await this.timesheetRepo.findById(id);
     if (!ts) throw new Error('Timesheet entry not found');
-    return await this.timesheetRepo.delete(id);
+    const deleted = await this.timesheetRepo.delete(id);
+    if (deleted && ts.task_id) {
+      await syncTaskAndDisciplineProgress(Number(ts.task_id), { recalculateTaskFromLogs: true });
+    }
+    return deleted;
   }
 }
