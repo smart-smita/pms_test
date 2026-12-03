@@ -15,7 +15,7 @@ export class AuthService {
     // If not found in internal staff, check Customer Portal Accounts (by login_identifier, email, or customer_code)
     if (!user) {
       const [portalRows]: any = await dbPool.execute(
-        `SELECT cpa.*, c.customer_code, c.customer_name, c.email AS customer_email, c.status AS customer_status, r.role_name
+        `SELECT cpa.*, c.customer_code, c.customer_name, c.email AS customer_email, c.status AS customer_status, c.company_id, r.role_name
          FROM customer_portal_accounts cpa
          JOIN customers c ON cpa.customer_id = c.customer_id
          JOIN roles r ON cpa.role_id = r.role_id
@@ -57,6 +57,7 @@ export class AuthService {
         email: portal.login_identifier || portal.customer_email || '',
         role_id: portal.role_id,
         role_name: 'Customer Portal',
+        company_id: portal.company_id ?? null,
         user_type: 'customer',
         customer_id: portal.customer_id,
         portal_account_id: portal.id,
@@ -77,19 +78,8 @@ export class AuthService {
       throw new Error('Account is inactive. Please contact administrator.');
     }
 
-    // Internal staff roles permitted (including Project Manager, Site Engineer, Store Keeper, Accounts Manager)
-    const allowedCompanyRoles = [
-      'Super Admin',
-      'Admin',
-      'Manager',
-      'Project Manager',
-      'Accounts Manager',
-      'Employee',
-      'Site Engineer',
-      'Store Keeper',
-    ];
-    if (!allowedCompanyRoles.includes(user.role_name)) {
-      throw new Error('Access restricted: Your role does not have login privileges.');
+    if (String(user.role_name || '').toLowerCase() === 'customer portal') {
+      throw new Error('Access restricted: Customer Portal accounts must log in with portal credentials.');
     }
 
     let isMatch = false;
@@ -130,6 +120,15 @@ export class AuthService {
     );
     const permissions = permRows.map((r: any) => r.permission_code);
 
+    const isSuper = String(user.role_name || '').toLowerCase() === 'super admin' || String(user.role_name || '').toLowerCase() === 'superadmin';
+    let resolvedCompanyId: number | null = (user as any).company_id ?? null;
+    if (!isSuper && !resolvedCompanyId) {
+      const [compRows]: any = await dbPool.execute(
+        `SELECT profile_id FROM company_profiles ORDER BY is_default DESC, profile_id ASC LIMIT 1`
+      );
+      resolvedCompanyId = compRows?.[0]?.profile_id ?? null;
+    }
+
     const payload: UserPayload = {
       employee_id: user.employee_id,
       employee_code: user.employee_code,
@@ -137,6 +136,7 @@ export class AuthService {
       email: user.email,
       role_id: user.role_id,
       role_name: user.role_name,
+      company_id: isSuper ? null : resolvedCompanyId,
       user_type: 'staff',
       customer_id: null,
       portal_account_id: null,

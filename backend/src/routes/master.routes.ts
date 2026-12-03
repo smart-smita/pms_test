@@ -65,7 +65,7 @@ router.put('/units/:id', requirePermission('units', 'manage'), ctrl.updateUnit);
 // Contractors & Vendors
 router.get('/contractors', requirePermission('contractors', 'view'), ctrl.getContractors);
 router.post('/contractors', requirePermission('contractors', 'create'), ctrl.createContractor);
-router.get('/vendors', (req, res) => vendorCtrl.getAll(req, res));
+router.get('/vendors', requirePermission('vendors', 'view'), (req, res) => vendorCtrl.getAll(req, res));
 
 // Payment Modes, Time Zones & Exchange Rates
 router.get('/payment-modes', ctrl.getPaymentModes);

@@ -1,23 +1,23 @@
 import { Request, Response, NextFunction } from 'express';
 import { QuotationService } from '../services/quotation.service';
 import { ProjectRepository } from '../repositories/project.repository';
-import { isCustomerPortalUser } from '../middleware/projectAccess.middleware';
+import { isCustomerPortalUser, isSuperAdmin, isAdmin, isAccountsRole, isManagerRole, resolveUserCompanyId } from '../middleware/projectAccess.middleware';
+import { assertQuotationAccess, AccessDeniedError } from '../utils/accessScope';
 
 export class QuotationController {
   static async getAll(req: Request, res: Response, next: NextFunction) {
     try {
       const user = (req as any).user;
-      const roleName = user?.role_name || '';
-      const roleId = user?.role_id;
-      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper || roleName === 'Accounts Manager' || roleId === 2543;
-      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const superAdmin = isSuperAdmin(user);
+      const isAdm = isAdmin(user) || superAdmin || isAccountsRole(user);
+      const isMgr = isManagerRole(user);
       const isCustPortal = isCustomerPortalUser(user);
+      const userCompanyId = await resolveUserCompanyId(user);
 
       let allowedProjectIds: number[] | undefined = undefined;
       if (!isAdm && isMgr && !isCustPortal) {
         const projectRepo = new ProjectRepository();
-        const projects = await projectRepo.findAll(undefined, undefined, user.employee_id);
+        const projects = await projectRepo.findAll(undefined, undefined, user.employee_id, undefined, undefined, undefined, userCompanyId);
         allowedProjectIds = projects.map(p => p.project_id);
       }
 
@@ -40,7 +40,10 @@ export class QuotationController {
       }
 
       const quotations = await QuotationService.getAll(filters);
-      res.json({ success: true, data: quotations });
+      const scopedQuotations = !superAdmin && userCompanyId
+        ? quotations.filter((q: any) => !q.company_id || Number(q.company_id) === userCompanyId)
+        : quotations;
+      res.json({ success: true, data: scopedQuotations });
     } catch (err) {
       next(err);
     }
@@ -55,21 +58,13 @@ export class QuotationController {
       }
 
       const user = (req as any).user;
-      if (isCustomerPortalUser(user) && Number(quotation.customer_id) !== Number(user?.customer_id || 0)) {
-        return res.status(403).json({ success: false, message: 'Forbidden: This quotation belongs to another customer.' });
-      }
-      const roleName = user?.role_name || '';
-      const roleId = user?.role_id;
-      const isSuper = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdm = roleName === 'Admin' || roleId === 1 || isSuper || roleName === 'Accounts Manager' || roleId === 2543;
-      const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
-
-      if (!isAdm && isMgr && !isCustomerPortalUser(user) && quotation.project_id) {
-        const projectRepo = new ProjectRepository();
-        const project = await projectRepo.findById(quotation.project_id, user.employee_id);
-        if (!project) {
-          return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this quotation.' });
+      try {
+        await assertQuotationAccess(user, id);
+      } catch (err: any) {
+        if (err instanceof AccessDeniedError) {
+          return res.status(403).json({ success: false, message: err.message });
         }
+        throw err;
       }
 
       res.json({ success: true, data: quotation });

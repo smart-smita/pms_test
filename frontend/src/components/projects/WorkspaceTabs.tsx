@@ -1,6 +1,7 @@
 import { useWorkCategory } from '../../context/WorkCategoryContext';
 import { useModuleFilter } from '../../context/ModuleFilterContext';
 import { useTerminology } from '../../context/TerminologyContext';
+import { useAuth } from '../../context/AuthContext';
 import React, { useRef, useEffect, useState } from 'react';
 import {
   Home, Layers, CheckSquare, Package, MapPin, Clock,
@@ -45,6 +46,8 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
   const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
   const { moduleFilter } = useModuleFilter();
   const { translateText } = useTerminology();
+  const { user, hasPermission } = useAuth();
+  const isEmployee = String(user?.role_name || '').toLowerCase() === 'employee';
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -158,7 +161,19 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
               return false;
             }
           }
-          if (tab.id === "demands") return isDisciplineEnabled;
+          if (tab.id === 'slabs') {
+            return !isEmployee && (hasPermission('customer_slab.view') || hasPermission('payment_terms', 'view'));
+          }
+          if (tab.id === 'billing-pipeline') {
+            return (
+              hasPermission('customer_demand.view') ||
+              hasPermission('demands', 'view') ||
+              hasPermission('customer_invoice.view') ||
+              hasPermission('invoices', 'view') ||
+              hasPermission('site_surveys', 'view')
+            );
+          }
+          if (tab.id === "demands") return isDisciplineEnabled && (hasPermission('customer_demand.view') || hasPermission('demands', 'view'));
           if (tab.id === "materials") return isMaterialEnabled;
           if (tab.id === "timesheets" || tab.id === "attendance" || tab.id === "labour-work") return isLabourEnabled;
           if (tab.id === "allotments") return customerManagementType === 'multiple_customers' || isDisciplineEnabled;

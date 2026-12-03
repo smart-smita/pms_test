@@ -15,8 +15,8 @@ router.get('/:id', requirePermission('demands', 'view'), DemandController.getByI
 router.get('/:id/pdf', requirePermission('demands', 'view'), DemandController.downloadDemandPDF);
 router.get('/:id/survey-pdf', requirePermission('demands', 'view'), DemandController.downloadSurveyPDF);
 
-router.post('/receipt', requirePermission('demands', 'create'), DemandController.createReceiptDemand);
-router.post('/survey-completion', requirePermission('demands', 'create'), DemandController.createSurveyCompletionDemand);
+router.post('/receipt', requirePermission('demands', 'create'), requireProjectAccess('project_id'), DemandController.createReceiptDemand);
+router.post('/survey-completion', requirePermission('demands', 'create'), requireProjectAccess('project_id'), DemandController.createSurveyCompletionDemand);
 router.post('/:id/approve', requirePermission('demands', 'approve'), DemandController.approve);
 router.post('/:id/cancel', requirePermission('demands', 'cancel'), DemandController.cancel);
 router.post('/:id/generate-invoice', requirePermission('demands', 'create'), DemandController.generateInvoice);
@@ -24,8 +24,8 @@ router.post('/:id/record-payment', requirePermission('demands', 'update'), Deman
 router.post('/:id/send-email', requirePermission('demands', 'view'), DemandController.sendEmail);
 
 import { WorkspaceBillingController } from '../controllers/workspaceBilling.controller';
-router.post('/from-slab', requirePermission('demands', 'create'), WorkspaceBillingController.createDemandFromSlab);
-router.post('/generate-eligible', requirePermission('demands', 'create'), WorkspaceBillingController.generateAllEligibleDemands);
+router.post('/from-slab', requirePermission('demands', 'create'), requireProjectAccess('project_id'), WorkspaceBillingController.createDemandFromSlab);
+router.post('/generate-eligible', requirePermission('demands', 'create'), requireProjectAccess('project_id'), WorkspaceBillingController.generateAllEligibleDemands);
 router.post('/:id/invoice', requirePermission('invoices', 'create'), WorkspaceBillingController.createInvoiceFromDemand);
 
 export default router;

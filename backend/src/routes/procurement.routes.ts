@@ -4,6 +4,7 @@ import { ProcurementReportController } from '../controllers/procurementReport.co
 import { SupplierInvoiceController } from '../controllers/supplierInvoice.controller';
 import { authenticateJwt } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission.middleware';
+import { requireProjectAccess } from '../middleware/projectAccess.middleware';
 import { requireWorkCategory } from '../middleware/workCategory.middleware';
 
 const router = Router();
@@ -47,7 +48,7 @@ router.patch('/grn/:id/cancel', requirePermission('grn', 'cancel'), ctrl.cancelG
 const supplierInvoiceCtrl = new SupplierInvoiceController();
 router.get('/supplier-invoices', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getAll);
 router.get('/supplier-invoices/po-details/:poId', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getPoDetailsForInvoice);
-router.get('/supplier-invoices/project-taxes/:projectId', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getProjectTaxes);
+router.get('/supplier-invoices/project-taxes/:projectId', requirePermission('vendor_invoices', 'view'), requireProjectAccess('projectId'), supplierInvoiceCtrl.getProjectTaxes);
 router.post('/supplier-invoices/calculate', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.calculate);
 router.get('/supplier-invoices/:id', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getById);
 router.post('/supplier-invoices', requirePermission('vendor_invoices', 'create'), supplierInvoiceCtrl.create);

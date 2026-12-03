@@ -5,6 +5,7 @@ import { Button } from '../../common/Button';
 import { Badge } from '../../common/Badge';
 import { Modal } from '../../common/Modal';
 import { showSuccess, showError } from '../../../utils/toast';
+import { useAuth } from '../../../context/AuthContext';
 import { Download, FileText, RefreshCw, TrendingUp, Wallet, Camera, Search, Receipt } from 'lucide-react';
 
 interface Props {
@@ -25,6 +26,9 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
   onSelectSubSection,
   onSelectWorkspaceTab,
 }) => {
+  const { hasPermission } = useAuth();
+  const canCreateVendorInvoice = hasPermission('vendor_invoice.create') || hasPermission('quotations', 'update');
+  const canRecordVendorPayment = hasPermission('vendor_payment.record') || hasPermission('quotations', 'update');
   const [finData, setFinData] = useState<any>(null);
   const [vendorBilling, setVendorBilling] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -510,23 +514,27 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
                         <td style={{ padding: '0.5rem 0.6rem', textAlign: 'right' }}>
                           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem', flexWrap: 'wrap' }}>
                             {!inv ? (
-                              <Button
-                                variant="primary"
-                                onClick={() => {
-                                  setGenInvoiceSlab(sl);
-                                  loadTemplatesIfNeeded();
-                                  setInvForm({
-                                    invoice_date: new Date().toISOString().slice(0, 10),
-                                    due_date: sl.due_date || '',
-                                    tax_percentage: '',
-                                    invoice_template_id: invoiceTemplates[0]?.template_id ? String(invoiceTemplates[0].template_id) : '',
-                                    survey_template_id: '',
-                                    notes: '',
-                                  });
-                                }}
-                              >
-                                Generate Invoice
-                              </Button>
+                              canCreateVendorInvoice ? (
+                                <Button
+                                  variant="primary"
+                                  onClick={() => {
+                                    setGenInvoiceSlab(sl);
+                                    loadTemplatesIfNeeded();
+                                    setInvForm({
+                                      invoice_date: new Date().toISOString().slice(0, 10),
+                                      due_date: sl.due_date || '',
+                                      tax_percentage: '',
+                                      invoice_template_id: invoiceTemplates[0]?.template_id ? String(invoiceTemplates[0].template_id) : '',
+                                      survey_template_id: '',
+                                      notes: '',
+                                    });
+                                  }}
+                                >
+                                  Generate Invoice
+                                </Button>
+                              ) : (
+                                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>View only</span>
+                              )
                             ) : (
                               <>
                                 <Button
@@ -543,7 +551,7 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
                                 >
                                   <Download size={12} /> Invoice PDF
                                 </Button>
-                                {Number(inv.balance_amount || 0) > 0.01 && (
+                                {Number(inv.balance_amount || 0) > 0.01 && canRecordVendorPayment && (
                                   <Button
                                     variant="primary"
                                     onClick={() => {

@@ -1,14 +1,15 @@
 import { Router } from 'express';
 import { QuotationController } from '../controllers/quotation.controller';
 import { authenticateJwt } from '../middleware/auth';
-import { requirePermission } from '../middleware/permission.middleware';
+import { requirePermission, requireAnyPermission } from '../middleware/permission.middleware';
+import { requireProjectAccess } from '../middleware/projectAccess.middleware';
 
 const router = Router();
 
 router.use(authenticateJwt);
 
 router.get('/', requirePermission('quotations', 'view'), QuotationController.getAll);
-router.get('/project-costing-source/:projectId', requirePermission('quotations', 'view'), QuotationController.getProjectCostingSource);
+router.get('/project-costing-source/:projectId', requirePermission('quotations', 'view'), requireProjectAccess('projectId'), QuotationController.getProjectCostingSource);
 router.get('/:id', requirePermission('quotations', 'view'), QuotationController.getById);
 router.get('/:id/pdf', requirePermission('quotations', 'view'), QuotationController.downloadPdf);
 router.post('/', requirePermission('quotations', 'create'), QuotationController.create);
@@ -32,11 +33,11 @@ import { WorkspaceBillingController } from '../controllers/workspaceBilling.cont
 import { QuotationVendorBillingController } from '../controllers/quotationVendorBilling.controller';
 
 // Quotation-Wise Vendor Slab Invoices & Payment Receipts (Tab 1 Vendor Execution Side)
-router.get('/vendor-invoices/:vendorInvoiceId/pdf', requirePermission('quotations', 'view'), QuotationVendorBillingController.downloadInvoicePdf);
-router.post('/vendor-invoices/:vendorInvoiceId/payments', requirePermission('quotations', 'update'), QuotationVendorBillingController.recordPayment);
-router.get('/vendor-payments/:paymentId/receipt-pdf', requirePermission('quotations', 'view'), QuotationVendorBillingController.downloadReceiptPdf);
-router.get('/:id/vendor-slabs', requirePermission('quotations', 'view'), QuotationVendorBillingController.getVendorBilling);
-router.post('/:id/slabs/:slabId/vendor-invoice', requirePermission('quotations', 'update'), QuotationVendorBillingController.generateSlabInvoice);
+router.get('/vendor-invoices/:vendorInvoiceId/pdf', requireAnyPermission(['vendor_invoice.view', 'quotations_view']), QuotationVendorBillingController.downloadInvoicePdf);
+router.post('/vendor-invoices/:vendorInvoiceId/payments', requireAnyPermission(['vendor_payment.record', 'vendor_receipt.generate', 'quotations_update']), QuotationVendorBillingController.recordPayment);
+router.get('/vendor-payments/:paymentId/receipt-pdf', requireAnyPermission(['vendor_receipt.view', 'quotations_view']), QuotationVendorBillingController.downloadReceiptPdf);
+router.get('/:id/vendor-slabs', requireAnyPermission(['vendor_invoice.view', 'quotations_view']), QuotationVendorBillingController.getVendorBilling);
+router.post('/:id/slabs/:slabId/vendor-invoice', requireAnyPermission(['vendor_invoice.create', 'quotations_update']), QuotationVendorBillingController.generateSlabInvoice);
 
 router.get('/:id/workspace-financials', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationWorkspaceFinancials);
 router.get('/:id/disciplines/progress', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationDisciplinesProgress);

@@ -300,3 +300,35 @@ Executed via `backend/src/tests/test_all_17_scenarios.ts`:
   - Extended `LabourRepository` (`backend/src/repositories/labour.repository.ts`) to join and persist category, skill, rate, payment type, and contractor commercial fields.
 - **Frontend:**
   - `LabourMastersPanel` (`frontend/src/components/masters/LabourMastersPanel.tsx`) mounted as the `Labour Categories, Skills & Rates` tab in `Masters.tsx`.
+
+
+## GPS-Based Punch In / Punch Out & Attendance Tracking (Migration 160)
+- **Migration:** `database/migrations/160_gps_attendance_geofence_corrections.sql`
+  - Extended `attendance_logs` (`company_id`, `project_id`, `in_accuracy_meters`, `out_accuracy_meters`, `device_info`, `break_minutes`, `net_working_hours`, `geofence_exception`, `attendance_grade`, `approved_by`, `approved_at`).
+  - Extended `projects` (`geofence_mandatory`, `allow_outside_attendance`).
+  - Added `attendance_settings` (global/company rules) and `attendance_corrections` (missed punch-in/out & time adjustment requests with original value snapshots).
+- **Backend:**
+  - `AttendanceValidator`, `AttendanceRepository`, `AttendanceService`, `AttendanceController`, `attendance.routes.ts`:
+    - Project-direct GPS Punch In/Out with geofence validation, duplicate punch prevention, net working hours (`Punch Out - Punch In - Break`), and strict role/company scoping (`Super Admin` all companies, `Admin` own company, `Manager` under staff/projects, `Employee` self).
+    - Endpoints: `/api/v1/attendance/dashboard`, `/api/v1/attendance/settings`, `/api/v1/attendance/corrections`, `/api/v1/attendance/corrections/:id/review`.
+- **Frontend:**
+  - `Attendance.tsx` & `AttendanceGpsMapModal.tsx`: Mobile-responsive Punch In/Out card (with explicit GPS permission/privacy notice, no background tracking after Punch Out), Admin/Super Admin KPI dashboard & filters, Leaflet GPS Map modal with separate Punch In & Punch Out markers, Missed Punch Request & Approval workflow, and Geofence/Attendance Rules settings modal.
+
+
+---
+
+## Role-Wise Access Control Audit & Hardening (Migration 161)
+
+- **Database (`database/migrations/161_granular_rbac_and_company_isolation.sql`)**:
+  - Added `company_id` to `projects`, `customers`, `vendors`, `quotations`, `audit_logs`, and `roles` (with safe backfill from default `company_profiles`).
+  - Seeded missing legacy permissions (`wbs:*`, `masters:manage`, `profile:update`) and granular RBAC permissions (`project.*`, `company.*`, `user.*`, `role.manage`, `permission.manage`, `quotation.*`, `planning.manage`, `task.*`, `discipline.progress.update`, `vendor_invoice.*`, `vendor_payment.*`, `vendor_receipt.*`, `vendor_pnl.*`, `customer_slab.*`, `customer_demand.*`, `customer_invoice.*`, `customer_receipt.*`, `attendance.*`, `report.*`, `master.*`, `company_settings.manage`, `global_settings.manage`).
+- **Backend Auth, Middleware & Isolation**:
+  - Added `company_id` to `UserPayload` and JWT tokens in `AuthService.login`.
+  - Refactored `requirePermission` in `backend/src/middleware/permission.middleware.ts` to query live `role_permissions` in DB (removing blind `Admin` and `view` bypasses and failing closed on errors), plus `requireAnyPermission`.
+  - Updated `requireProjectAccess` and added `requireTaskAccess` in `backend/src/middleware/projectAccess.middleware.ts` and `backend/src/utils/accessScope.ts` to enforce strict `company_id`, manager project assignment, and employee task assignment boundaries.
+  - Protected `/test-reports`, `document.routes.ts`, `dashboard.routes.ts`, `quotationVendorBilling.controller.ts`, `equipment.routes.ts`, `cashControl.routes.ts`, `paymentTerm.routes.ts`, `wbs.routes.ts`, `report.routes.ts`, `task.routes.ts`, `timesheet.routes.ts`, `siteSurvey.routes.ts`, `demand.routes.ts`, `master.routes.ts`, `procurement.routes.ts`, and added `company_id` scoping to `project`, `quotation`, `employee`, `invoice`, and `demand` controllers.
+  - Added Dynamic Role & Permission Management APIs (`/api/v1/roles`) with anti-privilege-escalation checks.
+- **Frontend**:
+  - Updated `AuthContext.tsx` (`hasPermission`) to check `user.permissions` with legacy/granular alias resolution instead of hardcoded `Admin`/`Manager` bypasses.
+  - Updated `Sidebar.tsx`, `App.tsx`, `WorkspaceTabs.tsx`, `WorkspaceQuotationsTab.tsx`, and `QuotationCostingAndPdfPanels.tsx` to gate financial, vendor billing, customer slab/demand, and procurement sections by permission.
+  - Added `RolePermissionManagementTab.tsx` in `Settings.tsx` for Super Admin and authorized Admins.

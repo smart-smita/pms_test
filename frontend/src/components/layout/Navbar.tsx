@@ -423,7 +423,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#94a3b8' }}>
           
           {/* Punch Button */}
-          {(user?.role_name === 'Employee' || user?.role_name === 'Manager') && (
+          {(user?.role_name === 'Employee' || user?.role_name === 'Manager' || user?.role_name === 'Project Manager' || user?.role_name === 'Site Engineer' || user?.role_name === 'Store Keeper') && (
             <button
               className="navbar-punch-btn"
               onClick={handlePunch}

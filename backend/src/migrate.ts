@@ -350,8 +350,6 @@ export async function migrate() {
       'attendance_view', 'attendance_create',
       'tasks_view', 'tasks_update',
       'projects_view',
-      'payments_view',
-      'reports_view', 'reports_export',
       'labours_view',
       'timesheets_view', 'timesheets_create'
     ];

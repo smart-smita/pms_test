@@ -912,25 +912,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
               'Customers',
               Building2,
               currentPage === 'customers' || currentPage.startsWith('customers/'),
-              !isEmployee && (hasPermission('customers', 'view') || isAdminOrManager)
+              !isEmployee && hasPermission('customers', 'view')
             )}
 
-            {/* 2. Quotation (Super Admin & Admin Only) */}
+            {/* 2. Quotation */}
             {renderNavButton(
               'quotations',
               isDisciplineWorkspace ? 'Discipline Quotations' : (isLabourWorkspace ? 'Labour Quotations' : (isMaterialsWorkspace ? 'Materials Quotations' : 'Quotation')),
               FileText,
               currentPage === 'quotations' || currentPage.startsWith('quotations/'),
-              isSuperOrAdmin
+              !isEmployee && hasPermission('quotations', 'view')
             )}
 
-            {/* 3. Planning (Super Admin, Admin & Manager) */}
+            {/* 3. Planning */}
             {renderNavButton(
               'planning/workspace',
               'Planning',
               CalendarCheck,
               currentPage.startsWith('planning'),
-              isSuperOrAdmin || isManager
+              !isEmployee && (hasPermission('planning', 'manage') || hasPermission('projects', 'view'))
             )}
 
             {/* 4. Project Workspace (All Roles with respective scoped projects) */}
@@ -939,12 +939,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               'Project Workspace',
               FolderKanban,
               isProjectSubActive(currentPage),
-              true
+              hasPermission('projects', 'view')
             )}
 
             {/* 5. Procurement & Stock (Accordion) 
-              Visible strictly when Materials is enabled and active */}
-            {isMaterialEnabled && !isLabourWorkspace && !isDisciplineWorkspace && (
+              Visible strictly when Materials is enabled, active, and user has stock:view */}
+            {isMaterialEnabled && !isLabourWorkspace && !isDisciplineWorkspace && !isEmployee && hasPermission('stock', 'view') && (
               <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
                 <button
                   onClick={() => {
@@ -1124,13 +1124,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
 
-            {/* Employee Self-Service Attendance Access (All Modules) */}
-            {isEmployee && renderNavButton(
-              'reports/attendance',
-              'My Attendance',
+            {/* GPS Attendance (Super Admin/Admin: all/company, Manager: under staff, Employee: self) */}
+            {renderNavButton(
+              'attendance',
+              isEmployee ? 'My Attendance' : (isManager ? 'Team Attendance' : 'GPS Attendance'),
               CalendarCheck,
-              currentPage === 'reports/attendance',
-              true
+              currentPage === 'attendance',
+              hasPermission('attendance', 'view') || hasPermission('attendance.view_own') || hasPermission('attendance.view_team') || hasPermission('attendance.view_company')
             )}
 
             {/* 8. Reports Menu (Accordion) */}
@@ -1229,7 +1229,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: isCollapsed ? 'center' : 'stretch' }}>
-          {isSuperOrAdmin && renderNavButton('settings', isSuperAdmin ? 'Settings' : 'Profile & Security', isSuperAdmin ? Settings : User, isSettingsActive(currentPage))}
+          {(isSuperOrAdmin || hasPermission('role.manage'))
+            ? renderNavButton('settings', isSuperAdmin ? 'Settings' : 'Settings & Roles', isSuperAdmin ? Settings : User, isSettingsActive(currentPage))
+            : renderNavButton('profile', 'Profile & Security', User, isSettingsActive(currentPage))}
           {renderNavButton('support', 'Support', HelpCircle, currentPage === 'support')}
         </nav>
       </div>

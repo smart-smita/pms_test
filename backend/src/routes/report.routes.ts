@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { ReportController } from '../controllers/report.controller';
 import { authenticateJwt } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission.middleware';
+import { requireProjectAccess } from '../middleware/projectAccess.middleware';
 
 const router = Router();
 const controller = new ReportController();
@@ -33,13 +34,13 @@ router.get('/project-summary', controller.getProjectSummaryReport);
 router.get('/project-profit-loss', controller.getProjectProfitLossReport);
 router.get('/project-profit-loss/pdf', controller.downloadProjectProfitLossPdf);
 router.get('/discipline-profit-loss', controller.getDisciplineProfitLossReport);
-router.get('/discipline-profit-loss/:projectId', controller.getDisciplineProfitLossReport);
+router.get('/discipline-profit-loss/:projectId', requireProjectAccess('projectId'), controller.getDisciplineProfitLossReport);
 router.get('/planned-vs-actual', controller.getPlannedVsActualReport);
 
 // Unified Financial, Operational & Progress Reports
 router.get('/financial-summary', controller.getFinancialSummary);
 router.get('/portfolio-summary', controller.getPortfolioSummary);
-router.get('/wbs-budget-actual/:projectId', controller.getWbsBudgetVsActual);
+router.get('/wbs-budget-actual/:projectId', requireProjectAccess('projectId'), controller.getWbsBudgetVsActual);
 router.get('/collections-vs-spending', controller.getCollectionsVsSpending);
 router.get('/customer-financials', controller.getCustomerWiseFinancials);
 router.get('/invoice-aging', controller.getInvoiceRegisterAndAging);

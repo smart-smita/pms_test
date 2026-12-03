@@ -4,7 +4,7 @@ import { ProjectRepository } from '../repositories/project.repository';
 import { sendSuccess, sendError } from '../utils/apiResponse';
 import { generateInvoicePDF } from '../utils/pdfGenerator';
 import { renderDemandTaxInvoiceDoc } from '../utils/customerBillingPdf';
-import { isAdminOrSuper, isAccountsRole, isCustomerPortalUser } from '../middleware/projectAccess.middleware';
+import { isAdminOrSuper, isAccountsRole, isCustomerPortalUser, isSuperAdmin, isManagerRole, resolveUserCompanyId } from '../middleware/projectAccess.middleware';
 import { dbPool } from '../config/db';
 import { RowDataPacket } from 'mysql2';
 import PDFDocument from 'pdfkit';
@@ -21,12 +21,19 @@ export class InvoiceController {
       }
       return null;
     }
+    if (isSuperAdmin(user)) return null;
+
+    const userCompanyId = await resolveUserCompanyId(user);
+    if (userCompanyId && invoice.project_id) {
+      const [projRows]: any = await dbPool.query(`SELECT company_id FROM projects WHERE project_id = ? LIMIT 1`, [invoice.project_id]);
+      if (projRows?.[0]?.company_id && Number(projRows[0].company_id) !== userCompanyId) {
+        return { status: 403, message: 'Forbidden: This invoice belongs to another company.' };
+      }
+    }
+
     if (isAdminOrSuper(user) || isAccountsRole(user)) return null;
 
-    const roleName = user?.role_name || '';
-    const roleId = user?.role_id;
-    const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
-    if (isMgr && invoice.project_id) {
+    if (isManagerRole(user) && invoice.project_id) {
       const projectRepo = new ProjectRepository();
       const project = await projectRepo.findById(invoice.project_id, user.employee_id);
       if (!project) {

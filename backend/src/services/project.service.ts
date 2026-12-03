@@ -6,8 +6,8 @@ export class ProjectService {
   private projectRepo = new ProjectRepository();
   private wbsRepo = new WbsRepository();
 
-  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number) {
-    return await this.projectRepo.findAll(status, search, managerId, employeeId, moduleType, customerPortalId);
+  async getProjects(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number, companyId?: number | null) {
+    return await this.projectRepo.findAll(status, search, managerId, employeeId, moduleType, customerPortalId, companyId);
   }
 
   async getProjectById(id: number, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number) {
@@ -40,15 +40,16 @@ export class ProjectService {
       // Create project using connection
       const [result]: any = await connection.execute(
         `INSERT INTO projects (
-           project_code, project_name, customer_id, customer_management_type, source_quotation_id, project_type_id,
+           project_code, project_name, company_id, customer_id, customer_management_type, source_quotation_id, project_type_id,
            project_manager_id,
            country_id, community_id, nationality_id, currency_id, budget_amount, project_address,
            client_name, client_code, contact_email, latitude, longitude, radius_meters,
            project_date, start_date, end_date, status, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           data.project_code,
           data.project_name,
+          data.company_id || null,
           customerMgmtType === 'multiple_customers' ? (data.customer_id || null) : (data.customer_id || null),
           customerMgmtType,
           data.source_quotation_id || null,

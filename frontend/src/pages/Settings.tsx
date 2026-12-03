@@ -14,21 +14,22 @@ import { CountrySelect } from '../components/common/i18n';
 import { getCountryConfig, CountryConfig } from '../utils/countryConfig';
 import { CentralizedCompanyProfileTab } from '../components/settings/CentralizedCompanyProfileTab';
 import { TerminologyManagementTab } from '../components/settings/TerminologyManagementTab';
+import { RolePermissionManagementTab } from '../components/settings/RolePermissionManagementTab';
 
 interface SettingsProps {
-  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email';
+  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles';
 }
 
 export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const isSuperAdmin =
-    String(user?.role_name || '') === 'Super Admin' ||
-    user?.role_id === 4 ||
-    user?.employee_code === 'SUPERADMIN001' ||
+    String(user?.role_name || '').toLowerCase() === 'super admin' ||
+    String(user?.role_name || '').toLowerCase() === 'superadmin' ||
     (Array.isArray(user?.permissions) && user.permissions.includes('*'));
+  const canManageRoles = isSuperAdmin || hasPermission('role.manage') || hasPermission('permission.manage');
 
-  // Super Admin defaults to project-config/company; other roles (Admin, Manager, Employee) only have access to personal settings (Profile & Security)
-  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email'>(
+  // Super Admin defaults to project-config/company; other roles (Admin, Manager, Employee) only have access to personal settings (Profile & Security) and authorized Role Management
+  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles'>(
     initialTab || (isSuperAdmin ? 'project-config' : 'profile')
   );
 
@@ -513,6 +514,29 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
               <Mail size={16} /> Email Settings
             </button>
           </>
+        )}
+
+        {/* Role & Permission Management (Super Admin + Authorized Company Admin) */}
+        {canManageRoles && (
+          <button
+            onClick={() => setActiveTab('roles')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              padding: '0.65rem 1rem',
+              borderRadius: '8px',
+              border: 'none',
+              background: activeTab === 'roles' ? '#4f46e5' : 'transparent',
+              color: activeTab === 'roles' ? '#ffffff' : 'var(--text-secondary)',
+              fontWeight: activeTab === 'roles' ? 600 : 500,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <ShieldCheck size={16} /> Roles &amp; Permissions
+          </button>
         )}
 
         {/* Usable Settings Available to All Roles */}
@@ -1525,6 +1549,11 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
               </div>
             </form>
           </div>
+        </div>
+      )}
+      {activeTab === 'roles' && canManageRoles && (
+        <div className="card" style={{ padding: '1.25rem' }}>
+          <RolePermissionManagementTab />
         </div>
       )}
     </div>

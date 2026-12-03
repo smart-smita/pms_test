@@ -1,5 +1,6 @@
 import { useWorkCategory } from '../context/WorkCategoryContext';
 import { useModuleFilter } from '../context/ModuleFilterContext';
+import { useAuth } from '../context/AuthContext';
 import React, { useState, useEffect } from 'react';
 import { apiRequest } from '../services/api';
 import { Project, Project360Data, Customer } from '../types';
@@ -42,6 +43,13 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'list');
   const { isMaterialEnabled, isLabourEnabled, isDisciplineEnabled } = useWorkCategory();
   const { moduleFilter } = useModuleFilter();
+  const { user, hasPermission } = useAuth();
+  const isEmployee = String(user?.role_name || '').toLowerCase() === 'employee';
+  const canSlabs = !isEmployee && (hasPermission('customer_slab.view') || hasPermission('payment_terms', 'view'));
+  const canDemands = !isEmployee && (hasPermission('customer_demand.view') || hasPermission('demands', 'view'));
+  const canInvoices = !isEmployee && (hasPermission('customer_invoice.view') || hasPermission('invoices', 'view'));
+  const canAllotments = !isEmployee && (hasPermission('project_allocations', 'view') || hasPermission('customers', 'view'));
+  const canSiteSurveys = hasPermission('site_surveys', 'view');
 
   useEffect(() => {
     if (moduleFilter === 'discipline') {
@@ -123,9 +131,10 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       handleBackToProjectList();
       return;
     }
-    setActiveTab(tabId);
+    const targetTab = tabId === 'billing-pipeline' && !canDemands && canSiteSurveys ? 'site-surveys' : tabId;
+    setActiveTab(targetTab);
     if (selectedProjectId) {
-      onNavigate(`project/workspace/${selectedProjectId}/${tabId}`);
+      onNavigate(`project/workspace/${selectedProjectId}/${targetTab}`);
     } else {
       onNavigate('project/workspace');
     }
@@ -259,11 +268,11 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       {selectedProjectId && BILLING_SUB_TABS.includes(activeTab) && (
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', padding: '0.65rem 1.5rem', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
           {[
-            { id: 'billing-pipeline', label: 'Billing & Demands Pipeline' },
-            { id: 'site-surveys', label: 'Site Surveys' },
-            { id: 'invoices', label: 'Customer Invoices & Receipts' },
-            { id: 'allotments', label: 'Customers & Units' },
-          ].map((sub) => {
+            { id: 'billing-pipeline', label: 'Billing & Demands Pipeline', show: canDemands },
+            { id: 'site-surveys', label: 'Site Surveys', show: canSiteSurveys },
+            { id: 'invoices', label: 'Customer Invoices & Receipts', show: canInvoices },
+            { id: 'allotments', label: 'Customers & Units', show: canAllotments },
+          ].filter((sub) => sub.show).map((sub) => {
             const active = activeTab === sub.id;
             return (
               <button
@@ -356,21 +365,38 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             )}
 
             {activeTab === 'slabs' && (
-              <WorkspaceSlabsTab
-                projectId={selectedProjectId || 0}
-                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
-                onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
-                onSelectTab={handleTabChange}
-              />
+              canSlabs ? (
+                <WorkspaceSlabsTab
+                  projectId={selectedProjectId || 0}
+                  currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                  onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                  onSelectTab={handleTabChange}
+                />
+              ) : (
+                <div className="card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  Access Denied: You do not have permission to view Project Payment Terms (Slabs).
+                </div>
+              )
             )}
 
             {activeTab === 'billing-pipeline' && (
-              <WorkspaceBillingPipelineTab
-                projectId={selectedProjectId || 0}
-                currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
-                onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
-                onSelectTab={handleTabChange}
-              />
+              canDemands ? (
+                <WorkspaceBillingPipelineTab
+                  projectId={selectedProjectId || 0}
+                  currencySymbol={(projectData?.project as any)?.currency_symbol || (projectData?.project as any)?.currency_code || 'AED'}
+                  onRefreshParent={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                  onSelectTab={handleTabChange}
+                />
+              ) : canSiteSurveys ? (
+                <SiteSurveyTab
+                  projectId={selectedProjectId || 0}
+                  onNavigate={onNavigate}
+                />
+              ) : (
+                <div className="card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  Access Denied: You do not have permission to view Billing &amp; Demands.
+                </div>
+              )
             )}
 
             {activeTab === 'tasks' && (
@@ -423,30 +449,36 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
             )}
 
             {activeTab === 'allotments' && (
-              <CustomerAllotmentTab
-                projectId={selectedProjectId || 0}
-                project={projectData?.project as any}
-                project360Data={projectData as any}
-                onNavigate={onNavigate}
-                onRefreshProject={() => selectedProjectId && fetchProject360(selectedProjectId)}
-              />
+              canAllotments ? (
+                <CustomerAllotmentTab
+                  projectId={selectedProjectId || 0}
+                  project={projectData?.project as any}
+                  project360Data={projectData as any}
+                  onNavigate={onNavigate}
+                  onRefreshProject={() => selectedProjectId && fetchProject360(selectedProjectId)}
+                />
+              ) : (
+                <div className="card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  Access Denied: You do not have permission to view Customers &amp; Units.
+                </div>
+              )
             )}
 
-            {activeTab === 'demands' && (
+            {activeTab === 'demands' && canDemands && (
               <DisciplineDemands
                 projectId={selectedProjectId || 0}
                 onNavigate={onNavigate}
               />
             )}
 
-            {(activeTab === 'invoices' || (activeTab === 'receipts' && moduleFilter === 'discipline')) && (
+            {(activeTab === 'invoices' || (activeTab === 'receipts' && moduleFilter === 'discipline')) && canInvoices && (
               <InvoicesTab
                 projectId={selectedProjectId || 0}
                 onNavigate={onNavigate}
               />
             )}
 
-            {activeTab === 'receipts' && moduleFilter !== 'discipline' && (
+            {activeTab === 'receipts' && moduleFilter !== 'discipline' && canInvoices && (
               <Receipts
                 projectId={selectedProjectId || 0}
                 hideHeader={true}

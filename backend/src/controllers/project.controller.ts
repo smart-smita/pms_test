@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { ProjectService } from '../services/project.service';
 import { createProjectSchema, updateProjectSchema, updateProjectStatusSchema } from '../validators/project.validator';
 import { sendSuccess, sendError } from '../utils/apiResponse';
-import { isAccountsRole, isAdminOrSuper, isCustomerPortalUser } from '../middleware/projectAccess.middleware';
+import { isAccountsRole, isAdminOrSuper, isCustomerPortalUser, isSuperAdmin, resolveUserCompanyId } from '../middleware/projectAccess.middleware';
 
 export class ProjectController {
   private projectService = new ProjectService();
@@ -33,9 +33,12 @@ export class ProjectController {
       const { status, search } = req.query;
       const user = (req as any).user;
       const { managerId, employeeId, customerPortalId } = this.resolveScope(user);
+      const companyId = isSuperAdmin(user)
+        ? (req.query.company_id ? Number(req.query.company_id) : null)
+        : await resolveUserCompanyId(user);
 
       const moduleType = (req.query.module_type || (req as any).moduleFilter) as string | undefined;
-      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId, moduleType, customerPortalId);
+      const projects = await this.projectService.getProjects(status as string, search as string, managerId, employeeId, moduleType, customerPortalId, companyId);
       return sendSuccess(res, 'Projects retrieved successfully', projects);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to fetch projects', [], 500);
@@ -64,7 +67,11 @@ export class ProjectController {
     }
 
     try {
-      const project = await this.projectService.createProject(parseResult.data);
+      const user = (req as any).user;
+      const companyId = isSuperAdmin(user)
+        ? ((parseResult.data as any).company_id || null)
+        : await resolveUserCompanyId(user);
+      const project = await this.projectService.createProject({ ...parseResult.data, company_id: companyId });
       return sendSuccess(res, 'Project created successfully', project, 201);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to create project', [], 400);

@@ -3,6 +3,7 @@ import { Project, Customer } from '../../types';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { ProgressRing } from '../common/ProgressRing';
+import { useAuth } from '../../context/AuthContext';
 import { 
   Building2, Calendar, Leaf, ArrowLeft, Edit, MoreHorizontal,
   Download, Copy, Power, ExternalLink
@@ -27,6 +28,10 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
   onDuplicate,
   onToggleStatus,
 }) => {
+  const { hasPermission } = useAuth();
+  const canEditProject = hasPermission('projects', 'update') || hasPermission('project.edit');
+  const canCreateProject = hasPermission('projects', 'create') || hasPermission('project.create');
+  const canDeleteProject = hasPermission('projects', 'delete') || hasPermission('project.delete');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   const statusVariant = 
@@ -203,24 +208,26 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           <span>Back</span>
         </Button>
 
-        <Button
-          variant="primary"
-          onClick={onEdit}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            background: '#4f46e5',
-            padding: '0.45rem 1rem',
-            borderRadius: '8px',
-            fontSize: '0.85rem',
-            fontWeight: 600,
-            boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)',
-          }}
-        >
-          <Edit size={15} />
-          <span>Edit Project</span>
-        </Button>
+        {canEditProject && (
+          <Button
+            variant="primary"
+            onClick={onEdit}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              background: '#4f46e5',
+              padding: '0.45rem 1rem',
+              borderRadius: '8px',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)',
+            }}
+          >
+            <Edit size={15} />
+            <span>Edit Project</span>
+          </Button>
+        )}
 
         <div style={{ position: 'relative' }}>
           <Button
@@ -279,7 +286,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                 </button>
               )}
 
-              {onDuplicate && (
+              {onDuplicate && canCreateProject && (
                 <button
                   onClick={() => { setShowMoreMenu(false); onDuplicate(); }}
                   style={{
@@ -303,7 +310,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                 </button>
               )}
 
-              {onToggleStatus && (
+              {onToggleStatus && canDeleteProject && (
                 <button
                   onClick={() => { setShowMoreMenu(false); onToggleStatus(); }}
                   style={{

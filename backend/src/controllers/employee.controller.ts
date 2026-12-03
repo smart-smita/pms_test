@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import { EmployeeService } from '../services/employee.service';
 import { createEmployeeSchema, updateEmployeeSchema } from '../validators/employee.validator';
 import { sendSuccess, sendError } from '../utils/apiResponse';
+import { isSuperAdmin, isManagerRole, resolveUserCompanyId } from '../middleware/projectAccess.middleware';
+import { dbPool } from '../config/db';
 
 export class EmployeeController {
   private employeeService = new EmployeeService();
@@ -16,10 +18,9 @@ export class EmployeeController {
       const userId = user?.employee_id || user?.userId || user?.id;
 
       if (user) {
-        if (user.role_name === 'Manager') {
+        if (isManagerRole(user)) {
           managerId = userId;
-        }
-        if (user.role_name === 'Employee') {
+        } else if (!isSuperAdmin(user) && String(user.role_name || '').toLowerCase() !== 'admin' && String(user.role_name || '').toLowerCase() !== 'accounts manager') {
           employeeId = userId;
         }
       }
@@ -31,7 +32,11 @@ export class EmployeeController {
         managerId,
         employeeId
       );
-      return sendSuccess(res, 'Employees retrieved successfully', employees);
+      const userCompanyId = await resolveUserCompanyId(user);
+      const scoped = isSuperAdmin(user) || !userCompanyId
+        ? employees
+        : employees.filter((e: any) => !e.company_id || Number(e.company_id) === userCompanyId);
+      return sendSuccess(res, 'Employees retrieved successfully', scoped);
     } catch (error: any) {
       res.status(500).json({ success: false, message: 'Server error', error: (error as Error).message });
     }
@@ -76,9 +81,25 @@ export class EmployeeController {
     }
 
     try {
-      const uploadedBy = (req as any).user?.employee_id;
+      const user = (req as any).user;
+      const uploadedBy = user?.employee_id;
       const ipAddress = req.ip;
-      const newEmployee = await this.employeeService.createEmployee(parseResult.data, uploadedBy, ipAddress);
+      const superAdmin = isSuperAdmin(user);
+
+      // Prevent non-SuperAdmin from creating a Super Admin user
+      if (!superAdmin && parseResult.data.role_id) {
+        const [roleRows]: any = await dbPool.query(`SELECT role_name FROM roles WHERE role_id = ? LIMIT 1`, [parseResult.data.role_id]);
+        if (roleRows?.[0] && ['super admin', 'superadmin'].includes(String(roleRows[0].role_name || '').toLowerCase())) {
+          return sendError(res, 'Forbidden: Only Super Admin can create Super Admin users.', [], 403);
+        }
+      }
+
+      const userCompanyId = await resolveUserCompanyId(user);
+      const payload: any = {
+        ...parseResult.data,
+        company_id: superAdmin ? ((parseResult.data as any).company_id || null) : userCompanyId,
+      };
+      const newEmployee = await this.employeeService.createEmployee(payload, uploadedBy, ipAddress);
       return sendSuccess(res, 'Employee created successfully', newEmployee, 201);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to create employee', [], 400);
@@ -93,6 +114,23 @@ export class EmployeeController {
 
     try {
       const id = parseInt(req.params.id, 10);
+      const user = (req as any).user;
+      const superAdmin = isSuperAdmin(user);
+      const userCompanyId = await resolveUserCompanyId(user);
+
+      if (!superAdmin) {
+        const [targetRows]: any = await dbPool.query(`SELECT company_id FROM employees WHERE employee_id = ? LIMIT 1`, [id]);
+        if (targetRows?.[0]?.company_id && userCompanyId && Number(targetRows[0].company_id) !== userCompanyId) {
+          return sendError(res, 'Forbidden: Cannot modify an employee from another company.', [], 403);
+        }
+        if ((parseResult.data as any).role_id) {
+          const [roleRows]: any = await dbPool.query(`SELECT role_name FROM roles WHERE role_id = ? LIMIT 1`, [(parseResult.data as any).role_id]);
+          if (roleRows?.[0] && ['super admin', 'superadmin'].includes(String(roleRows[0].role_name || '').toLowerCase())) {
+            return sendError(res, 'Forbidden: Only Super Admin can assign the Super Admin role.', [], 403);
+          }
+        }
+      }
+
       const updated = await this.employeeService.updateEmployee(id, parseResult.data);
       return sendSuccess(res, 'Employee updated successfully', updated);
     } catch (error: any) {

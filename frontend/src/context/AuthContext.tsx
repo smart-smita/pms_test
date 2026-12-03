@@ -7,7 +7,7 @@ interface AuthContextType {
   token: string | null;
   login: (code: string, pass: string) => Promise<boolean>;
   logout: () => void;
-  hasPermission: (module: string, action: string) => boolean;
+  hasPermission: (module: string, action?: string) => boolean;
   isLoading: boolean;
   error: string | null;
 }
@@ -77,101 +77,97 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('user');
   };
 
-  const hasPermission = (module: string, action: string): boolean => {
+  const hasPermission = (module: string, action?: string): boolean => {
     if (!user) return false;
 
-    const role = user.role_name;
+    const roleLower = String(user.role_name || '').toLowerCase();
+    const isSuperAdmin =
+      roleLower === 'super admin' ||
+      roleLower === 'superadmin' ||
+      (Array.isArray(user.permissions) && user.permissions.includes('*'));
 
-    // 1. Super Admin & Admin: Full unconditional enterprise access
-    if (role === 'Admin' || role === 'Super Admin') return true;
+    // 1. Super Admin: Full platform access
+    if (isSuperAdmin) return true;
+
+    const effectiveModule = action ? module : module.split('.')[0];
+    const effectiveAction = action || module.split('.').slice(1).join('.') || 'view';
+
+    // Platform-only settings & all-company management are strictly Super Admin only
+    if (
+      ['global_settings', 'work_category', 'system_config', 'email_settings'].includes(effectiveModule) ||
+      module === 'global_settings.manage' ||
+      module === 'company.manage'
+    ) {
+      return false;
+    }
 
     // 2. Customer Portal: strictly view-only sandbox on customer's own portal scope
-    if (role === 'Customer Portal' || user.user_type === 'customer_portal') {
-      const portalAllowed = ['projects', 'quotations', 'invoices', 'demands', 'project_allocations', 'project_customers', 'payments', 'profile', 'dashboard', 'support'];
-      if (module === 'profile' && action === 'update') return true;
-      return action === 'view' && portalAllowed.includes(module);
-    }
-
-    // 3. Manager & Project Manager: Comprehensive operational access to Builder ERP workflows
-    if (role === 'Manager' || role === 'Project Manager') {
-      // Core company-wide master configuration (Taxes, Currencies) requires explicit permission
-      if (module === 'masters' && action === 'manage') {
-        return user.permissions ? user.permissions.includes('masters_manage') : false;
-      }
-      // Sensitive direct stock balance adjustments require explicit permission
-      if (module === 'stock' && (action === 'adjust' || action === 'override')) {
-        return user.permissions ? user.permissions.includes(`${module}_${action}`) : false;
-      }
-      // Allowed Builder workflows for Manager
-      const managerAllowedModules = [
-        'projects',
-        'project_allocations',
-        'project_customers',
-        'planning',
-        'tasks',
-        'customers',
-        'vendors',
-        'quotations',
-        'invoices',
-        'demands',
-        'stock',
-        'grn',
-        'purchase_orders',
-        'material_issue',
-        'materials',
-        'labours',
-        'labour_work_logs',
-        'labour_payments',
-        'timesheets',
-        'attendance',
-        'equipment',
-        'reports',
-        'settings',
-        'support',
-        'profile',
-        'dashboard',
+    if (roleLower === 'customer portal' || user.user_type === 'customer_portal' || (user.user_type as string) === 'customer') {
+      const portalAllowed = [
+        'projects', 'project', 'quotations', 'quotation', 'invoices', 'customer_invoice',
+        'demands', 'customer_demand', 'project_allocations', 'project_customers',
+        'payments', 'customer_receipt', 'profile', 'dashboard', 'support',
       ];
-      if (managerAllowedModules.includes(module)) {
-        return true;
-      }
+      if (effectiveModule === 'profile' && effectiveAction === 'update') return true;
+      return effectiveAction === 'view' && portalAllowed.includes(effectiveModule);
     }
 
-    // 4. Accounts Manager: Financial, Customer, Project Allocations, Receipts & Reports access
-    if (role === 'Accounts Manager') {
-      const accountsAllowed = [
-        'projects', 'project_allocations', 'project_customers', 'customers', 'vendors',
-        'quotations', 'invoices', 'demands', 'payments', 'reports', 'support', 'profile', 'dashboard'
-      ];
-      if (accountsAllowed.includes(module)) {
-        return user.permissions ? (user.permissions.includes(`${module}_${action}`) || action === 'view') : action === 'view';
-      }
+    // Self-profile & support are available to all authenticated users
+    if (effectiveModule === 'profile' && ['view', 'update'].includes(effectiveAction)) return true;
+    if (effectiveModule === 'support' && effectiveAction === 'view') return true;
+
+    const perms = Array.isArray(user.permissions) ? user.permissions : [];
+    const candidates = new Set<string>(
+      action ? [`${module}_${action}`, `${module}.${action}`] : [module, module.replace(/\./g, '_')]
+    );
+
+    const aliasMap: Record<string, string[]> = {
+      'projects_view': ['project.view'],
+      'project.view': ['projects_view'],
+      'projects_create': ['project.create'],
+      'project.create': ['projects_create'],
+      'projects_update': ['project.edit'],
+      'project.edit': ['projects_update'],
+      'projects_delete': ['project.delete'],
+      'project.delete': ['projects_delete'],
+      'quotations_view': ['quotation.view'],
+      'quotation.view': ['quotations_view'],
+      'quotations_create': ['quotation.create'],
+      'quotation.create': ['quotations_create'],
+      'quotations_update': ['quotation.edit'],
+      'quotation.edit': ['quotations_update'],
+      'quotations_approve': ['quotation.approve'],
+      'quotation.approve': ['quotations_approve'],
+      'tasks_view': ['task.view'],
+      'task.view': ['tasks_view'],
+      'tasks_create': ['task.create'],
+      'task.create': ['tasks_create'],
+      'tasks_update': ['task.update'],
+      'task.update': ['tasks_update'],
+      'tasks_assign': ['task.assign'],
+      'task.assign': ['tasks_assign'],
+      'reports_view': ['report.view'],
+      'report.view': ['reports_view'],
+      'masters_view': ['master.view'],
+      'master.view': ['masters_view'],
+      'masters_manage': ['master.manage'],
+      'master.manage': ['masters_manage'],
+      'vendor_invoices_view': ['vendor_invoice.view'],
+      'vendor_invoice.view': ['vendor_invoices_view'],
+      'vendor_invoices_create': ['vendor_invoice.create'],
+      'vendor_invoice.create': ['vendor_invoices_create'],
+      'company_profile_view': ['company.view'],
+      'company.view': ['company_profile_view'],
+      'company_profile_manage': ['company_settings.manage'],
+      'company_settings.manage': ['company_profile_manage'],
+    };
+
+    for (const c of Array.from(candidates)) {
+      const aliases = aliasMap[c];
+      if (aliases) aliases.forEach((a) => candidates.add(a));
     }
 
-    // 3. Employee / Staff: Restricted strictly to assigned task execution & attendance
-    if (role === 'Employee') {
-      // External entity masters, commercial financial modules, and company masters are strictly forbidden
-      const forbiddenForStaff = ['customers', 'vendors', 'quotations', 'invoices', 'masters'];
-      if (forbiddenForStaff.includes(module)) {
-        return false;
-      }
-      // Financial P&L and cost reports forbidden for staff
-      if (module === 'reports' && ['profit-loss', 'collections-spending', 'invoice-aging', 'cost'].includes(action)) {
-        return false;
-      }
-      // Allowed basic view modules
-      if (action === 'view') {
-        if (['attendance', 'tasks', 'payments', 'reports', 'settings', 'support', 'profile', 'dashboard', 'projects', 'materials'].includes(module)) {
-          return true;
-        }
-      }
-      // Field actions: attendance checkin/checkout, task completion update, timesheet logging
-      if (['attendance', 'tasks', 'timesheets', 'labour_work_logs'].includes(module) && ['create', 'update'].includes(action)) {
-        return true;
-      }
-    }
-
-    // Fallback: check database-seeded role permissions array
-    return user.permissions ? user.permissions.includes(`${module}_${action}`) : false;
+    return Array.from(candidates).some((code) => perms.includes(code));
   };
 
   return (

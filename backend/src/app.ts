@@ -7,6 +7,8 @@ import { runSqlMigrations } from './utils/sqlMigrationRunner';
 import { migrate } from './migrate';
 import apiRoutes from './routes';
 import { errorHandler } from './middleware/errorHandler';
+import { authenticateJwt } from './middleware/auth';
+import { requirePermission } from './middleware/permission.middleware';
 
 const app = express();
 
@@ -52,7 +54,7 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString(), env: env.NODE_ENV });
 });
 
-app.get('/test-reports', async (_req, res) => {
+app.get('/test-reports', authenticateJwt, requirePermission('report.view'), async (_req, res) => {
   try {
     delete require.cache[require.resolve('./repositories/report.repository')];
     const { ReportRepository } = require('./repositories/report.repository');

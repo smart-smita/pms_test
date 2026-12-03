@@ -50,13 +50,24 @@ export class DemandController {
       }
       return null;
     }
+    const { dbPool } = await import('../config/db');
+    const { isSuperAdmin, resolveUserCompanyId } = await import('../middleware/projectAccess.middleware');
+    if (isSuperAdmin(user)) return null;
+
+    const userCompanyId = await resolveUserCompanyId(user);
+    if (userCompanyId && demand.project_id) {
+      const [projRows]: any = await dbPool.query(`SELECT company_id FROM projects WHERE project_id = ? LIMIT 1`, [demand.project_id]);
+      if (projRows?.[0]?.company_id && Number(projRows[0].company_id) !== userCompanyId) {
+        return 'Forbidden: This demand belongs to another company.';
+      }
+    }
+
     if (isAdminOrSuper(user) || isAccountsRole(user)) return null;
 
     const roleName = String(user.role_name || '');
     const roleId = user.role_id;
     const isMgr = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
     if (isMgr) {
-      const { dbPool } = await import('../config/db');
       const [access]: any = await dbPool.query(
         `SELECT 1 FROM projects p 
          WHERE p.project_id = ? AND (

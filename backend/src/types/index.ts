@@ -19,6 +19,7 @@ export interface UserPayload {
   email: string;
   role_id: number;
   role_name: RoleName;
+  company_id?: number | null;
   hourly_rate?: number;
   user_type?: 'staff' | 'customer';
   customer_id?: number | null;

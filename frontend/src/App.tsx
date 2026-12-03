@@ -96,7 +96,6 @@ const AppContent: React.FC = () => {
       'materials': 'project/workspace/0/materials',
       'site-surveys': 'project/workspace/0/site-surveys',
       'timesheets': 'project/workspace/0/timesheets',
-      'attendance': 'project/workspace/0/attendance',
       'gantt-chart': 'project/workspace/0/gantt',
       'invoices': 'project/monthly-invoice',
       'project/invoices': 'project/monthly-invoice',
@@ -396,6 +395,9 @@ const AppContent: React.FC = () => {
       case 'project/workspace':
         return <RequirePermission module="projects" action="view" fallback={fallback}><ProjectWorkspace onNavigate={nav} /></RequirePermission>;
 
+      case 'attendance':
+        return <RequirePermission module="attendance" action="view" fallback={fallback}><Attendance /></RequirePermission>;
+
       case 'discipline-invoices':
       case 'project/monthly-invoice':
       case 'project/invoices':
@@ -492,7 +494,7 @@ const AppContent: React.FC = () => {
         if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="equipment" onNavigate={nav} /></RequirePermission>;
       case 'reports/attendance':
-        return <ReportsHub initialTab="attendance" initialReport="emp-attendance-1" onNavigate={nav} />;
+        return <RequirePermission module="attendance" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="emp-attendance-1" onNavigate={nav} /></RequirePermission>;
       case 'reports/quotation':
         if (isEmployee) return fallback;
         return <RequirePermission module="reports" action="view" fallback={fallback}><ReportsHub initialTab="attendance" initialReport="quotation" onNavigate={nav} /></RequirePermission>;

@@ -3,7 +3,89 @@ import { AuthenticatedRequest } from '../types';
 import { sendError } from '../utils/apiResponse';
 import { dbPool } from '../config/db';
 
-export function requirePermission(moduleName: string, action: string) {
+const PERMISSION_ALIASES: Record<string, string[]> = {
+  'dashboard.view': ['dashboard_view'],
+  'dashboard_view': ['dashboard.view'],
+  'project.view': ['projects_view'],
+  'projects_view': ['project.view'],
+  'project.create': ['projects_create'],
+  'projects_create': ['project.create'],
+  'project.edit': ['projects_update'],
+  'projects_update': ['project.edit'],
+  'project.delete': ['projects_delete'],
+  'projects_delete': ['project.delete'],
+  'quotation.view': ['quotations_view'],
+  'quotations_view': ['quotation.view'],
+  'quotation.create': ['quotations_create'],
+  'quotations_create': ['quotation.create'],
+  'quotation.edit': ['quotations_update'],
+  'quotations_update': ['quotation.edit'],
+  'quotation.approve': ['quotations_approve'],
+  'quotations_approve': ['quotation.approve'],
+  'planning.manage': ['planning_manage', 'planning_view'],
+  'planning_manage': ['planning.manage'],
+  'task.view': ['tasks_view'],
+  'tasks_view': ['task.view'],
+  'task.create': ['tasks_create'],
+  'tasks_create': ['task.create'],
+  'task.update': ['tasks_update'],
+  'tasks_update': ['task.update'],
+  'task.assign': ['tasks_assign'],
+  'tasks_assign': ['task.assign'],
+  'vendor_invoice.view': ['vendor_invoices_view'],
+  'vendor_invoices_view': ['vendor_invoice.view'],
+  'vendor_invoice.create': ['vendor_invoices_create'],
+  'vendor_invoices_create': ['vendor_invoice.create'],
+  'vendor_invoice.approve': ['vendor_invoices_approve'],
+  'vendor_invoices_approve': ['vendor_invoice.approve'],
+  'report.view': ['reports_view'],
+  'reports_view': ['report.view'],
+  'report.export': ['reports_export'],
+  'reports_export': ['report.export'],
+  'master.view': ['masters_view'],
+  'masters_view': ['master.view'],
+  'master.manage': ['masters_manage'],
+  'masters_manage': ['master.manage'],
+  'company.view': ['company_profile_view'],
+  'company_profile_view': ['company.view'],
+  'company_settings.manage': ['company_profile_manage', 'company_settings_manage'],
+  'company_profile_manage': ['company_settings.manage'],
+  'company_settings_manage': ['company_settings.manage'],
+  'global_settings.manage': ['settings_manage'],
+  'settings_manage': ['global_settings.manage'],
+};
+
+export function isSuperAdminUser(user?: AuthenticatedRequest['user']): boolean {
+  if (!user) return false;
+  const roleName = String(user.role_name || '').toLowerCase();
+  return (
+    roleName === 'super admin' ||
+    roleName === 'superadmin' ||
+    (Array.isArray(user.permissions) && user.permissions.includes('*'))
+  );
+}
+
+function buildCandidateCodes(moduleOrCode: string, action?: string): string[] {
+  const candidates = new Set<string>();
+  if (action) {
+    candidates.add(`${moduleOrCode}_${action}`);
+    candidates.add(`${moduleOrCode}.${action}`);
+  } else {
+    candidates.add(moduleOrCode);
+    if (moduleOrCode.includes('.')) {
+      candidates.add(moduleOrCode.replace(/\./g, '_'));
+    }
+  }
+  for (const code of Array.from(candidates)) {
+    const aliases = PERMISSION_ALIASES[code];
+    if (aliases) {
+      aliases.forEach((a) => candidates.add(a));
+    }
+  }
+  return Array.from(candidates);
+}
+
+export function requirePermission(moduleOrCode: string, action?: string) {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user) {
@@ -12,93 +94,146 @@ export function requirePermission(moduleName: string, action: string) {
 
       const roleName = String(req.user.role_name || '');
       const roleId = req.user.role_id;
-      const isSuperAdmin = roleName === 'Super Admin' || roleName === 'superadmin' || roleId === 4;
-      const isAdmin = roleName === 'Admin' || roleId === 1 || isSuperAdmin;
-      const isFieldStaff = roleName === 'Employee' || roleName === 'Site Engineer' || roleName === 'Store Keeper' || roleId === 3 || roleId === 2541 || roleId === 2542;
-      const isCustomerPortal = roleName === 'Customer Portal' || req.user.user_type === 'customer' || roleId === 2544;
+      const isSuperAdmin = isSuperAdminUser(req.user);
+      const isCustomerPortal =
+        roleName === 'Customer Portal' || req.user.user_type === 'customer' || roleId === 2544;
+
+      const effectiveModule = action ? moduleOrCode : moduleOrCode.split('.')[0];
+      const effectiveAction = action || moduleOrCode.split('.').slice(1).join('.') || 'view';
 
       // Customer Portal strict sandbox: view-only on customer-scoped modules & own profile
       if (isCustomerPortal) {
         const portalAllowedViewModules = [
           'customer_portal',
           'projects',
+          'project',
           'project_allocations',
           'project_customers',
           'quotations',
+          'quotation',
           'demands',
+          'customer_demand',
           'invoices',
+          'customer_invoice',
           'payments',
+          'customer_receipt',
           'documents',
           'profile',
+          'dashboard',
         ];
-        const isProfileSelfUpdate = moduleName === 'profile' && action === 'update';
-        if (!isProfileSelfUpdate && (action !== 'view' || !portalAllowedViewModules.includes(moduleName))) {
-          return sendError(res, `Forbidden: Customer Portal accounts do not have permission to ${action} ${moduleName}`, [], 403);
+        const isProfileSelfUpdate = effectiveModule === 'profile' && effectiveAction === 'update';
+        if (
+          !isProfileSelfUpdate &&
+          (effectiveAction !== 'view' || !portalAllowedViewModules.includes(effectiveModule))
+        ) {
+          return sendError(
+            res,
+            `Forbidden: Customer Portal accounts do not have permission to ${effectiveAction} ${effectiveModule}`,
+            [],
+            403
+          );
         }
         return next();
       }
 
-      // Super Admin bypass: Full unrestricted access
+      // Super Admin: Full unrestricted platform access
       if (isSuperAdmin) {
         return next();
       }
 
-      // Admin access: Full access to the Discipline Module, EXCEPT Settings
-      if (isAdmin) {
-        if (['settings', 'global_settings', 'work_category', 'company_settings', 'system_config', 'email_settings'].includes(moduleName)) {
-          return sendError(res, 'Forbidden: Only Super Admin can view or modify system Settings', [], 403);
-        }
+      // Platform-level settings & all-company management are strictly Super Admin only
+      const platformOnlyModules = [
+        'global_settings',
+        'work_category',
+        'system_config',
+        'email_settings',
+      ];
+      if (
+        platformOnlyModules.includes(effectiveModule) ||
+        moduleOrCode === 'global_settings.manage' ||
+        moduleOrCode === 'company.manage'
+      ) {
+        return sendError(
+          res,
+          'Forbidden: Only Super Admin can access or modify global platform settings.',
+          [],
+          403
+        );
+      }
+
+      // Allow any authenticated user to manage their own profile/password
+      if (effectiveModule === 'profile' && ['view', 'update'].includes(effectiveAction)) {
         return next();
       }
 
-      const isManager = roleName === 'Manager' || roleName === 'Project Manager' || roleId === 2 || roleId === 2540;
+      const candidateCodes = buildCandidateCodes(moduleOrCode, action);
 
-      // Manager restrictions: No system Settings, No global Masters management, No global Quotations
-      if (isManager && ['settings', 'global_settings', 'work_category', 'company_settings', 'system_config', 'email_settings', 'masters', 'quotations'].includes(moduleName)) {
-        return sendError(res, `Forbidden: Managers do not have access to ${moduleName}`, [], 403);
-      }
-
-      // Employee restrictions: No global quotations, invoices, demands, masters, settings, or global reports
-      if (isFieldStaff && ['quotations', 'invoices', 'payments', 'demands', 'masters', 'settings', 'global_settings', 'company_settings', 'system_config', 'email_settings', 'reports'].includes(moduleName)) {
-        return sendError(res, `Forbidden: Employees do not have access to ${moduleName}`, [], 403);
-      }
-
-      // Allow all authenticated users view access to baseline viewable modules
-      if (action === 'view' && ['attendance', 'profile', 'dashboard', 'tasks', 'timesheets'].includes(moduleName)) {
-        return next();
-      }
-
-      // Allow check-in and check-out
-      if (moduleName === 'attendance' && action === 'create') {
-        return next();
-      }
-
-      // For Project Manager, check permissions for both 'Project Manager' and 'Manager'
-      const checkRoleNames = [roleName];
-      if (roleName === 'Project Manager') {
-        checkRoleNames.push('Manager');
-      }
-
-      // Check DB for permission using role_name or role_id
+      // Query live DB role_permissions so dynamic permission updates apply immediately
       const [rows]: any = await dbPool.query(
-        `SELECT rp.id 
+        `SELECT rp.id
          FROM role_permissions rp
          JOIN permissions p ON rp.permission_id = p.id
-         JOIN roles r ON rp.role_id = r.role_id
-         WHERE (r.role_name IN (?) OR r.role_id = ?) AND p.module = ? AND p.action = ?`,
-        [checkRoleNames, roleId || 0, moduleName, action]
+         WHERE rp.role_id = ?
+           AND (
+             p.permission_code IN (?)
+             OR (p.module = ? AND p.action = ?)
+           )
+         LIMIT 1`,
+        [roleId || 0, candidateCodes, effectiveModule, effectiveAction]
       );
 
       if (rows.length === 0) {
-        return sendError(res, `Forbidden: You do not have permission to ${action} ${moduleName}`, [], 403);
+        return sendError(
+          res,
+          `Forbidden: You do not have permission (${moduleOrCode}${action ? `:${action}` : ''})`,
+          [],
+          403
+        );
       }
 
-      next();
+      return next();
     } catch (error) {
       console.error('Permission check error:', error);
-      if (action === 'view') {
+      return sendError(res, 'Internal server error checking permissions', [], 500);
+    }
+  };
+}
+
+export function requireAnyPermission(codes: string[]) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        return sendError(res, 'Authentication required', [], 401);
+      }
+      if (isSuperAdminUser(req.user)) {
         return next();
       }
+
+      const allCandidates = Array.from(
+        new Set(codes.flatMap((c) => buildCandidateCodes(c)))
+      );
+
+      const [rows]: any = await dbPool.query(
+        `SELECT rp.id
+         FROM role_permissions rp
+         JOIN permissions p ON rp.permission_id = p.id
+         WHERE rp.role_id = ? AND p.permission_code IN (?)
+         LIMIT 1`,
+        [req.user.role_id || 0, allCandidates]
+      );
+
+      if (rows.length === 0) {
+        return sendError(
+          res,
+          `Forbidden: Missing required permission (${codes.join(' or ')})`,
+          [],
+          403
+        );
+      }
+
+      return next();
+    } catch (error) {
+      console.error('requireAnyPermission error:', error);
       return sendError(res, 'Internal server error checking permissions', [], 500);
     }
   };

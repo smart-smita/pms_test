@@ -3,7 +3,7 @@ import { dbPool } from '../config/db';
 import { ProjectRow } from '../types';
 
 export class ProjectRepository {
-  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number): Promise<ProjectRow[]> {
+  async findAll(status?: string, search?: string, managerId?: number, employeeId?: number, moduleType?: string, customerPortalId?: number, companyId?: number | null): Promise<ProjectRow[]> {
     let sql = `
       SELECT 
         p.project_id, p.project_code, p.project_name, p.project_address, p.client_name, p.client_code,
@@ -94,6 +94,11 @@ export class ProjectRepository {
       WHERE p.is_deleted = 0
     `;
     const params: any[] = [];
+
+    if (companyId) {
+      sql += ` AND p.company_id = ?`;
+      params.push(companyId);
+    }
 
     if (managerId) {
       sql += ` AND (

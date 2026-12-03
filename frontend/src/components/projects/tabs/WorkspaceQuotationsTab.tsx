@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../../../services/api';
 import { downloadWithAuth } from '../../../utils/authenticatedDownload';
 import { useModuleFilter } from '../../../context/ModuleFilterContext';
+import { useAuth } from '../../../context/AuthContext';
 import { Button } from '../../common/Button';
 import { Badge } from '../../common/Badge';
 import { Modal } from '../../common/Modal';
@@ -29,6 +30,13 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
   onSelectTab,
 }) => {
   const { moduleFilter } = useModuleFilter();
+  const { user, hasPermission } = useAuth();
+  const isEmployee = String(user?.role_name || '').toLowerCase() === 'employee';
+  const canViewCosting = !isEmployee && (hasPermission('vendor_pnl.view') || hasPermission('reports', 'view'));
+  const canViewVendorBilling = !isEmployee && (hasPermission('vendor_invoice.view') || hasPermission('vendor_payment.view') || hasPermission('vendor_receipt.view') || hasPermission('quotations', 'update'));
+  const canManageQuotations = !isEmployee && (hasPermission('quotations', 'create') || hasPermission('quotations', 'update'));
+  const canManageTasks = hasPermission('tasks', 'create');
+  const canRaiseDemand = !isEmployee && (hasPermission('customer_demand.create') || hasPermission('demands', 'create'));
   const [subSection, setSubSection] = useState<'overview' | 'work' | 'tasks' | 'gantt' | 'costing' | 'slabs' | 'surveys' | 'demands' | 'invoices' | 'receipts' | 'history'>('work');
   const [summary, setSummary] = useState<any>(null);
   const [selectedQuotationId, setSelectedQuotationId] = useState<number | null>(null);
@@ -377,21 +385,25 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
               <Button variant="secondary" onClick={() => setSubSection('gantt')} title="Open Gantt Chart">
                 <BarChart2 size={14} /> Gantt Chart
               </Button>
-              <Button variant="primary" onClick={openAddDiscipline}>
-                <Plus size={14} /> Add Discipline
-              </Button>
+              {canManageQuotations && (
+                <Button variant="primary" onClick={openAddDiscipline}>
+                  <Plus size={14} /> Add Discipline
+                </Button>
+              )}
             </>
           )}
-          <Button
-            variant="secondary"
-            onClick={() => {
-              window.history.pushState({}, '', `/quotations/create?project_id=${projectId}`);
-              window.dispatchEvent(new PopStateEvent('popstate'));
-            }}
-          >
-            <Plus size={14} /> New Quotation
-          </Button>
-          {selectedQuotationId && (
+          {canManageQuotations && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                window.history.pushState({}, '', `/quotations/create?project_id=${projectId}`);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }}
+            >
+              <Plus size={14} /> New Quotation
+            </Button>
+          )}
+          {selectedQuotationId && canManageQuotations && (
             <Button variant="secondary" onClick={() => setIsExtraOpen(true)}>
               <Plus size={14} /> Add Extra Quotation
             </Button>
@@ -412,13 +424,13 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
           </div>
           <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
             {[
-              { id: 'overview', label: '1. Quotation & PDF' },
-              { id: 'work', label: '2. Disciplines & Work' },
-              { id: 'tasks', label: '3. Task Management' },
-              { id: 'gantt', label: '4. Gantt Chart' },
-              { id: 'costing', label: '5. Costing Report (Plan vs Actual)' },
-              { id: 'invoices', label: '6. Invoices & Receipts' },
-            ].map((sec) => {
+              { id: 'overview', label: '1. Quotation & PDF', show: !isEmployee && hasPermission('quotations', 'view') },
+              { id: 'work', label: '2. Disciplines & Work', show: true },
+              { id: 'tasks', label: '3. Task Management', show: hasPermission('tasks', 'view') },
+              { id: 'gantt', label: '4. Gantt Chart', show: !isEmployee && hasPermission('projects', 'view') },
+              { id: 'costing', label: '5. Costing Report (Plan vs Actual)', show: canViewCosting },
+              { id: 'invoices', label: '6. Invoices & Receipts', show: canViewVendorBilling },
+            ].filter((sec) => sec.show).map((sec) => {
               const active = subSection === sec.id;
               return (
                 <button
@@ -499,34 +511,42 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                     <div style={{ display: 'flex', gap: '0.65rem', fontSize: '0.78rem', color: 'var(--text-secondary)', alignItems: 'center', flexWrap: 'wrap' }}>
                       <span>Hrs: <strong>{d.actual_hours}h</strong> / {d.planned_hours}h</span>
                       <span>Cost: <strong>{fmt(d.actual_cost)}</strong> / {fmt(d.planned_cost)}</span>
-                      <Button
-                        variant="secondary"
-                        onClick={(e: any) => {
-                          e.stopPropagation();
-                          setTaskTargetDisc(d);
-                          setTaskForm({
-                            task_name: '',
-                            estimated_hours: '8',
-                            budget_amount: '0',
-                            start_date: d.start_date ? String(d.start_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
-                            target_date: d.end_date ? String(d.end_date).slice(0, 10) : '',
-                            priority: 'medium',
-                            description: '',
-                            employee_ids: [],
-                          });
-                        }}
-                      >
-                        <Plus size={12} /> Add Task
-                      </Button>
-                      <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); openEditDiscipline(d); }} title="Edit Discipline">
-                        <Edit size={12} />
-                      </Button>
-                      <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); handleDeleteDiscipline(d); }} title="Remove Discipline">
-                        <Trash2 size={12} color="#ef4444" />
-                      </Button>
-                      <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); onSelectTab('billing-pipeline'); }}>
-                        Raise Demand
-                      </Button>
+                      {canManageTasks && (
+                        <Button
+                          variant="secondary"
+                          onClick={(e: any) => {
+                            e.stopPropagation();
+                            setTaskTargetDisc(d);
+                            setTaskForm({
+                              task_name: '',
+                              estimated_hours: '8',
+                              budget_amount: '0',
+                              start_date: d.start_date ? String(d.start_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
+                              target_date: d.end_date ? String(d.end_date).slice(0, 10) : '',
+                              priority: 'medium',
+                              description: '',
+                              employee_ids: [],
+                            });
+                          }}
+                        >
+                          <Plus size={12} /> Add Task
+                        </Button>
+                      )}
+                      {canManageQuotations && (
+                        <>
+                          <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); openEditDiscipline(d); }} title="Edit Discipline">
+                            <Edit size={12} />
+                          </Button>
+                          <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); handleDeleteDiscipline(d); }} title="Remove Discipline">
+                            <Trash2 size={12} color="#ef4444" />
+                          </Button>
+                        </>
+                      )}
+                      {canRaiseDemand && (
+                        <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); onSelectTab('billing-pipeline'); }}>
+                          Raise Demand
+                        </Button>
+                      )}
                     </div>
                   </div>
 
