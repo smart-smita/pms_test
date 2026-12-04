@@ -28,6 +28,8 @@ export async function runSqlMigrations(): Promise<void> {
     const versionCol = colNames.includes('version') ? 'version' : 'migration';
 
     const possibleDirs = [
+      path.resolve(__dirname, '../database/migrations'),
+      path.resolve(process.cwd(), 'dist/database/migrations'),
       path.resolve(__dirname, '../../../database/migrations'),
       path.resolve(process.cwd(), 'database/migrations'),
       path.resolve(process.cwd(), '../database/migrations'),
