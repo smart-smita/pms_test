@@ -58,7 +58,7 @@ export interface MasterTabDef {
 export const masterTabDefinitions: MasterTabDef[] = [
   { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'allocation_categories', label: 'Allocation Categories', icon: Layers, slug: 'allocation-categories', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline'] },
+  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline', 'labour'] },
   { key: 'invoice_templates', label: 'Invoice Management', icon: Receipt, slug: 'invoice-management', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', modules: ['discipline'] },
   { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', modules: ['discipline', 'shared'] },
@@ -68,6 +68,7 @@ export const masterTabDefinitions: MasterTabDef[] = [
   { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees', modules: ['discipline', 'labour', 'shared'] },
   { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour', modules: ['labour'] },
   { key: 'labour_masters', label: 'Labour Categories, Skills & Rates', icon: Sliders, slug: 'labour-masters', modules: ['labour'] },
+  { key: 'labour_discipline_templates', label: 'Labour Discipline Templates', icon: Layers, slug: 'labour-discipline-templates', modules: ['labour'] },
   { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units', modules: ['discipline', 'materials', 'shared'] },
   { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities', modules: ['shared'] },
   { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency', modules: ['discipline', 'labour', 'materials', 'shared'] },
@@ -86,6 +87,8 @@ export function parseMasterTab(tabStr?: string): MasterTab {
   if (clean === 'equipment' || clean === 'machinery' || clean === 'plant') return 'equipment';
   if (clean === 'stores' || clean === 'store' || clean === 'warehouses' || clean === 'warehouse') return 'stores';
   if (clean === 'employees' || clean === 'employee') return 'employees';
+  if (clean === 'labour-discipline-templates' || clean === 'labour_discipline_templates') return 'labour_discipline_templates';
+  if (clean === 'labour-masters' || clean === 'labour_masters') return 'labour_masters';
   if (clean === 'labour' || clean === 'labours' || clean === 'contractor' || clean === 'contractors' || clean === 'labour-types' || clean === 'labour_types') return 'labour_types';
   if (clean === 'units' || clean === 'unit' || clean === 'disciplines' || clean === 'discipline') return 'units';
   if (clean === 'communities' || clean === 'community') return 'communities';
@@ -163,7 +166,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some(t => t.key === activeTab)) {
       if (activeTab === 'quotation_format_templates') {
-        showWarning('Discipline Quotation Templates are strictly available within the Discipline module.');
+        showWarning('Quotation Templates are only available within the Discipline and Labour modules.');
       }
       handleTabChange(visibleTabs[0].key);
     }
@@ -910,6 +913,10 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
         {visibleTabs.map((tab) => {
           const isActive = activeTab === tab.key;
           const Icon = tab.icon;
+          const displayLabel =
+            tab.key === 'quotation_format_templates' && isLabourWorkspace
+              ? 'Labour Quotation Templates'
+              : tab.label;
           return (
             <button
               key={tab.key}
@@ -933,11 +940,11 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
                 transition: 'all 0.15s ease-in-out',
                 outline: 'none',
               }}
-              title={tab.label}
+              title={displayLabel}
               className={`master-tab-btn ${isActive ? 'active' : ''}`}
             >
               <Icon size={14} color={isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-              <span>{tab.label}</span>
+              <span>{displayLabel}</span>
             </button>
           );
         })}

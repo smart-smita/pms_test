@@ -60,7 +60,7 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
           if (def && !selectedSurveyTemplateId) setSelectedSurveyTemplateId(String(def.template_id));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -230,46 +230,58 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
     setIsModalOpen(true);
   };
 
-  const openEditModal = (s: SiteSurvey) => {
-    setEditingSurvey(s);
+  const openEditModal = async (s: SiteSurvey) => {
+    let full: any = s;
+    try {
+      const detailRes = await apiRequest<SiteSurvey>(`/site-surveys/${s.survey_id}`);
+      if (detailRes.success && detailRes.data) {
+        full = detailRes.data;
+      }
+    } catch {
+      // fallback to row data
+    }
+    setEditingSurvey(full);
     setFormData({
-      survey_code: s.survey_code || '',
-      project_id: s.project_id ? String(s.project_id) : '',
-      customer_id: s.customer_id ? String(s.customer_id) : '',
-      discipline_id: s.discipline_id ? String(s.discipline_id) : '',
-      wbs_id: s.wbs_id ? String(s.wbs_id) : '',
-      task_id: (s as any).task_id ? String((s as any).task_id) : '',
-      work_scope_title: s.comments || '',
+      survey_code: full.survey_code || '',
+      project_id: full.project_id ? String(full.project_id) : '',
+      customer_id: full.customer_id ? String(full.customer_id) : '',
+      discipline_id: full.discipline_id ? String(full.discipline_id) : '',
+      wbs_id: full.wbs_id ? String(full.wbs_id) : '',
+      task_id: full.task_id ? String(full.task_id) : '',
+      work_scope_title: full.comments || '',
       completed_quantity: '',
       completed_unit: 'Sq. Mtr',
-      survey_date: s.survey_date ? s.survey_date.split('T')[0] : new Date().toISOString().split('T')[0],
-      conducted_by: s.conducted_by ? String(s.conducted_by) : (user ? String(user.employee_id) : ''),
-      location_details: s.location_details || '',
-      latitude: s.latitude ? String(s.latitude) : '',
-      longitude: s.longitude ? String(s.longitude) : '',
-      comments: s.comments || '',
-      remarks: s.remarks || '',
-      site_conditions: s.site_conditions || '',
-      measurements: s.measurements || '',
-      labour_requirements: s.labour_requirements || '',
-      material_requirements: s.material_requirements || '',
-      observations: s.observations || '',
-      report_number: s.report_number || '',
-      period_from: s.period_from ? s.period_from.split('T')[0] : '',
-      period_to: s.period_to ? s.period_to.split('T')[0] : '',
-      prepared_by_name: s.prepared_by_name || '',
-      verified_by_name: s.verified_by_name || '',
-      endorsed_by_name: s.endorsed_by_name || '',
-      document_number: s.document_number || 'PLN-03-F04',
-      revision_number: s.revision_number || 'R1',
-      status: s.status || 'completed',
+      survey_date: full.survey_date ? full.survey_date.split('T')[0] : new Date().toISOString().split('T')[0],
+      conducted_by: full.conducted_by ? String(full.conducted_by) : (user ? String(user.employee_id) : ''),
+      location_details: full.location_details || '',
+      latitude: full.latitude ? String(full.latitude) : '',
+      longitude: full.longitude ? String(full.longitude) : '',
+      comments: full.comments || '',
+      remarks: full.remarks || '',
+      site_conditions: full.site_conditions || '',
+      measurements: full.measurements || '',
+      labour_requirements: full.labour_requirements || '',
+      material_requirements: full.material_requirements || '',
+      observations: full.observations || '',
+      report_number: full.report_number || '',
+      period_from: full.period_from ? full.period_from.split('T')[0] : '',
+      period_to: full.period_to ? full.period_to.split('T')[0] : '',
+      prepared_by_name: full.prepared_by_name || '',
+      verified_by_name: full.verified_by_name || '',
+      endorsed_by_name: full.endorsed_by_name || '',
+      document_number: full.document_number || 'PLN-03-F04',
+      revision_number: full.revision_number || 'R1',
+      status: full.status || 'completed',
     });
-    setPhotosList(s.photos?.map((p, idx) => ({
-      file_base64: p.file_path ? `${API_BASE_URL.replace('/api/v1', '')}${p.file_path}` : (p.file_base64 || ''),
-      photo_name: p.photo_name || '',
+    const baseHost = API_BASE_URL.replace('/api/v1', '');
+    setPhotosList((full.photos || []).map((p: any, idx: number) => ({
+      file_base64: p.file_path
+        ? (String(p.file_path).startsWith('http') ? p.file_path : `${baseHost}${p.file_path}`)
+        : (p.file_base64 || ''),
+      photo_name: p.photo_name || `Photo-${idx + 1}`,
       caption: p.caption || '',
       display_order: p.display_order || (idx + 1),
-    })) || []);
+    })));
     setReportFile(null);
     setIsModalOpen(true);
   };
@@ -728,16 +740,16 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                 options={
                   projectWbs && projectWbs.length > 0
                     ? [
-                        { value: '', label: '-- Select Discipline / WBS --' },
-                        ...projectWbs.map((w: any) => ({
-                          value: String(w.discipline_id || w.id || w.wbs_id),
-                          label: `${w.wbs_name || w.discipline_name || 'Discipline'} (${w.wbs_code || w.discipline_code || 'WBS'})`,
-                        })),
-                      ]
+                      { value: '', label: '-- Select Discipline / WBS --' },
+                      ...projectWbs.map((w: any) => ({
+                        value: String(w.discipline_id || w.id || w.wbs_id),
+                        label: `${w.wbs_name || w.discipline_name || 'Discipline'} (${w.wbs_code || w.discipline_code || 'WBS'})`,
+                      })),
+                    ]
                     : [
-                        { value: '', label: '-- Select Discipline --' },
-                        ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
-                      ]
+                      { value: '', label: '-- Select Discipline --' },
+                      ...disciplines.map((d) => ({ value: String(d.discipline_id), label: `${d.discipline_name} (${d.discipline_code})` })),
+                    ]
                 }
               />
 
@@ -935,6 +947,16 @@ export const SiteSurveys: React.FC<SiteSurveysProps> = ({ initialTab = 'inspecti
                     fontSize: '0.82rem',
                   }}
                 />
+                {!reportFile && (editingSurvey as any)?.report_file_path && (
+                  <a
+                    href={`${API_BASE_URL.replace('/api/v1', '')}${(editingSurvey as any).report_file_path}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ fontSize: '0.82rem', color: '#10b981', fontWeight: 600, padding: '0.3rem 0.6rem', background: 'rgba(16,185,129,0.1)', borderRadius: '4px', textDecoration: 'none' }}
+                  >
+                    Existing Report: {(editingSurvey as any).report_file_name || 'View Document'}
+                  </a>
+                )}
                 {reportFile && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <span style={{ fontSize: '0.82rem', color: '#0284c7', fontWeight: 600, padding: '0.3rem 0.6rem', background: 'rgba(2,132,199,0.1)', borderRadius: '4px' }}>

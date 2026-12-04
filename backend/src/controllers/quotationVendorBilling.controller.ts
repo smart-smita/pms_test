@@ -8,7 +8,7 @@ import { AuthenticatedRequest } from '../types';
 
 async function assertVendorInvoiceAccess(req: Request, vendorInvoiceId: number) {
   const [rows]: any = await dbPool.query(
-    `SELECT quotation_id FROM quotation_vendor_invoices WHERE id = ? LIMIT 1`,
+    `SELECT quotation_id FROM vendor_invoices WHERE vendor_invoice_id = ? LIMIT 1`,
     [vendorInvoiceId]
   );
   if (rows?.[0]?.quotation_id) {
@@ -18,10 +18,10 @@ async function assertVendorInvoiceAccess(req: Request, vendorInvoiceId: number) 
 
 async function assertVendorPaymentAccess(req: Request, paymentId: number) {
   const [rows]: any = await dbPool.query(
-    `SELECT qvi.quotation_id
-     FROM quotation_vendor_payments qvp
-     JOIN quotation_vendor_invoices qvi ON qvp.vendor_invoice_id = qvi.id
-     WHERE qvp.id = ? LIMIT 1`,
+    `SELECT COALESCE(vp.quotation_id, vi.quotation_id) AS quotation_id
+     FROM vendor_payments vp
+     JOIN vendor_invoices vi ON vp.vendor_invoice_id = vi.vendor_invoice_id
+     WHERE vp.payment_id = ? LIMIT 1`,
     [paymentId]
   );
   if (rows?.[0]?.quotation_id) {

@@ -8,7 +8,6 @@ const router = Router();
 const ctrl = new QuotationFormatTemplateController();
 
 router.use(authenticateJwt);
-router.use(requireWorkCategory('discipline', { blockAll: true }));
 
 router.get('/', requirePermission('quotations', 'view'), ctrl.getAll);
 router.get('/customer/:customerId', requirePermission('quotations', 'view'), ctrl.getByCustomer);

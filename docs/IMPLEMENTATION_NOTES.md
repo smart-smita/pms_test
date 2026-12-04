@@ -332,3 +332,33 @@ Executed via `backend/src/tests/test_all_17_scenarios.ts`:
   - Updated `AuthContext.tsx` (`hasPermission`) to check `user.permissions` with legacy/granular alias resolution instead of hardcoded `Admin`/`Manager` bypasses.
   - Updated `Sidebar.tsx`, `App.tsx`, `WorkspaceTabs.tsx`, `WorkspaceQuotationsTab.tsx`, and `QuotationCostingAndPdfPanels.tsx` to gate financial, vendor billing, customer slab/demand, and procurement sections by permission.
   - Added `RolePermissionManagementTab.tsx` in `Settings.tsx` for Super Admin and authorized Admins.
+
+
+---
+
+## Employee Attendance, Payroll & HR Management Module (Migration 163)
+
+- **Database (`database/migrations/163_hr_payroll_module.sql`)**:
+  - Extended `employees` with HR lifecycle fields (`designation`, `gender`, `date_of_birth`, `joining_date`, `employment_type`, `emergency_contact_*`, `work_location_id`, `shift_id`, `salary_structure_id`, `bank_*`, `tax_id_number`, `profile_photo`, `resignation_date`, `exit_date`, `exit_reason`, `hr_status`, `has_login_access`).
+  - Added `employee_history`, `hr_shifts`, `hr_leave_types`, `hr_leave_balances`, `hr_leave_requests`, `hr_salary_components`, `hr_salary_structures`, `hr_salary_structure_items`, `hr_employee_salary_assignments`, `hr_salary_advances`, `hr_advance_recoveries`, `hr_payroll_runs`, `hr_payroll_items`, `hr_payroll_payments`, and `hr_settings`.
+  - Seeded default shifts, leave types, salary components, and granular `hr.*` permissions.
+- **Backend (`/api/v1/hr/*`)**:
+  - Added `HrService`, `HrController`, `hr.routes.ts`, and `payslipPdf.ts` (`pdfkit` payslip PDF generator).
+  - Reused `attendance_logs`, `company_calendar`, `holidays`, and `company_profiles` for leave day calculations, attendance `on_leave` sync, payroll calculation/locking, advance recovery without double-deduction, and payslip PDFs.
+- **Frontend (`HR Management` Sidebar Module)**:
+  - Added 11 permission-gated sub-pages under `HR Management` in `Sidebar.tsx` and `App.tsx`: `HrDashboard`, `Employees`, `Attendance`, `LeaveManagement`, `ShiftManagement`, `PayrollManagement`, `SalaryStructureManagement`, `SalaryAdvances`, `Payslips`, `HrReports`, and `HrSettings`.
+
+
+---
+
+## Labour & Contractor End-to-End Workflow & Profit/Loss Report
+
+- **Backend Fixes & P&L Reporting**:
+  - Fixed silent SQL errors in `WorkspaceBillingService` (`getQuotationDisciplinesProgress`, `getQuotationWorkspaceFinancials`, `getProjectOverviewSummary`) by replacing invalid `contractors`, `wl.log_id`, `wl.contractor_id`, and `wl.status` references with valid `labours` joins, `wl.work_log_id`, and `wl.payment_status`.
+  - Updated `LabourDisciplineTemplateController.duplicate` to preserve all extended template header & item fields.
+  - Updated `LabourPaymentRepository.findAll` to include contractor bill, retention, advance, and task/WBS fields.
+  - Added `GET /api/v1/reports/labour-contractor-pnl` (`ReportRepository.getLabourContractorPnl`) providing Quotation-wise, Discipline-wise, Contractor-wise, Labourer-wise, and Task-wise P&L without double-counting, plus separate Customer Side and Labour/Contractor Side reconciliations.
+- **Frontend Enhancements**:
+  - `QuotationForm.tsx`: Added multi-template support (`+ Append Template`) for Labour quotations and inherited template currency/tax/terms.
+  - `QuotationCostingAndPdfPanels.tsx`: Wired `/reports/labour-contractor-pnl` with Customer vs Labour/Contractor reconciliation, worker/contractor costing table, CSV export, and Print/PDF.
+  - `Payments.tsx`: Added `Record Labour / Contractor Payment` modal (`POST /labour-payments`) supporting direct labour and contractor bills with retention/advance deductions.

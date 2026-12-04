@@ -58,11 +58,12 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
   const { user } = useAuth();
   const canManage = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || true;
   const { moduleFilter } = useModuleFilter();
-  const { clientModuleConfiguration, isDisciplineEnabled } = useWorkCategory();
+  const { clientModuleConfiguration, isDisciplineEnabled, isLabourEnabled } = useWorkCategory();
 
   const isLabourWorkspace = clientModuleConfiguration === 'labour_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'labour');
   const isMaterialsWorkspace = clientModuleConfiguration === 'materials_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'materials');
-  const isDisciplineAllowed = !isLabourWorkspace && !isMaterialsWorkspace && isDisciplineEnabled;
+  const moduleContext: 'discipline' | 'labour' = isLabourWorkspace ? 'labour' : 'discipline';
+  const isDisciplineAllowed = isLabourWorkspace ? isLabourEnabled : (!isMaterialsWorkspace && isDisciplineEnabled);
 
   const [templates, setTemplates] = useState<QuotationFormatTemplate[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -89,7 +90,7 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
     }
     try {
       setIsLoading(true);
-      const res = await apiRequest<QuotationFormatTemplate[]>('/quotation-format-templates?module_context=discipline');
+      const res = await apiRequest<QuotationFormatTemplate[]>(`/quotation-format-templates?module_context=${moduleContext}`);
       if (res.success && res.data) {
         setTemplates(res.data);
       }
@@ -408,6 +409,7 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
           fetchTemplates();
         }}
         projectTypes={projectTypes}
+        moduleContext={moduleContext}
       />
 
       {/* Assign Customer Modal */}

@@ -102,9 +102,33 @@ export class WorkspaceBillingService {
     const [surveyRows]: any = await dbPool.query(surveySql, surveyParams);
     const certifiedPercent = surveyRows.length > 0 ? Number(surveyRows[0].certified_percent || 0) : 0;
 
+    // Calculate already-paid completed work % from paid slab invoices so already-paid work doesn't require re-survey
+    const [paidSlabRows]: any = await dbPool.query(
+      `SELECT COALESCE(SUM(ps.percentage), 0) AS paid_pct
+       FROM payment_slabs ps
+       WHERE ps.project_id = ? AND ps.is_deleted = 0
+         ${quotationId ? 'AND ps.quotation_id = ?' : ''}
+         AND EXISTS (
+           SELECT 1 FROM invoices inv
+           WHERE (inv.slab_id = ps.id OR inv.demand_id IN (SELECT dd.demand_id FROM discipline_demands dd WHERE dd.slab_id = ps.id AND dd.is_deleted = 0))
+             AND inv.status != 'cancelled'
+             AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)
+             ${customerId ? 'AND inv.customer_id = ?' : ''}
+             AND COALESCE((SELECT SUM(ip.amount) FROM invoice_payments ip WHERE ip.invoice_id = inv.invoice_id), 0) >= COALESCE(inv.total_amount, 0) - 0.01
+             AND COALESCE(inv.total_amount, 0) > 0
+         )`,
+      [
+        projectId,
+        ...(quotationId ? [quotationId] : []),
+        ...(customerId ? [customerId] : []),
+      ]
+    );
+    const paidPercent = Math.min(100, roundDecimal(Number(paidSlabRows[0]?.paid_pct || 0), 2));
+
     return {
       reported_percent: reportedPercent,
       certified_percent: certifiedPercent,
+      paid_percent: paidPercent,
       latest_verified_survey: surveyRows[0] || null,
       settings: {
         completion_basis: basis,
@@ -264,9 +288,10 @@ export class WorkspaceBillingService {
     ).catch(() => [[]]);
 
     const [labours]: any = await dbPool.query(
-      `SELECT qwl.*, c.contractor_name, c.contractor_code
+      `SELECT qwl.*, COALESCE(l.name, v.vendor_name) AS contractor_name, COALESCE(CONCAT('LAB-', l.labour_id), v.vendor_code) AS contractor_code
        FROM quotation_wbs_labour qwl
-       LEFT JOIN contractors c ON qwl.contractor_id = c.contractor_id
+       LEFT JOIN labours l ON qwl.contractor_id = l.labour_id
+       LEFT JOIN vendors v ON qwl.contractor_id = v.vendor_id
        WHERE qwl.quotation_id = ?
        ORDER BY qwl.id ASC`,
       [quotationId]
@@ -278,13 +303,15 @@ export class WorkspaceBillingService {
     ).catch(() => [[]]);
 
     const [contractorWorkLogs]: any = await dbPool.query(
-      `SELECT wl.*, t.task_name, t.task_code, c.contractor_name
+      `SELECT wl.*, t.task_name, t.task_code, l.name AS labour_name, l.labour_type,
+              COALESCE(c_l.name, l.company_name, l.name) AS contractor_name
        FROM labour_work_logs wl
        LEFT JOIN tasks t ON wl.task_id = t.task_id
-       LEFT JOIN contractors c ON wl.contractor_id = c.contractor_id
+       LEFT JOIN labours l ON wl.labour_id = l.labour_id
+       LEFT JOIN labours c_l ON l.contractor_id = c_l.labour_id
        WHERE wl.project_id = ? AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL)
-         AND (t.quotation_id = ? OR wl.contractor_id IS NOT NULL)
-       ORDER BY wl.work_date DESC, wl.log_id DESC
+         AND (t.quotation_id = ? OR t.quotation_id IS NULL)
+       ORDER BY wl.work_date DESC, wl.work_log_id DESC
        LIMIT 50`,
       [projectId, quotationId]
     ).catch(() => [[]]);
@@ -546,10 +573,11 @@ export class WorkspaceBillingService {
 
     const [labCostRows]: any = await dbPool.query(
       `SELECT
-         COALESCE(SUM(CASE WHEN wl.contractor_id IS NULL THEN wl.amount ELSE 0 END), 0) AS labour_cost,
-         COALESCE(SUM(CASE WHEN wl.contractor_id IS NOT NULL THEN wl.amount ELSE 0 END), 0) AS contractor_cost,
-         COALESCE(SUM(CASE WHEN wl.contractor_id IS NOT NULL AND wl.status = 'paid' THEN wl.amount ELSE 0 END), 0) AS contractor_paid
+         COALESCE(SUM(CASE WHEN COALESCE(l.labour_type, 'direct') != 'contractor' AND l.contractor_id IS NULL THEN wl.amount ELSE 0 END), 0) AS labour_cost,
+         COALESCE(SUM(CASE WHEN l.labour_type = 'contractor' OR l.contractor_id IS NOT NULL THEN wl.amount ELSE 0 END), 0) AS contractor_cost,
+         COALESCE(SUM(CASE WHEN (l.labour_type = 'contractor' OR l.contractor_id IS NOT NULL) AND wl.payment_status = 'paid' THEN wl.amount ELSE 0 END), 0) AS contractor_paid
        FROM labour_work_logs wl
+       LEFT JOIN labours l ON wl.labour_id = l.labour_id
        LEFT JOIN tasks t ON wl.task_id = t.task_id
        WHERE wl.project_id = ? AND (t.quotation_id = ? OR t.quotation_id IS NULL) AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL)`,
       [projectId, quotationId]
@@ -846,10 +874,17 @@ export class WorkspaceBillingService {
       const invAmt = linkedInvoice ? Number(linkedInvoice.total_amount || 0) : slabAmount;
 
       const isAdvance = s.trigger_type === 'on_acceptance' || pct === 0;
-      const meetsThreshold = isAdvance || metrics.certified_percent >= cumThreshold - 0.01;
+      const effectiveCertified = Math.max(metrics.certified_percent, metrics.paid_percent || 0);
+      const effectiveReported = Math.max(effectiveCertified, metrics.reported_percent || 0);
+      const meetsThreshold = isAdvance || effectiveCertified >= cumThreshold - 0.01;
+      const meetsWithoutSurvey = isAdvance || effectiveReported >= cumThreshold - 0.01;
 
       let computedStatus = 'Not due';
-      let reason = isAdvance ? 'Advance / Acceptance slab' : `Needs ${cumThreshold}% certified, currently ${metrics.certified_percent}%`;
+      let reason = isAdvance
+        ? 'Advance / Acceptance slab'
+        : meetsWithoutSurvey
+          ? `Reported ${metrics.reported_percent}% >= ${cumThreshold}% (Verify survey or generate without survey)`
+          : `Needs ${cumThreshold}% completion (Reported: ${metrics.reported_percent}%, Certified: ${metrics.certified_percent}%)`;
 
       if (linkedInvoice) {
         if (paidAmt >= invAmt - 0.01 && invAmt > 0) computedStatus = 'Paid';
@@ -862,7 +897,7 @@ export class WorkspaceBillingService {
         reason = `Demand ${linkedDemand.demand_number}`;
       } else if (meetsThreshold) {
         computedStatus = 'Eligible';
-        reason = isAdvance ? 'Eligible on acceptance' : `Certified ${metrics.certified_percent}% >= ${cumThreshold}%`;
+        reason = isAdvance ? 'Eligible on acceptance' : `Certified ${effectiveCertified}% >= ${cumThreshold}%`;
       }
 
       return {
@@ -872,6 +907,8 @@ export class WorkspaceBillingService {
         computed_amount: slabAmount,
         paid_amount: roundDecimal(paidAmt, 2),
         is_eligible: !linkedDemand && !linkedInvoice && meetsThreshold,
+        is_eligible_without_survey: !linkedDemand && !linkedInvoice && meetsWithoutSurvey,
+        needs_survey: computedStatus !== 'Paid' && !linkedDemand && !linkedInvoice && !meetsThreshold,
         computed_status: computedStatus,
         eligibility_reason: reason,
         demand: linkedDemand || null,
@@ -891,7 +928,7 @@ export class WorkspaceBillingService {
    * Idempotent, transaction-locked demand creation from an eligible slab.
    */
   static async createDemandFromSlab(
-    params: { quotation_id: number; slab_id: number; customer_id?: number | null; survey_id?: number | null },
+    params: { quotation_id: number; slab_id: number; customer_id?: number | null; survey_id?: number | null; without_survey?: boolean },
     userId?: number
   ) {
     const conn = await dbPool.getConnection();
@@ -947,9 +984,13 @@ export class WorkspaceBillingService {
 
       const metrics = await this.getProjectCompletionMetrics(projectId, targetCustomerId);
       const isAdvance = slab.trigger_type === 'on_acceptance' || Number(slab.percentage || 0) === 0;
-      if (!isAdvance && metrics.certified_percent < cumThreshold - 0.01) {
+      const allowReported = Boolean(params.without_survey) || !metrics.settings.require_survey_before_invoice;
+      const effectivePct = allowReported
+        ? Math.max(metrics.certified_percent, metrics.reported_percent, metrics.paid_percent || 0)
+        : Math.max(metrics.certified_percent, metrics.paid_percent || 0);
+      if (!isAdvance && effectivePct < cumThreshold - 0.01) {
         throw Object.assign(
-          new Error(`Slab "${slab.slab_name}" is not yet eligible. Needs ${cumThreshold}% certified completion, currently ${metrics.certified_percent}%.`),
+          new Error(`Slab "${slab.slab_name}" is not yet eligible. Needs ${cumThreshold}% ${allowReported ? 'completed' : 'certified'} progress, currently ${effectivePct}%.`),
           { statusCode: 400 }
         );
       }
@@ -996,7 +1037,8 @@ export class WorkspaceBillingService {
       });
 
       const demandNumber = `DMD-${new Date().toISOString().slice(0, 7).replace('-', '')}-${Date.now().toString().slice(-4)}`;
-      const surveyId = params.survey_id || metrics.latest_verified_survey?.survey_id || null;
+      const surveyId = params.without_survey ? null : (params.survey_id || metrics.latest_verified_survey?.survey_id || null);
+      const demandTypeVal = params.without_survey ? 'receipt_demand' : 'survey_completion_demand';
 
       const [ins]: any = await conn.query(
         `INSERT INTO discipline_demands (
@@ -1006,17 +1048,17 @@ export class WorkspaceBillingService {
           tax_percentage, tax_name, tax_type, gst_tax_amount, foreign_tax_amount, total_tax_amount,
           grand_total, now_pay_amount, pending_balance_amount, currency_id,
           work_description, status, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'survey_completion_demand', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`,
         [
           demandNumber, projectId, pcId, allocId, targetCustomerId, params.quotation_id,
-          params.slab_id, metrics.certified_percent, surveyId,
+          params.slab_id, effectivePct, surveyId, demandTypeVal,
           quotation.is_extra ? 1 : 0, quotation.extra_reason || null,
           calc.gross_amount, calc.discount_amount, calc.discount_percentage, calc.taxable_amount,
           calc.tax_rate, calc.tax_name, calc.tax_type,
           (calc.cgst_amount || 0) + (calc.sgst_amount || 0) + (calc.igst_amount || 0),
           calc.foreign_tax_amount || 0, calc.tax_amount,
           calc.grand_total, calc.grand_total, calc.grand_total, quotation.currency_id || 1,
-          `${slab.slab_name} (${slab.percentage}% @ ${metrics.certified_percent}% certified)`,
+          `${slab.slab_name} (${slab.percentage}% @ ${effectivePct}% ${params.without_survey ? 'reported' : 'certified'})`,
           userId || null,
         ]
       );
@@ -1128,6 +1170,14 @@ export class WorkspaceBillingService {
     if (!rows.length) throw new Error('Site survey not found');
     const survey = rows[0];
 
+    const metrics = await this.getProjectCompletionMetrics(survey.project_id, survey.customer_id, survey.quotation_id);
+    if (certifiedPercent < (metrics.paid_percent || 0) - 0.01) {
+      throw Object.assign(
+        new Error(`Certified completion (${certifiedPercent}%) cannot be less than already-paid completed work (${metrics.paid_percent}%).`),
+        { statusCode: 400 }
+      );
+    }
+
     await dbPool.query(
       `UPDATE site_surveys SET status = 'verified', certified_percent = ?, verified_by = ?, verified_at = NOW() WHERE survey_id = ?`,
       [roundDecimal(certifiedPercent, 2), userId || null, surveyId]
@@ -1155,13 +1205,15 @@ export class WorkspaceBillingService {
     if (!demand) throw new Error('Demand not found');
 
     const [projRows]: any = await dbPool.query(`SELECT require_survey_before_invoice FROM projects WHERE project_id = ?`, [demand.project_id]);
-    const reqSurvey = projRows[0]?.require_survey_before_invoice !== 0;
+    const reqSurvey = projRows[0]?.require_survey_before_invoice !== 0 && opts.with_survey !== false && demand.demand_type !== 'receipt_demand';
     if (reqSurvey && !demand.survey_id) {
       const metrics = await this.getProjectCompletionMetrics(demand.project_id, demand.customer_id);
-      if (!metrics.latest_verified_survey) {
-        throw Object.assign(new Error('A verified site survey is required before generating an invoice for this project.'), { statusCode: 400 });
+      if (!metrics.latest_verified_survey && (metrics.paid_percent || 0) <= 0) {
+        throw Object.assign(new Error('A verified site survey is required before generating an invoice with survey for this project.'), { statusCode: 400 });
       }
-      await dbPool.query(`UPDATE discipline_demands SET survey_id = ? WHERE demand_id = ?`, [metrics.latest_verified_survey.survey_id, demandId]);
+      if (metrics.latest_verified_survey) {
+        await dbPool.query(`UPDATE discipline_demands SET survey_id = ? WHERE demand_id = ?`, [metrics.latest_verified_survey.survey_id, demandId]);
+      }
     }
 
     const invRes = await demandSvc.generateInvoiceForDemand(demandId, userId);
@@ -1315,10 +1367,11 @@ export class WorkspaceBillingService {
 
     // Consolidated Labour & Contractors across approved project quotations
     const [labours]: any = await dbPool.query(
-      `SELECT qwl.*, q.quotation_code, c.contractor_name
+      `SELECT qwl.*, q.quotation_code, COALESCE(l.name, v.vendor_name) AS contractor_name
        FROM quotation_wbs_labour qwl
        JOIN quotations q ON qwl.quotation_id = q.quotation_id
-       LEFT JOIN contractors c ON qwl.contractor_id = c.contractor_id
+       LEFT JOIN labours l ON qwl.contractor_id = l.labour_id
+       LEFT JOIN vendors v ON qwl.contractor_id = v.vendor_id
        WHERE q.project_id = ? AND q.is_deleted = 0 AND q.status = 'approved'
          AND NOT EXISTS (SELECT 1 FROM planning pl WHERE pl.quotation_id = q.quotation_id AND pl.id = (SELECT MAX(p2.id) FROM planning p2 WHERE p2.quotation_id = q.quotation_id) AND pl.status != 'approved')
        ORDER BY q.quotation_id ASC, qwl.id ASC`,
@@ -1359,10 +1412,12 @@ export class WorkspaceBillingService {
 
     const [wlRows]: any = await dbPool.query(
       `SELECT
-         COALESCE(SUM(CASE WHEN contractor_id IS NULL THEN amount ELSE 0 END), 0) AS labour_cost,
-         COALESCE(SUM(CASE WHEN contractor_id IS NOT NULL THEN amount ELSE 0 END), 0) AS contractor_cost,
-         COALESCE(SUM(CASE WHEN contractor_id IS NOT NULL AND status = 'paid' THEN amount ELSE 0 END), 0) AS contractor_paid
-       FROM labour_work_logs WHERE project_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
+         COALESCE(SUM(CASE WHEN COALESCE(l.labour_type, 'direct') != 'contractor' AND l.contractor_id IS NULL THEN wl.amount ELSE 0 END), 0) AS labour_cost,
+         COALESCE(SUM(CASE WHEN l.labour_type = 'contractor' OR l.contractor_id IS NOT NULL THEN wl.amount ELSE 0 END), 0) AS contractor_cost,
+         COALESCE(SUM(CASE WHEN (l.labour_type = 'contractor' OR l.contractor_id IS NOT NULL) AND wl.payment_status = 'paid' THEN wl.amount ELSE 0 END), 0) AS contractor_paid
+       FROM labour_work_logs wl
+       LEFT JOIN labours l ON wl.labour_id = l.labour_id
+       WHERE wl.project_id = ? AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL)`,
       [projectId]
     ).catch(() => [[{ labour_cost: 0, contractor_cost: 0, contractor_paid: 0 }]]);
 
@@ -1572,9 +1627,14 @@ export class WorkspaceBillingService {
       const invAmt = relInvoice ? Number(relInvoice.total_amount || computedAmount) : 0;
 
       const isAdvance = s.trigger_type === 'on_acceptance' || pct === 0;
-      const progressMet = isAdvance || metrics.certified_percent >= cumThresh - 0.01;
+      const effectiveCertified = Math.max(metrics.certified_percent, metrics.paid_percent || 0);
+      const effectiveReported = Math.max(effectiveCertified, metrics.reported_percent || 0);
+      const progressMet = isAdvance || effectiveCertified >= cumThresh - 0.01;
+      const reportedMet = isAdvance || effectiveReported >= cumThresh - 0.01;
       let computedStatus = 'Pending';
-      let reason = `Requires ${cumThresh}% certified completion (currently ${metrics.certified_percent}%)`;
+      let reason = reportedMet
+        ? `Reported ${metrics.reported_percent}% >= ${cumThresh}% (Verify survey or generate without survey)`
+        : `Requires ${cumThresh}% completion (Reported: ${metrics.reported_percent}%, Certified: ${metrics.certified_percent}%)`;
 
       if (relInvoice) {
         if (paidAmt >= invAmt - 0.01 && invAmt > 0) {
@@ -1589,7 +1649,7 @@ export class WorkspaceBillingService {
         reason = `Demand #${relDemand.demand_number} raised`;
       } else if (progressMet) {
         computedStatus = 'Eligible';
-        reason = isAdvance ? 'Eligible on acceptance' : `Eligible (${metrics.certified_percent}% >= ${cumThresh}%)`;
+        reason = isAdvance ? 'Eligible on acceptance' : `Eligible (${effectiveCertified}% >= ${cumThresh}%)`;
       }
 
       return {
@@ -1600,6 +1660,8 @@ export class WorkspaceBillingService {
         paid_amount: roundDecimal(paidAmt, 2),
         computed_status: computedStatus,
         is_eligible: computedStatus === 'Eligible',
+        is_eligible_without_survey: !relInvoice && !relDemand && reportedMet,
+        needs_survey: computedStatus !== 'Paid' && !relInvoice && !relDemand && !progressMet,
         eligibility_reason: reason,
         demand: relDemand || null,
         invoice: relInvoice || null,
@@ -1661,7 +1723,7 @@ export class WorkspaceBillingService {
   }
 
   static async createDemandFromCustomerSlab(
-    params: { project_id: number; slab_id: number; customer_id?: number | null; billing_frequency?: 'milestone' | 'monthly' | 'yearly'; billing_period?: string },
+    params: { project_id: number; slab_id: number; customer_id?: number | null; billing_frequency?: 'milestone' | 'monthly' | 'yearly'; billing_period?: string; without_survey?: boolean },
     userId?: number
   ) {
     const conn = await dbPool.getConnection();
@@ -1693,29 +1755,84 @@ export class WorkspaceBillingService {
       const statusData = await this.getProjectCustomerSlabsStatus(params.project_id, targetCustomerId);
       const targetSlab = statusData.slabs.find((s: any) => Number(s.id) === Number(params.slab_id));
       if (!targetSlab) throw new Error('Slab not found');
-      if (!targetSlab.is_eligible) {
+      const allowWithoutSurvey = Boolean(params.without_survey) || !statusData.metrics?.settings?.require_survey_before_invoice;
+      const canRaise = targetSlab.is_eligible || (allowWithoutSurvey && targetSlab.is_eligible_without_survey);
+      if (!canRaise) {
         throw Object.assign(new Error(targetSlab.eligibility_reason || 'Customer slab is not yet eligible'), { statusCode: 400 });
       }
 
       const [pqRows]: any = await conn.query(`SELECT quotation_id FROM quotations WHERE project_id = ? AND is_deleted = 0 ORDER BY is_extra ASC, quotation_id ASC LIMIT 1`, [params.project_id]);
       const fallbackQId = pqRows[0]?.quotation_id || 0;
-      const demandNum = `DEM-CUST-${params.project_id}-${params.slab_id}-${Date.now().toString().slice(-5)}`;
-      const amt = roundDecimal(Number(targetSlab.computed_amount || 0), 2);
       const freqLabel = params.billing_frequency && params.billing_frequency !== 'milestone'
         ? ` [${params.billing_frequency.toUpperCase()}${params.billing_period ? `: ${params.billing_period}` : ''}]`
         : '';
-      const [ins]: any = await conn.query(
-        `INSERT INTO discipline_demands (
-          demand_number, project_id, quotation_id, slab_id, customer_id,
-          certified_percent, demand_type, basic_value, taxable_amount, grand_total,
-          now_pay_amount, pending_balance_amount, currency_id,
-          status, is_extra, work_description, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, 'survey_completion_demand', ?, ?, ?, ?, ?, ?, 'approved', 0, ?, ?)`,
-        [demandNum, params.project_id, fallbackQId, params.slab_id, targetCustomerId, statusData.metrics?.certified_percent || 0, amt, amt, amt, amt, amt, project.currency_id || 1, `Customer Slab: ${slab.slab_name} (${slab.percentage}%)${freqLabel}`, userId || null]
-      );
+      const demandTypeVal = params.without_survey ? 'receipt_demand' : 'survey_completion_demand';
+      const certPctVal = params.without_survey
+        ? Math.max(statusData.metrics?.certified_percent || 0, statusData.metrics?.reported_percent || 0)
+        : (statusData.metrics?.certified_percent || 0);
+
+      // If no specific customer_id passed and project has multiple active project_customers, generate percentage-wise for ALL active customers in one shot!
+      let customerTargets: Array<{ customer_id: number; project_customer_id: number | null; allocation_id: number | null; base_amount: number }> = [];
+      if (!params.customer_id) {
+        const [pcList]: any = await conn.query(
+          `SELECT id, customer_id, allocation_id, COALESCE(NULLIF(agreement_value, 0), base_amount, 0) AS agreed_val
+           FROM project_customers
+           WHERE project_id = ? AND is_deleted = 0 AND status != 'cancelled'`,
+          [params.project_id]
+        );
+        if (pcList.length > 0) {
+          customerTargets = pcList.map((pc: any) => ({
+            customer_id: Number(pc.customer_id),
+            project_customer_id: Number(pc.id),
+            allocation_id: pc.allocation_id ? Number(pc.allocation_id) : null,
+            base_amount: roundDecimal((Number(pc.agreed_val || 0) * Number(slab.percentage || 0)) / 100, 2),
+          }));
+        }
+      }
+
+      if (customerTargets.length === 0) {
+        customerTargets = [{
+          customer_id: Number(targetCustomerId),
+          project_customer_id: null,
+          allocation_id: null,
+          base_amount: roundDecimal(Number(targetSlab.computed_amount || 0), 2),
+        }];
+      }
+
+      const createdDemands: any[] = [];
+      for (let i = 0; i < customerTargets.length; i++) {
+        const ct = customerTargets[i];
+        const [dupCheck]: any = await conn.query(
+          `SELECT * FROM discipline_demands
+           WHERE project_id = ? AND slab_id = ? AND customer_id = ? AND is_deleted = 0 AND status != 'cancelled'
+           LIMIT 1`,
+          [params.project_id, params.slab_id, ct.customer_id]
+        );
+        if (dupCheck.length > 0) {
+          createdDemands.push(dupCheck[0]);
+          continue;
+        }
+        const amt = ct.base_amount > 0 ? ct.base_amount : roundDecimal(Number(targetSlab.computed_amount || 0), 2);
+        const demandNum = `DEM-CUST-${params.project_id}-${params.slab_id}-${ct.customer_id}-${Date.now().toString().slice(-4)}`;
+        const [ins]: any = await conn.query(
+          `INSERT INTO discipline_demands (
+            demand_number, project_id, project_customer_id, allocation_id, quotation_id, slab_id, customer_id,
+            certified_percent, demand_type, basic_value, taxable_amount, grand_total,
+            now_pay_amount, pending_balance_amount, currency_id,
+            status, is_extra, work_description, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 0, ?, ?)`,
+          [demandNum, params.project_id, ct.project_customer_id, ct.allocation_id, fallbackQId, params.slab_id, ct.customer_id, certPctVal, demandTypeVal, amt, amt, amt, amt, amt, project.currency_id || 1, `Customer Slab: ${slab.slab_name} (${slab.percentage}%)${freqLabel}`, userId || null]
+        );
+        createdDemands.push({ demand_id: ins.insertId, demand_number: demandNum, customer_id: ct.customer_id, grand_total: amt });
+      }
 
       await conn.commit();
-      return { demand: { demand_id: ins.insertId, demand_number: demandNum, grand_total: amt }, idempotent: false };
+      return {
+        demand: createdDemands[0],
+        demands: createdDemands,
+        generated_count: createdDemands.length,
+        idempotent: false,
+      };
     } catch (err) {
       await conn.rollback();
       throw err;

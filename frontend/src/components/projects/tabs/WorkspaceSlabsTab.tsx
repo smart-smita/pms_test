@@ -152,7 +152,7 @@ export const WorkspaceSlabsTab: React.FC<WorkspaceSlabsTabProps> = ({
     }
   };
 
-  const handleRaiseDemand = async (slabId: number) => {
+  const handleRaiseDemand = async (slabId: number, withoutSurvey = false) => {
     setBusy(true);
     try {
       const res = await apiRequest(`/projects/${projectId}/customer-slabs/demand`, {
@@ -160,6 +160,7 @@ export const WorkspaceSlabsTab: React.FC<WorkspaceSlabsTabProps> = ({
         body: JSON.stringify({
           slab_id: slabId,
           customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
+          without_survey: withoutSurvey,
         }),
       });
       if (res.success) {
@@ -371,8 +372,12 @@ export const WorkspaceSlabsTab: React.FC<WorkspaceSlabsTabProps> = ({
                   <td style={{ padding: '0.55rem', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>{s.eligibility_reason}</td>
                   <td style={{ padding: '0.55rem', textAlign: 'right' }}>
                     {s.is_eligible ? (
-                      <Button variant="primary" onClick={() => handleRaiseDemand(s.id)} disabled={busy}>
+                      <Button variant="primary" onClick={() => handleRaiseDemand(s.id, false)} disabled={busy}>
                         <CheckCircle2 size={13} /> Raise Demand
+                      </Button>
+                    ) : s.is_eligible_without_survey ? (
+                      <Button variant="secondary" onClick={() => handleRaiseDemand(s.id, true)} disabled={busy} title="Generate Demand Receipt using reported work % without waiting for Site Survey">
+                        <CheckCircle2 size={13} /> Demand (No Survey)
                       </Button>
                     ) : s.demand || s.invoice ? (
                       <Button variant="secondary" onClick={() => onSelectTab('billing-pipeline')}>

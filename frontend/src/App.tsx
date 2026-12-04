@@ -19,6 +19,15 @@ import { TaskDetailPage } from './pages/TaskDetailPage';
 import { TaskEditPage } from './pages/TaskEditPage';
 import { Tasks } from './pages/Tasks';
 import { Attendance } from './pages/Attendance';
+import { HrDashboard } from './pages/hr/HrDashboard';
+import { LeaveManagement } from './pages/hr/LeaveManagement';
+import { ShiftManagement } from './pages/hr/ShiftManagement';
+import { SalaryStructureManagement } from './pages/hr/SalaryStructureManagement';
+import { PayrollManagement } from './pages/hr/PayrollManagement';
+import { SalaryAdvances } from './pages/hr/SalaryAdvances';
+import { Payslips } from './pages/hr/Payslips';
+import { HrReports } from './pages/hr/HrReports';
+import { HrSettings } from './pages/hr/HrSettings';
 import { Payments } from './pages/Payments';
 import { Reports } from './pages/Reports';
 import { ReportsHub } from './pages/ReportsHub';
@@ -397,6 +406,30 @@ const AppContent: React.FC = () => {
 
       case 'attendance':
         return <RequirePermission module="attendance" action="view" fallback={fallback}><Attendance /></RequirePermission>;
+
+      // HR Management & Payroll Module Routes
+      case 'hr/dashboard':
+        return <RequirePermission module="hr.dashboard.view" fallback={fallback}><HrDashboard onNavigate={nav} /></RequirePermission>;
+      case 'hr/employees':
+        return <RequirePermission module="employees" action="view" fallback={fallback}><Employees /></RequirePermission>;
+      case 'hr/attendance':
+        return <RequirePermission module="attendance" action="view" fallback={fallback}><Attendance /></RequirePermission>;
+      case 'hr/leaves':
+        return <RequirePermission module="hr.leave.view" fallback={fallback}><LeaveManagement /></RequirePermission>;
+      case 'hr/shifts':
+        return <RequirePermission module="hr.shift.view" fallback={fallback}><ShiftManagement /></RequirePermission>;
+      case 'hr/payroll':
+        return <RequirePermission module="hr.payroll.view" fallback={fallback}><PayrollManagement /></RequirePermission>;
+      case 'hr/salary-structures':
+        return <RequirePermission module="hr.salary.view" fallback={fallback}><SalaryStructureManagement /></RequirePermission>;
+      case 'hr/advances':
+        return <RequirePermission module="hr.advance.view" fallback={fallback}><SalaryAdvances /></RequirePermission>;
+      case 'hr/payslips':
+        return <RequirePermission module="hr.payslip.view" fallback={fallback}><Payslips /></RequirePermission>;
+      case 'hr/reports':
+        return <RequirePermission module="hr.reports.view" fallback={fallback}><HrReports /></RequirePermission>;
+      case 'hr/settings':
+        return <RequirePermission module="hr.settings.manage" fallback={fallback}><HrSettings /></RequirePermission>;
 
       case 'discipline-invoices':
       case 'project/monthly-invoice':

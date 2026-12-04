@@ -42,6 +42,7 @@ import siteSurveyTemplateRoutes from './siteSurveyTemplate.routes';
 import companyProfileRoutes from './companyProfile.routes';
 import terminologyRoutes from './terminology.routes';
 import rolePermissionRoutes from './rolePermission.routes';
+import hrRoutes from './hr.routes';
 
 const router = Router();
 router.use('/auth', authRoutes);
@@ -89,5 +90,6 @@ router.use('/site-survey-templates', siteSurveyTemplateRoutes);
 router.use('/company-profile', companyProfileRoutes);
 router.use('/terminology', terminologyRoutes);
 router.use('/roles', rolePermissionRoutes);
+router.use('/hr', hrRoutes);
 
 export default router;

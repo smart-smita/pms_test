@@ -472,4 +472,29 @@ export class ReportController {
       return sendError(res, error.message || 'Failed to retrieve labour & contractor summary', [], 500);
     }
   };
+
+  getLabourContractorPnl = async (req: Request, res: Response) => {
+    try {
+      const { isSuperAdmin, resolveUserCompanyId } = await import('../middleware/projectAccess.middleware');
+      const user = (req as any).user;
+      const companyId = isSuperAdmin(user)
+        ? (req.query.company_id ? Number(req.query.company_id) : null)
+        : await resolveUserCompanyId(user);
+      const data = await this.reportService.getLabourContractorPnl({
+        companyId,
+        projectId: req.query.project_id ? Number(req.query.project_id) : undefined,
+        quotationId: req.query.quotation_id ? Number(req.query.quotation_id) : undefined,
+        disciplineId: req.query.discipline_id ? Number(req.query.discipline_id) : undefined,
+        contractorId: req.query.contractor_id ? Number(req.query.contractor_id) : undefined,
+        labourId: req.query.labour_id ? Number(req.query.labour_id) : undefined,
+        taskId: req.query.task_id ? Number(req.query.task_id) : undefined,
+        startDate: req.query.start_date ? String(req.query.start_date) : undefined,
+        endDate: req.query.end_date ? String(req.query.end_date) : undefined,
+        paymentStatus: req.query.payment_status ? String(req.query.payment_status) : undefined,
+      });
+      return sendSuccess(res, 'Labour & Contractor Profit & Loss report retrieved', data);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to retrieve Labour & Contractor P&L', [], 500);
+    }
+  };
 }

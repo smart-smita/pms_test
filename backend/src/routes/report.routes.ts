@@ -51,6 +51,7 @@ router.get('/quotation-analysis', controller.getQuotationAnalysis);
 router.get('/tax-breakdown', controller.getTaxBreakdown);
 router.get('/module-billing', controller.getModuleBilling);
 router.get('/labour-contractor-summary', controller.getLabourContractorSummary);
+router.get('/labour-contractor-pnl', controller.getLabourContractorPnl);
 
 export default router;
 

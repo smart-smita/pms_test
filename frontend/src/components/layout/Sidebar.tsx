@@ -112,6 +112,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     page.startsWith('reports') ||
     page === 'reports';
 
+  const isHrSubActive = (page: string) => page.startsWith('hr/');
+
   const isSettingsActive = (page: string) =>
     page.startsWith('settings') ||
     page === 'settings' ||
@@ -138,6 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Accordion state
   const [isProcurementExpanded, setIsProcurementExpanded] = useState(() => isProcurementSubActive(currentPage));
   const [isMasterExpanded, setIsMasterExpanded] = useState(() => isMasterSubActive(currentPage));
+  const [isHrExpanded, setIsHrExpanded] = useState(() => isHrSubActive(currentPage));
   const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsSubActive(currentPage));
 
   useEffect(() => {
@@ -276,6 +279,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           tabSlug: 'labour',
           label: 'Labour & Contractors',
           icon: Briefcase,
+        },
+        {
+          id: 'masters?tab=labour_discipline_templates',
+          tabSlug: 'labour_discipline_templates',
+          label: 'Labour Discipline Templates',
+          icon: FileText,
+        },
+        {
+          id: 'masters/quotation-format-templates',
+          tabSlug: 'quotation-format-templates',
+          label: 'Labour Quotation Templates',
+          icon: FileText,
         },
         {
           id: 'masters?tab=invoice-management',
@@ -1132,6 +1147,81 @@ export const Sidebar: React.FC<SidebarProps> = ({
               currentPage === 'attendance',
               hasPermission('attendance', 'view') || hasPermission('attendance.view_own') || hasPermission('attendance.view_team') || hasPermission('attendance.view_company')
             )}
+
+            {/* 7.5 HR Management (Accordion) */}
+            {(() => {
+              const hrItems = [
+                { id: 'hr/dashboard', label: 'HR Dashboard', show: hasPermission('hr.dashboard.view') },
+                { id: 'hr/employees', label: 'Employee Management', show: hasPermission('employees', 'view') && !isEmployee },
+                { id: 'hr/attendance', label: 'Attendance Management', show: hasPermission('attendance', 'view') || hasPermission('attendance.view_own') },
+                { id: 'hr/leaves', label: 'Leave Management', show: hasPermission('hr.leave.view') },
+                { id: 'hr/shifts', label: 'Shift & Working Hours', show: hasPermission('hr.shift.view') },
+                { id: 'hr/payroll', label: 'Payroll Management', show: hasPermission('hr.payroll.view') },
+                { id: 'hr/salary-structures', label: 'Salary Structure', show: hasPermission('hr.salary.view') },
+                { id: 'hr/advances', label: 'Salary Advances & Deductions', show: hasPermission('hr.advance.view') },
+                { id: 'hr/payslips', label: 'Payslips', show: hasPermission('hr.payslip.view') },
+                { id: 'hr/reports', label: 'HR Reports', show: hasPermission('hr.reports.view') },
+                { id: 'hr/settings', label: 'HR Settings', show: hasPermission('hr.settings.manage') },
+              ].filter((i) => i.show);
+              if (!hrItems.length) return null;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', width: '100%', alignItems: isCollapsed ? 'center' : 'stretch' }}>
+                  <button
+                    onClick={() => {
+                      if (isCollapsed) handleNav(hrItems[0].id);
+                      else setIsHrExpanded(!isHrExpanded);
+                    }}
+                    style={{
+                      width: isCollapsed ? 'auto' : '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isCollapsed ? 'center' : 'space-between',
+                      padding: isCollapsed ? '0.65rem 1rem' : '0.65rem 0.85rem',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: isHrSubActive(currentPage) ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                      color: isHrSubActive(currentPage) ? '#818cf8' : 'var(--text-secondary)',
+                      fontWeight: isHrSubActive(currentPage) ? 600 : 500,
+                      fontSize: '0.9rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <Users size={18} />
+                      {!isCollapsed && <span>HR Management</span>}
+                    </div>
+                    {!isCollapsed && (isHrExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />)}
+                  </button>
+                  {!isCollapsed && isHrExpanded && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', paddingLeft: '1.15rem', marginTop: '0.2rem' }}>
+                      {hrItems.map((item) => {
+                        const active = currentPage === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            onClick={() => handleNav(item.id)}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.42rem 0.7rem',
+                              borderRadius: '8px',
+                              border: 'none',
+                              background: active ? '#4f46e5' : 'transparent',
+                              color: active ? '#ffffff' : 'var(--text-secondary)',
+                              fontWeight: active ? 600 : 500,
+                              fontSize: '0.8rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 8. Reports Menu (Accordion) */}
             {!isEmployee && filteredReportsSubmenu.length > 0 && (

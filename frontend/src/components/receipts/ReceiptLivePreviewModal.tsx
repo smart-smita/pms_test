@@ -58,7 +58,11 @@ export const ReceiptLivePreviewModal: React.FC<ReceiptLivePreviewModalProps> = (
           }
         }
         if (tmplRes.success) {
-          setTemplates(tmplRes.data || []);
+          const list = tmplRes.data || [];
+          setTemplates(list);
+          if (!selectedTemplateId && list.length === 1 && list[0]?.template_id) {
+            setSelectedTemplateId(Number(list[0].template_id));
+          }
         }
       } catch (err) {
         console.error('Failed to load receipt live preview:', err);
@@ -102,8 +106,9 @@ export const ReceiptLivePreviewModal: React.FC<ReceiptLivePreviewModalProps> = (
   const handleDownloadPdf = async () => {
     setDownloading(true);
     try {
+      const qs = selectedTemplateId ? `?template_id=${selectedTemplateId}` : '';
       await downloadWithAuth(
-        `/invoices/receipt-vouchers/${receiptId}/pdf`,
+        `/invoices/receipt-vouchers/${receiptId}/pdf${qs}`,
         { filename: `Receipt-${receipt.receipt_number || receiptId}.pdf` }
       );
     } catch (e) {

@@ -1528,4 +1528,217 @@ export class ReportRepository {
 
     return { totals, projects };
   }
+
+  async getLabourContractorPnl(filters: {
+    companyId?: number | null;
+    projectId?: number;
+    quotationId?: number;
+    disciplineId?: number;
+    contractorId?: number;
+    labourId?: number;
+    taskId?: number;
+    startDate?: string;
+    endDate?: string;
+    paymentStatus?: string;
+  }) {
+    const qParams: any[] = [];
+    let qWhere = `q.is_deleted = 0 AND q.status = 'approved'`;
+    if (filters.companyId) { qWhere += ` AND p.company_id = ?`; qParams.push(filters.companyId); }
+    if (filters.projectId) { qWhere += ` AND q.project_id = ?`; qParams.push(filters.projectId); }
+    if (filters.quotationId) { qWhere += ` AND q.quotation_id = ?`; qParams.push(filters.quotationId); }
+
+    const [quotRows]: any = await dbPool.query(
+      `SELECT q.quotation_id, q.quotation_code, q.project_id, p.project_name, q.quotation_type,
+              COALESCE(q.is_extra, 0) AS is_extra, COALESCE(q.total_amount, 0) AS total_amount
+       FROM quotations q
+       LEFT JOIN projects p ON q.project_id = p.project_id
+       WHERE ${qWhere}
+       ORDER BY q.quotation_id ASC`,
+      qParams
+    );
+
+    const approvedOriginal = quotRows.filter((q: any) => !q.is_extra).reduce((s: number, q: any) => s + Number(q.total_amount || 0), 0);
+    const approvedExtra = quotRows.filter((q: any) => Number(q.is_extra) === 1).reduce((s: number, q: any) => s + Number(q.total_amount || 0), 0);
+    const totalApprovedRevenue = approvedOriginal + approvedExtra;
+
+    const wlParams: any[] = [];
+    let wlWhere = `(wl.is_deleted = 0 OR wl.is_deleted IS NULL)`;
+    if (filters.companyId) { wlWhere += ` AND p.company_id = ?`; wlParams.push(filters.companyId); }
+    if (filters.projectId) { wlWhere += ` AND wl.project_id = ?`; wlParams.push(filters.projectId); }
+    if (filters.quotationId) { wlWhere += ` AND t.quotation_id = ?`; wlParams.push(filters.quotationId); }
+    if (filters.disciplineId) { wlWhere += ` AND t.discipline_id = ?`; wlParams.push(filters.disciplineId); }
+    if (filters.labourId) { wlWhere += ` AND wl.labour_id = ?`; wlParams.push(filters.labourId); }
+    if (filters.contractorId) { wlWhere += ` AND (l.labour_id = ? OR l.contractor_id = ?)`; wlParams.push(filters.contractorId, filters.contractorId); }
+    if (filters.taskId) { wlWhere += ` AND wl.task_id = ?`; wlParams.push(filters.taskId); }
+    if (filters.startDate) { wlWhere += ` AND wl.work_date >= ?`; wlParams.push(filters.startDate); }
+    if (filters.endDate) { wlWhere += ` AND wl.work_date <= ?`; wlParams.push(filters.endDate); }
+    if (filters.paymentStatus) { wlWhere += ` AND wl.payment_status = ?`; wlParams.push(filters.paymentStatus); }
+
+    const [workLogs]: any = await dbPool.query(
+      `SELECT wl.work_log_id, wl.project_id, wl.task_id, wl.labour_id, wl.total_working_hours AS hours_worked, wl.amount, wl.payment_status,
+              t.task_name, t.task_code, t.quotation_id, t.discipline_id, t.quotation_discipline_id, t.budget_amount AS task_planned_cost,
+              COALESCE(qd.discipline_name, d.discipline_name, 'General') AS discipline_name,
+              COALESCE(l.name, 'Worker') AS labour_name, COALESCE(l.labour_type, 'direct') AS labour_type,
+              l.contractor_id, COALESCE(cl.name, l.company_name) AS contractor_name
+       FROM labour_work_logs wl
+       LEFT JOIN tasks t ON wl.task_id = t.task_id
+       LEFT JOIN projects p ON wl.project_id = p.project_id
+       LEFT JOIN quotation_disciplines qd ON t.quotation_discipline_id = qd.id
+       LEFT JOIN disciplines d ON t.discipline_id = d.discipline_id
+       LEFT JOIN labours l ON wl.labour_id = l.labour_id
+       LEFT JOIN labours cl ON l.contractor_id = cl.labour_id
+       WHERE ${wlWhere}`,
+      wlParams
+    );
+
+    // Direct contractor/labour bills without work-log items (prevent double counting)
+    const lpParams: any[] = [];
+    let lpWhere = `lp.status != 'cancelled'`;
+    if (filters.companyId) { lpWhere += ` AND p.company_id = ?`; lpParams.push(filters.companyId); }
+    if (filters.projectId) { lpWhere += ` AND lp.project_id = ?`; lpParams.push(filters.projectId); }
+    if (filters.labourId) { lpWhere += ` AND lp.labour_id = ?`; lpParams.push(filters.labourId); }
+
+    const [lpRows]: any = await dbPool.query(
+      `SELECT lp.payment_id, lp.payment_category, lp.labour_id, lp.project_id, lp.total_amount, lp.status,
+              l.name AS labour_name, l.labour_type,
+              (SELECT COUNT(*) FROM labour_payment_items lpi WHERE lpi.payment_id = lp.payment_id) AS item_count
+       FROM labour_payments lp
+       JOIN labours l ON lp.labour_id = l.labour_id
+       LEFT JOIN projects p ON lp.project_id = p.project_id
+       WHERE ${lpWhere}`,
+      lpParams
+    );
+
+    const directBillsNoLogs = lpRows.filter((lp: any) => Number(lp.item_count || 0) === 0);
+    const directLabourCost = workLogs
+      .filter((w: any) => w.labour_type !== 'contractor' && !w.contractor_id)
+      .reduce((s: number, w: any) => s + Number(w.amount || 0), 0);
+    const contractorLogCost = workLogs
+      .filter((w: any) => w.labour_type === 'contractor' || !!w.contractor_id)
+      .reduce((s: number, w: any) => s + Number(w.amount || 0), 0);
+    const contractorDirectBillCost = directBillsNoLogs.reduce((s: number, lp: any) => s + Number(lp.total_amount || 0), 0);
+
+    const actualDirectLabourCost = Number(directLabourCost.toFixed(2));
+    const actualContractorCost = Number((contractorLogCost + contractorDirectBillCost).toFixed(2));
+    const totalActualCost = Number((actualDirectLabourCost + actualContractorCost).toFixed(2));
+    const grossProfit = Number((totalApprovedRevenue - totalActualCost).toFixed(2));
+    const profitMarginPct = totalApprovedRevenue > 0 ? Number(((grossProfit / totalApprovedRevenue) * 100).toFixed(2)) : 0;
+
+    // Customer-side reconciliation (independent from labour payouts)
+    const invParams: any[] = [];
+    let invWhere = `inv.status != 'cancelled' AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)`;
+    if (filters.companyId) { invWhere += ` AND p.company_id = ?`; invParams.push(filters.companyId); }
+    if (filters.projectId) { invWhere += ` AND inv.project_id = ?`; invParams.push(filters.projectId); }
+    if (filters.quotationId) { invWhere += ` AND inv.quotation_id = ?`; invParams.push(filters.quotationId); }
+
+    const [[custInv]]: any = await dbPool.query(
+      `SELECT COALESCE(SUM(inv.total_amount), 0) AS invoiced,
+              COALESCE(SUM((SELECT COALESCE(SUM(ip.amount), 0) FROM invoice_payments ip WHERE ip.invoice_id = inv.invoice_id)), 0) AS received
+       FROM invoices inv
+       LEFT JOIN projects p ON inv.project_id = p.project_id
+       WHERE ${invWhere}`,
+      invParams
+    );
+    const customerInvoiced = Number(custInv?.invoiced || 0);
+    const customerReceived = Number(custInv?.received || 0);
+    const customerOutstanding = Math.max(0, Number((customerInvoiced - customerReceived).toFixed(2)));
+
+    // Labour/Contractor payout reconciliation
+    const labourPaidFromVouchers = lpRows
+      .filter((lp: any) => lp.status === 'paid')
+      .reduce((s: number, lp: any) => s + Number(lp.total_amount || 0), 0);
+    const labourPaidFromLogs = workLogs
+      .filter((w: any) => w.payment_status === 'paid')
+      .reduce((s: number, w: any) => s + Number(w.amount || 0), 0);
+    const labourPaid = Number(Math.max(labourPaidFromVouchers, labourPaidFromLogs).toFixed(2));
+    const labourOutstanding = Math.max(0, Number((totalActualCost - labourPaid).toFixed(2)));
+
+    // Breakdowns: Quotation-wise, Discipline-wise, Contractor-wise, Labourer-wise, Task-wise
+    const quotationWise = quotRows.map((q: any) => {
+      const qLogs = workLogs.filter((w: any) => Number(w.quotation_id) === Number(q.quotation_id));
+      const cost = qLogs.reduce((s: number, w: any) => s + Number(w.amount || 0), 0);
+      const rev = Number(q.total_amount || 0);
+      const profit = rev - cost;
+      return {
+        quotation_id: q.quotation_id,
+        quotation_code: q.quotation_code,
+        project_name: q.project_name,
+        is_extra: Boolean(q.is_extra),
+        approved_revenue: rev,
+        actual_cost: Number(cost.toFixed(2)),
+        gross_profit: Number(profit.toFixed(2)),
+        margin_pct: rev > 0 ? Number(((profit / rev) * 100).toFixed(2)) : 0,
+      };
+    });
+
+    const discMap = new Map<string, any>();
+    const contractorMap = new Map<string, any>();
+    const labourerMap = new Map<number, any>();
+    const taskMap = new Map<number, any>();
+
+    for (const w of workLogs) {
+      const amt = Number(w.amount || 0);
+      const hrs = Number(w.hours_worked || 0);
+
+      const dKey = w.discipline_name || 'General';
+      if (!discMap.has(dKey)) discMap.set(dKey, { discipline_name: dKey, actual_hours: 0, actual_cost: 0 });
+      const dObj = discMap.get(dKey);
+      dObj.actual_hours += hrs;
+      dObj.actual_cost += amt;
+
+      if (w.labour_type === 'contractor' || w.contractor_id) {
+        const cKey = w.contractor_name || w.labour_name;
+        if (!contractorMap.has(cKey)) contractorMap.set(cKey, { contractor_name: cKey, hours: 0, actual_cost: 0, paid_amount: 0 });
+        const cObj = contractorMap.get(cKey);
+        cObj.hours += hrs;
+        cObj.actual_cost += amt;
+        if (w.payment_status === 'paid') cObj.paid_amount += amt;
+      }
+
+      if (!labourerMap.has(w.labour_id)) labourerMap.set(w.labour_id, { labour_id: w.labour_id, labour_name: w.labour_name, labour_type: w.labour_type, hours: 0, actual_cost: 0, paid_amount: 0 });
+      const lObj = labourerMap.get(w.labour_id);
+      lObj.hours += hrs;
+      lObj.actual_cost += amt;
+      if (w.payment_status === 'paid') lObj.paid_amount += amt;
+
+      if (w.task_id) {
+        if (!taskMap.has(w.task_id)) taskMap.set(w.task_id, { task_id: w.task_id, task_code: w.task_code, task_name: w.task_name, discipline_name: dKey, planned_cost: Number(w.task_planned_cost || 0), actual_hours: 0, actual_cost: 0 });
+        const tObj = taskMap.get(w.task_id);
+        tObj.actual_hours += hrs;
+        tObj.actual_cost += amt;
+      }
+    }
+
+    return {
+      summary: {
+        approved_original_quotation: Number(approvedOriginal.toFixed(2)),
+        approved_extra_quotation: Number(approvedExtra.toFixed(2)),
+        total_approved_revenue: Number(totalApprovedRevenue.toFixed(2)),
+        actual_direct_labour_cost: actualDirectLabourCost,
+        actual_contractor_cost: actualContractorCost,
+        total_actual_cost: totalActualCost,
+        gross_profit: grossProfit,
+        profit_margin_percentage: profitMarginPct,
+      },
+      reconciliation: {
+        customer: {
+          invoiced: customerInvoiced,
+          received: customerReceived,
+          outstanding: customerOutstanding,
+        },
+        labour_contractor: {
+          payable: totalActualCost,
+          paid: labourPaid,
+          outstanding: labourOutstanding,
+        },
+      },
+      breakdowns: {
+        quotations: quotationWise,
+        disciplines: Array.from(discMap.values()),
+        contractors: Array.from(contractorMap.values()),
+        labourers: Array.from(labourerMap.values()),
+        tasks: Array.from(taskMap.values()),
+      },
+    };
+  }
 }

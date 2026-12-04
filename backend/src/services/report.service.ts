@@ -111,4 +111,8 @@ export class ReportService {
   async getLabourContractorSummary(filters?: any) {
     return await this.reportRepo.getLabourContractorSummary(filters);
   }
+
+  async getLabourContractorPnl(filters?: any) {
+    return await this.reportRepo.getLabourContractorPnl(filters || {});
+  }
 }

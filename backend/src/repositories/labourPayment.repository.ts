@@ -28,10 +28,12 @@ export class LabourPaymentRepository {
   async findAll(filters: { labourId?: number; projectId?: number; status?: string; startDate?: string; endDate?: string; managerId?: number } = {}): Promise<LabourPaymentRow[]> {
     let sql = `
       SELECT 
-        lp.payment_id, lp.payment_code, lp.labour_id, l.name AS labour_name, l.labour_type, l.contact_number,
-        lp.project_id, p.project_name,
+        lp.payment_id, lp.payment_code, lp.payment_category, lp.bill_number, lp.labour_id,
+        l.name AS labour_name, l.labour_type, l.contact_number,
+        lp.project_id, p.project_name, lp.wbs_id, lp.task_id,
         DATE_FORMAT(lp.payment_date, '%Y-%m-%d') AS payment_date,
-        lp.total_hours, lp.total_amount, lp.payment_method, lp.reference_number,
+        lp.total_hours, lp.gross_amount, lp.retention_amount, lp.advance_deduction, lp.other_deduction,
+        lp.measured_qty, lp.contract_rate, lp.total_amount, lp.payment_method, lp.reference_number,
         lp.status, lp.remarks, lp.created_by, u.name AS created_by_name,
         lp.created_at, lp.updated_at
       FROM labour_payments lp

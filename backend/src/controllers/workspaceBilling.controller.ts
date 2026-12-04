@@ -66,6 +66,7 @@ export class WorkspaceBillingController {
           customer_id: req.body.customer_id ? Number(req.body.customer_id) : null,
           billing_frequency: req.body.billing_frequency,
           billing_period: req.body.billing_period,
+          without_survey: Boolean(req.body.without_survey),
         },
         userId
       );

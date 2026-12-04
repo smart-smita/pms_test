@@ -30,6 +30,7 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
   const canCreateVendorInvoice = hasPermission('vendor_invoice.create') || hasPermission('quotations', 'update');
   const canRecordVendorPayment = hasPermission('vendor_payment.record') || hasPermission('quotations', 'update');
   const [finData, setFinData] = useState<any>(null);
+  const [labourPnl, setLabourPnl] = useState<any>(null);
   const [vendorBilling, setVendorBilling] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [pdfUrl, setPdfUrl] = useState<string>('');
@@ -80,12 +81,14 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
   const loadFinancials = async () => {
     setLoading(true);
     try {
-      const [finRes, vbRes] = await Promise.all([
+      const [finRes, vbRes, pnlRes] = await Promise.all([
         apiRequest<any>(`/quotations/${quotationId}/workspace-financials`),
         apiRequest<any>(`/quotations/${quotationId}/vendor-slabs`),
+        apiRequest<any>(`/reports/labour-contractor-pnl?quotation_id=${quotationId}`),
       ]);
       if (finRes.success && finRes.data) setFinData(finRes.data);
       if (vbRes.success && vbRes.data) setVendorBilling(vbRes.data);
+      if (pnlRes.success && pnlRes.data) setLabourPnl(pnlRes.data);
     } finally {
       setLoading(false);
     }
@@ -402,6 +405,85 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
             </div>
           </div>
         </div>
+
+        {labourPnl && (
+          <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <strong style={{ fontSize: '0.94rem' }}>Labour / Contractor Costing &amp; Profit/Loss Report</strong>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  Approved Revenue vs Direct Labour &amp; Contractor Actual Cost (separate from Customer Receipts)
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.45rem' }}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const rows = labourPnl.breakdowns?.tasks || [];
+                    const csv = [
+                      ['Task', 'Discipline', 'Planned Cost', 'Actual Hours', 'Actual Cost'].join(','),
+                      ...rows.map((t: any) => [JSON.stringify(t.task_name || ''), JSON.stringify(t.discipline_name || ''), t.planned_cost || 0, t.actual_hours || 0, t.actual_cost || 0].join(',')),
+                    ].join('\n');
+                    const blob = new Blob([csv], { type: 'text/csv' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `labour-pnl-${q.quotation_code || quotationId}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  <Download size={13} /> Export CSV
+                </Button>
+                <Button variant="secondary" onClick={() => window.print()}>
+                  <FileText size={13} /> Print / PDF
+                </Button>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', fontSize: '0.8rem' }}>
+              <div style={{ background: 'var(--bg-secondary)', borderRadius: '8px', padding: '0.75rem' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.35rem', color: '#4f46e5' }}>Customer Side Reconciliation</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Invoiced:</span><strong>{fmt(labourPnl.reconciliation?.customer?.invoiced)}</strong></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Received:</span><strong style={{ color: '#10b981' }}>{fmt(labourPnl.reconciliation?.customer?.received)}</strong></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Outstanding:</span><strong style={{ color: '#ef4444' }}>{fmt(labourPnl.reconciliation?.customer?.outstanding)}</strong></div>
+              </div>
+              <div style={{ background: 'var(--bg-secondary)', borderRadius: '8px', padding: '0.75rem' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.35rem', color: '#f59e0b' }}>Labour / Contractor Reconciliation</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Total Payable:</span><strong>{fmt(labourPnl.reconciliation?.labour_contractor?.payable)}</strong></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Paid:</span><strong style={{ color: '#10b981' }}>{fmt(labourPnl.reconciliation?.labour_contractor?.paid)}</strong></div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Outstanding:</span><strong style={{ color: '#ef4444' }}>{fmt(labourPnl.reconciliation?.labour_contractor?.outstanding)}</strong></div>
+              </div>
+            </div>
+
+            {(labourPnl.breakdowns?.labourers?.length > 0 || labourPnl.breakdowns?.tasks?.length > 0) && (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.45rem 0.5rem' }}>Worker / Contractor</th>
+                      <th style={{ padding: '0.45rem 0.5rem' }}>Type</th>
+                      <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Hours</th>
+                      <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Actual Cost</th>
+                      <th style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(labourPnl.breakdowns?.labourers || []).map((l: any) => (
+                      <tr key={l.labour_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                        <td style={{ padding: '0.45rem 0.5rem', fontWeight: 600 }}>{l.labour_name}</td>
+                        <td style={{ padding: '0.45rem 0.5rem' }}>{l.labour_type}</td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>{Number(l.hours || 0).toFixed(1)}h</td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right' }}>{fmt(l.actual_cost)}</td>
+                        <td style={{ padding: '0.45rem 0.5rem', textAlign: 'right', color: '#10b981' }}>{fmt(l.paid_amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {pos.length > 0 && (
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.9rem' }}>

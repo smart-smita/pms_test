@@ -19,30 +19,78 @@ const safeStringify = (val: any) => {
 };
 
 export class QuotationFormatTemplateController {
-  private validateModuleContext(req: Request, res: Response): boolean {
-    const moduleCtx = String(req.headers['x-module-context'] || req.query.module_context || '').toLowerCase();
-    if (moduleCtx === 'labour' || moduleCtx === 'materials') {
+  private getModuleContext(req: Request): 'discipline' | 'labour' | 'materials' | 'invalid' {
+    const raw = String(
+      req.body?.module_context || req.query.module_context || req.headers['x-module-context'] || 'discipline'
+    ).toLowerCase().trim();
+    if (!raw || raw === 'discipline') return 'discipline';
+    if (raw === 'labour') return 'labour';
+    if (raw === 'materials') return 'materials';
+    return 'invalid';
+  }
+
+  private validateModuleContext(req: Request, res: Response): 'discipline' | 'labour' | null {
+    const moduleCtx = this.getModuleContext(req);
+    if (moduleCtx === 'materials' || moduleCtx === 'invalid') {
       res.status(403).json({
         success: false,
-        message: 'Access denied: Discipline quotation format templates cannot be accessed within the Labour or Materials module.'
+        message: 'Access denied: Quotation format templates are only available in the Discipline and Labour modules.'
       });
-      return false;
+      return null;
     }
-    return true;
+    return moduleCtx;
+  }
+
+  private validateTemplatePayload(body: any): string | null {
+    if (body.template_name !== undefined) {
+      const name = String(body.template_name || '').trim();
+      if (!name) return 'Template name is required';
+      if (name.length > 200) return 'Template name must be 200 characters or fewer';
+    }
+
+    const slabs = safeParse(body.payment_cycle_config);
+    if (Array.isArray(slabs) && slabs.length > 0) {
+      let totalPct = 0;
+      for (const s of slabs) {
+        const pct = Number(s?.percentage ?? 0);
+        if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+          return 'Payment slab percentage must be between 0 and 100';
+        }
+        totalPct += pct;
+      }
+      if (totalPct > 100.01) {
+        return `Total payment slab percentage (${totalPct.toFixed(2)}%) cannot exceed 100%`;
+      }
+    }
+
+    const ps = safeParse(body.page_settings);
+    const items = Array.isArray(ps?.labourItems)
+      ? ps.labourItems
+      : Array.isArray(ps?.disciplineItems)
+        ? ps.disciplineItems
+        : [];
+    for (const it of items) {
+      const qty = Number(it?.quantity ?? 0);
+      const rate = Number(it?.rate ?? 0);
+      if (Number.isNaN(qty) || qty < 0) return 'Item quantity/hours cannot be negative';
+      if (Number.isNaN(rate) || rate < 0) return 'Item rate cannot be negative';
+    }
+    return null;
   }
 
   getAll = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const projectTypeId = req.query.project_type_id ? Number(req.query.project_type_id) : undefined;
       let sql = `
         SELECT qft.*, pt.type_name AS project_type_name,
                (SELECT COUNT(*) FROM customer_quotation_formats cqf WHERE cqf.format_template_id = qft.id) AS assigned_customers_count
         FROM quotation_format_templates qft
         LEFT JOIN project_types pt ON qft.project_type_id = pt.type_id
-        WHERE qft.is_active = 1
+        WHERE qft.is_active = 1 AND qft.module_context = ?
       `;
-      const params: any[] = [];
+      const params: any[] = [moduleCtx];
       if (projectTypeId) {
         sql += ` AND (qft.project_type_id = ? OR qft.project_type_id IS NULL)`;
         params.push(projectTypeId);
@@ -65,8 +113,12 @@ export class QuotationFormatTemplateController {
 
   getById = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid template ID' });
+      }
       const [rows] = await dbPool.query<RowDataPacket[]>(
         `SELECT qft.*, pt.type_name AS project_type_name
          FROM quotation_format_templates qft
@@ -78,6 +130,9 @@ export class QuotationFormatTemplateController {
         return res.status(404).json({ success: false, message: 'Quotation format template not found' });
       }
       const item: any = rows[0];
+      if (req.query.module_context && item.module_context && item.module_context !== moduleCtx) {
+        return res.status(403).json({ success: false, message: `Template belongs to ${item.module_context} module` });
+      }
       item.sections_config = safeParse(item.sections_config);
       item.page_settings = safeParse(item.page_settings);
       item.payment_cycle_config = safeParse(item.payment_cycle_config);
@@ -91,16 +146,17 @@ export class QuotationFormatTemplateController {
 
   getByCustomer = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const customerId = Number(req.params.customerId);
       const [rows] = await dbPool.query<RowDataPacket[]>(
         `SELECT qft.*, cqf.is_default, pt.type_name AS project_type_name
          FROM customer_quotation_formats cqf
          JOIN quotation_format_templates qft ON cqf.format_template_id = qft.id
          LEFT JOIN project_types pt ON qft.project_type_id = pt.type_id
-         WHERE cqf.customer_id = ? AND qft.is_active = 1
+         WHERE cqf.customer_id = ? AND qft.is_active = 1 AND qft.module_context = ?
          ORDER BY cqf.is_default DESC, qft.template_name ASC`,
-        [customerId]
+        [customerId, moduleCtx]
       );
 
       if (rows.length === 0) {
@@ -109,8 +165,9 @@ export class QuotationFormatTemplateController {
           `SELECT qft.*, pt.type_name AS project_type_name
            FROM quotation_format_templates qft
            LEFT JOIN project_types pt ON qft.project_type_id = pt.type_id
-           WHERE qft.is_active = 1 
-           ORDER BY qft.id ASC LIMIT 1`
+           WHERE qft.is_active = 1 AND qft.module_context = ?
+           ORDER BY qft.id ASC LIMIT 1`,
+          [moduleCtx]
         );
         const data = defaultRows.map((r: any) => ({
           ...r,
@@ -137,12 +194,14 @@ export class QuotationFormatTemplateController {
 
   create = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const {
         template_name,
         project_type_id,
         description,
         layout_type,
+        costing_mode,
         print_layout_type,
         show_header,
         show_footer,
@@ -168,8 +227,12 @@ export class QuotationFormatTemplateController {
         default_terms,
       } = req.body;
 
-      if (!template_name) {
+      if (!template_name || !String(template_name).trim()) {
         return res.status(400).json({ success: false, message: 'Template name is required' });
+      }
+      const validationErr = this.validateTemplatePayload(req.body);
+      if (validationErr) {
+        return res.status(400).json({ success: false, message: validationErr });
       }
 
       const pLayout = print_layout_type === 'without_header_footer' ? 'without_header_footer' : 'with_header_footer';
@@ -204,21 +267,25 @@ export class QuotationFormatTemplateController {
       const signatures = show_signatures !== undefined ? show_signatures : req.body.show_signature_block;
       const footer = footer_text !== undefined ? footer_text : req.body.footer_note;
 
+      const resolvedCostingMode = costing_mode || (moduleCtx === 'labour' ? 'labour_only' : 'turnkey');
+
       const [resHeader] = await dbPool.query<ResultSetHeader>(
         `INSERT INTO quotation_format_templates (
-          template_name, project_type_id, description, layout_type,
+          template_name, project_type_id, description, layout_type, module_context, costing_mode,
           print_layout_type, show_header, show_footer, reserve_header_space, reserve_footer_space,
           header_space_mm, footer_space_mm, left_margin_mm, right_margin_mm,
           sections_config, page_settings, payment_cycle_config, default_terms,
           show_company_profile, show_customer_details, show_project_details,
           show_discipline_summary, show_itemized_breakdown, show_terms_conditions,
           show_payment_slabs, show_signatures, header_text, footer_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          template_name,
+          String(template_name).trim(),
           project_type_id ? Number(project_type_id) : null,
           description || null,
           layout_type || 'standard',
+          moduleCtx,
+          resolvedCostingMode,
           pLayout,
           sHeader,
           sFooter,
@@ -253,13 +320,26 @@ export class QuotationFormatTemplateController {
 
   update = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid template ID' });
+      }
+      const validationErr = this.validateTemplatePayload(req.body);
+      if (validationErr) {
+        return res.status(400).json({ success: false, message: validationErr });
+      }
       const fields: string[] = [];
       const params: any[] = [];
 
       const body = req.body;
-      if (body.template_name !== undefined) { fields.push('template_name = ?'); params.push(body.template_name); }
+      if (body.template_name !== undefined) { fields.push('template_name = ?'); params.push(String(body.template_name).trim()); }
+      if (body.module_context !== undefined && (body.module_context === 'discipline' || body.module_context === 'labour')) {
+        fields.push('module_context = ?');
+        params.push(body.module_context);
+      }
+      if (body.costing_mode !== undefined) { fields.push('costing_mode = ?'); params.push(body.costing_mode); }
       if (body.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(body.project_type_id ? Number(body.project_type_id) : null); }
       if (body.description !== undefined) { fields.push('description = ?'); params.push(body.description || null); }
       if (body.layout_type !== undefined) { fields.push('layout_type = ?'); params.push(body.layout_type); }
@@ -340,7 +420,8 @@ export class QuotationFormatTemplateController {
 
   duplicate = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const id = Number(req.params.id);
       const [rows] = await dbPool.query<RowDataPacket[]>(
         `SELECT * FROM quotation_format_templates WHERE id = ?`,
@@ -354,19 +435,21 @@ export class QuotationFormatTemplateController {
 
       const [resHeader] = await dbPool.query<ResultSetHeader>(
         `INSERT INTO quotation_format_templates (
-          template_name, project_type_id, description, layout_type,
+          template_name, project_type_id, description, layout_type, module_context, costing_mode,
           print_layout_type, show_header, show_footer, reserve_header_space, reserve_footer_space,
           header_space_mm, footer_space_mm, left_margin_mm, right_margin_mm,
           sections_config, page_settings, payment_cycle_config, default_terms,
           show_company_profile, show_customer_details, show_project_details,
           show_discipline_summary, show_itemized_breakdown, show_terms_conditions,
           show_payment_slabs, show_signatures, header_text, footer_text, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
         [
           newName,
           orig.project_type_id,
           orig.description,
           orig.layout_type,
+          orig.module_context || moduleCtx,
+          orig.costing_mode || (moduleCtx === 'labour' ? 'labour_only' : 'turnkey'),
           orig.print_layout_type || 'with_header_footer',
           orig.show_header !== undefined ? orig.show_header : 1,
           orig.show_footer !== undefined ? orig.show_footer : 1,
@@ -405,7 +488,8 @@ export class QuotationFormatTemplateController {
 
   delete = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const id = Number(req.params.id);
       // Soft deactivate
       await dbPool.query(`UPDATE quotation_format_templates SET is_active = 0 WHERE id = ?`, [id]);
@@ -417,7 +501,8 @@ export class QuotationFormatTemplateController {
 
   assignCustomer = async (req: Request, res: Response) => {
     try {
-      if (!this.validateModuleContext(req, res)) return;
+      const moduleCtx = this.validateModuleContext(req, res);
+      if (!moduleCtx) return;
       const { customer_id, format_template_id, is_default } = req.body;
       if (!customer_id || !format_template_id) {
         return res.status(400).json({ success: false, message: 'Customer ID and Format Template ID are required' });

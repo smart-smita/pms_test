@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 
 interface RequirePermissionProps {
   module: string;
-  action: string;
+  action?: string;
   children: React.ReactNode;
   fallback?: React.ReactNode;
 }

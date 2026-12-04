@@ -489,10 +489,10 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
               )}
             </div>
           ) : (
-            (discData?.disciplines || []).map((d: any) => {
+            (discData?.disciplines || []).map((d: any, dIdx: number) => {
               const isExp = !!expandedDiscIds[d.id];
               return (
-                <div key={d.id} style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden' }}>
+                <div key={d.id ?? `disc-${dIdx}`} style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden' }}>
                   <div
                     onClick={() => setExpandedDiscIds((p) => ({ ...p, [d.id]: !p[d.id] }))}
                     style={{ padding: '0.8rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', cursor: 'pointer', background: 'var(--bg-secondary)' }}
@@ -660,8 +660,8 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {laboursList.map((l: any) => (
-                      <tr key={l.id} style={{ borderBottom: '1px dashed var(--border-color)' }}>
+                    {laboursList.map((l: any, lIdx: number) => (
+                      <tr key={l.id ?? l.labour_id ?? `lab-${lIdx}`} style={{ borderBottom: '1px dashed var(--border-color)' }}>
                         <td style={{ padding: '0.4rem' }}>
                           <Badge variant={l.costing_category === 'contractor' || l.labour_type === 'contractor' ? 'warning' : 'info'}>
                             {l.costing_category === 'contractor' || l.labour_type === 'contractor' ? 'Contractor' : 'Labour'}
@@ -686,8 +686,8 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                 <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.6rem' }}>
                   <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.35rem' }}>Recent Contractor & Labour Work Logs ({contractorLogs.length})</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', maxHeight: '160px', overflowY: 'auto' }}>
-                    {contractorLogs.map((wl: any) => (
-                      <div key={wl.log_id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', padding: '0.35rem 0.5rem', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                    {contractorLogs.map((wl: any, wlIdx: number) => (
+                      <div key={wl.log_id ?? wl.id ?? `wl-${wlIdx}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', padding: '0.35rem 0.5rem', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
                         <span><strong>{wl.contractor_name || 'In-house Labour'}</strong> • {wl.task_name || 'General'} ({wl.work_date ? String(wl.work_date).slice(0, 10) : ''})</span>
                         <span>{wl.total_working_hours || 0}h • <strong>{fmt(wl.amount)}</strong></span>
                       </div>
@@ -718,8 +718,8 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {materialsList.map((m: any) => (
-                      <tr key={m.id} style={{ borderBottom: '1px dashed var(--border-color)' }}>
+                    {materialsList.map((m: any, mIdx: number) => (
+                      <tr key={m.id ?? m.material_id ?? `mat-${mIdx}`} style={{ borderBottom: '1px dashed var(--border-color)' }}>
                         <td style={{ padding: '0.4rem', fontWeight: 600 }}>{m.material_name}</td>
                         <td style={{ padding: '0.4rem', textAlign: 'right' }}>{m.quantity} {m.unit}</td>
                         <td style={{ padding: '0.4rem', textAlign: 'right' }}>{fmt(m.rate)}</td>
@@ -760,12 +760,12 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                 Quotation Invoices ({discData.invoices.length})
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: '180px', overflowY: 'auto' }}>
-                {discData.invoices.map((inv: any) => {
+                {discData.invoices.map((inv: any, iIdx: number) => {
                   const total = Number(inv.total_amount || 0);
                   const paid = Number(inv.paid_amount || 0);
                   const statusLabel = paid >= total && total > 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid';
                   return (
-                    <div key={inv.invoice_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem', padding: '0.3rem 0.4rem', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+                    <div key={inv.invoice_id ?? inv.id ?? `inv-${iIdx}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem', padding: '0.3rem 0.4rem', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
                       <div>
                         <div style={{ fontWeight: 700 }}>{inv.invoice_number}</div>
                         <div style={{ color: 'var(--text-muted)' }}>{fmt(total)}</div>

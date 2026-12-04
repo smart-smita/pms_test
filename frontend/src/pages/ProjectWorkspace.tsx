@@ -264,14 +264,12 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
         </div>
       )}
 
-      {/* 2.5 Contextual Sub-Navigation Bar for Demand & Invoicing / Manage Project Work */}
+      {/* 2.5 Contextual Sub-Navigation Bar for Demand & Invoicing (2 unified tabs) */}
       {selectedProjectId && BILLING_SUB_TABS.includes(activeTab) && (
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', padding: '0.65rem 1.5rem', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
           {[
-            { id: 'billing-pipeline', label: 'Billing & Demands Pipeline', show: canDemands },
-            { id: 'site-surveys', label: 'Site Surveys', show: canSiteSurveys },
-            { id: 'invoices', label: 'Customer Invoices & Receipts', show: canInvoices },
-            { id: 'allotments', label: 'Customers & Units', show: canAllotments },
+            { id: 'billing-pipeline', label: '1. Demand, Survey, Invoices & Receipts', show: canDemands || canInvoices || canSiteSurveys },
+            { id: 'allotments', label: '2. Project Customers', show: canAllotments || canDemands || canInvoices },
           ].filter((sub) => sub.show).map((sub) => {
             const active = activeTab === sub.id;
             return (

@@ -18,6 +18,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { DemandEmailModal } from '../../demands/DemandEmailModal';
+import { InvoiceLivePreviewModal } from '../../invoices/InvoiceLivePreviewModal';
 
 interface WorkspaceBillingPipelineTabProps {
   projectId: number;
@@ -43,9 +44,11 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
   const [customers, setCustomers] = useState<any[]>([]);
 
   const [selectedQuotationId, setSelectedQuotationId] = useState<string>('customer_project');
+  const [demandSurveyMode, setDemandSurveyMode] = useState<'with_survey' | 'without_survey'>('with_survey');
   const [billingFrequency, setBillingFrequency] = useState<'milestone' | 'monthly' | 'yearly'>('milestone');
   const [billingPeriod, setBillingPeriod] = useState<string>(new Date().toISOString().slice(0, 7));
   const [emailDemand, setEmailDemand] = useState<any>(null);
+  const [livePreviewInvoiceId, setLivePreviewInvoiceId] = useState<number | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [slabData, setSlabData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -200,9 +203,10 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
     loadSlabs(selectedQuotationId, selectedCustomerId);
   }, [selectedQuotationId, selectedCustomerId]);
 
-  const handleRaiseDemand = async (quotationId: number, slabId: number) => {
+  const handleRaiseDemand = async (quotationId: number, slabId: number, forceWithoutSurvey?: boolean) => {
     setBusy(true);
     try {
+      const withoutSurvey = forceWithoutSurvey ?? (demandSurveyMode === 'without_survey');
       const isCustomerProject = !quotationId || selectedQuotationId === 'customer_project';
       const res = isCustomerProject
         ? await apiRequest(`/projects/${projectId}/customer-slabs/demand`, {
@@ -212,6 +216,7 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
               customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
               billing_frequency: billingFrequency,
               billing_period: billingFrequency !== 'milestone' ? billingPeriod : undefined,
+              without_survey: withoutSurvey,
             }),
           })
         : await apiRequest('/demands/from-slab', {
@@ -220,6 +225,7 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
               quotation_id: quotationId,
               slab_id: slabId,
               customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
+              without_survey: withoutSurvey,
             }),
           });
       if (res.success) {
@@ -238,7 +244,8 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
     setBusy(true);
     try {
       if (selectedQuotationId === 'customer_project') {
-        const eligibleList = (slabData?.slabs || []).filter((s: any) => s.is_eligible);
+        const withoutSurvey = demandSurveyMode === 'without_survey';
+        const eligibleList = (slabData?.slabs || []).filter((s: any) => withoutSurvey ? (s.is_eligible || s.is_eligible_without_survey) : s.is_eligible);
         let cnt = 0;
         for (const s of eligibleList) {
           const r = await apiRequest(`/projects/${projectId}/customer-slabs/demand`, {
@@ -248,6 +255,7 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
               customer_id: selectedCustomerId ? Number(selectedCustomerId) : undefined,
               billing_frequency: billingFrequency,
               billing_period: billingFrequency !== 'milestone' ? billingPeriod : undefined,
+              without_survey: withoutSurvey,
             }),
           });
           if (r.success) cnt++;
@@ -400,6 +408,9 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
   const handleRecordReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receiptTarget?.invoice_id) return;
+    if (invoiceTemplates.length > 0 && !receiptForm.template_id && !selectedInvTplId) {
+      return showError('Please select a compulsory Receipt / Invoice Template');
+    }
     const res = await apiRequest(`/invoices/${receiptTarget.invoice_id}/payments`, {
       method: 'POST',
       body: JSON.stringify({
@@ -554,7 +565,17 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
             </select>
           )}
         </div>
-        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <select
+            className="form-input"
+            value={demandSurveyMode}
+            onChange={(e) => setDemandSurveyMode(e.target.value as 'with_survey' | 'without_survey')}
+            style={{ fontSize: '0.78rem', padding: '0.35rem 0.6rem', maxWidth: '250px', fontWeight: 600 }}
+            title="Choose whether demand generation requires a verified Site Survey or uses Reported Work %"
+          >
+            <option value="with_survey">With Site Survey (Certified %)</option>
+            <option value="without_survey">Without Site Survey (Reported %)</option>
+          </select>
           {eligibleCount > 0 && (
             <Button variant="primary" onClick={handleGenerateAllEligible} disabled={busy}>
               <Sparkles size={14} /> Generate All Eligible ({eligibleCount})
@@ -666,8 +687,28 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
                     </td>
                     <td style={{ padding: '0.55rem 0.75rem', textAlign: 'right' }}>
                       {s.is_eligible ? (
-                        <Button variant="primary" onClick={() => handleRaiseDemand(s.quotation_id, s.id)} disabled={busy}>
+                        <Button variant="primary" onClick={() => handleRaiseDemand(s.quotation_id, s.id, false)} disabled={busy}>
                           Raise Demand
+                        </Button>
+                      ) : demandSurveyMode === 'without_survey' && s.is_eligible_without_survey ? (
+                        <Button variant="primary" onClick={() => handleRaiseDemand(s.quotation_id, s.id, true)} disabled={busy}>
+                          Raise Demand (No Survey)
+                        </Button>
+                      ) : demandSurveyMode === 'with_survey' && s.is_eligible_without_survey && !s.demand && !s.invoice ? (
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            if (surveys.length > 0) {
+                              setVerifySurvey(surveys[0]);
+                              setCertifiedPct(String(Math.max(Number(metrics.reported_percent || 0), Number(s.cumulative_percent || 0))));
+                            } else {
+                              onSelectTab('site-surveys');
+                            }
+                          }}
+                          disabled={busy}
+                          title="Verify Site Survey completion % to unlock demand generation"
+                        >
+                          <CheckCircle2 size={12} /> Verify Survey
                         </Button>
                       ) : s.invoice ? (
                         <span style={{ color: '#10b981', fontSize: '0.76rem', fontWeight: 600 }}><CheckCircle2 size={13} style={{ verticalAlign: 'middle' }} /> {s.invoice.invoice_number}</span>
@@ -688,7 +729,26 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
 
       {/* STEP 2: SITE SURVEYS VERIFICATION */}
       <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.9rem' }}>
-        <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.6rem' }}>Step 2: Site Surveys & Certified Completion % ({surveys.length})</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>Step 2: Site Surveys & Certified Completion % ({surveys.length})</div>
+          {surveyTemplates.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Survey Template *:</span>
+              <select
+                className="form-input"
+                value={selectedSrvTplId}
+                onChange={(e) => setSelectedSrvTplId(e.target.value)}
+                style={{ fontSize: '0.76rem', padding: '0.28rem 0.5rem', maxWidth: '240px' }}
+              >
+                {surveyTemplates.map((st: any) => (
+                  <option key={st.template_id} value={String(st.template_id)}>
+                    {st.template_name}{st.is_default ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
         {surveys.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>No site surveys recorded yet. Click "+ New Site Survey" above to add inspection photos & verify %.</div>
         ) : (
@@ -733,7 +793,9 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
             </tr>
           </thead>
           <tbody>
-            {demands.map((d) => {
+            {demands
+              .filter((d) => !selectedCustomerId || Number(d.customer_id) === Number(selectedCustomerId))
+              .map((d) => {
               const linkedInv = d.invoice_id ? activeInvoices.find((i) => Number(i.invoice_id) === Number(d.invoice_id)) : null;
               const tot = Number(linkedInv?.total_amount ?? d.grand_total ?? 0);
               const paid = Number(linkedInv?.paid_amount ?? 0);
@@ -761,11 +823,17 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
                   <td style={{ padding: '0.55rem', textAlign: 'right', display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                     <Button
                       variant="secondary"
-                      onClick={() => openLivePreview(
-                        d.invoice_id ? `Preview Invoice (${d.invoice_number})` : `Preview Demand (${d.demand_number})`,
-                        d.invoice_id ? `/invoices/${d.invoice_id}/pdf` : `/demands/${d.demand_id}/pdf`,
-                        d.invoice_id ? `Invoice-${d.invoice_number}.pdf` : `Demand-${d.demand_number}.pdf`
-                      )}
+                      onClick={() => {
+                        if (d.invoice_id) {
+                          setLivePreviewInvoiceId(Number(d.invoice_id));
+                        } else {
+                          openLivePreview(
+                            `Preview Demand (${d.demand_number})`,
+                            `/demands/${d.demand_id}/pdf`,
+                            `Demand-${d.demand_number}.pdf`
+                          );
+                        }
+                      }}
                     >
                       <FileText size={12} /> Preview
                     </Button>
@@ -785,6 +853,19 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
                     <Button variant="secondary" onClick={() => setEmailDemand(d)} title="Send Demand Receipt, Site Survey & Invoice to Customer">
                       <Mail size={12} /> Send to Customer
                     </Button>
+                    {d.invoice_id && paid > 0 && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => openLivePreview(
+                          `Payment Receipt (${d.invoice_number})`,
+                          `/invoices/${d.invoice_id}/pdf?receipt=1`,
+                          `Payment-Receipt-${d.invoice_number}.pdf`
+                        )}
+                        title="Preview / Download Payment Receipt PDF"
+                      >
+                        <Download size={12} /> Receipt PDF
+                      </Button>
+                    )}
                     {d.invoice_id && unpaid > 0.01 && (
                       <>
                         <Button
@@ -1072,6 +1153,14 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
         demand={emailDemand}
         onSuccess={loadAll}
       />
+      {livePreviewInvoiceId && (
+        <InvoiceLivePreviewModal
+          isOpen={Boolean(livePreviewInvoiceId)}
+          onClose={() => setLivePreviewInvoiceId(null)}
+          invoiceId={livePreviewInvoiceId}
+          templateId={selectedInvTplId ? Number(selectedInvTplId) : undefined}
+        />
+      )}
     </div>
   );
 };

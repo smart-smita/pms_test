@@ -94,12 +94,16 @@ export class CustomerBillingController {
       const company: Record<string, string> = {};
       for (const r of rows) { company[r.setting_key] = r.setting_value; }
 
-      // Attach resolved country receipt template if available
+      // Attach requested or resolved country receipt template if available
       try {
         const { InvoiceTemplateRepository } = await import('../repositories/invoiceTemplate.repository');
         const tmplRepo = new InvoiceTemplateRepository();
-        const countryId = (receipt as any).customer_country_id || 1;
-        const tmpl = await tmplRepo.resolveTemplate(countryId, 'all', 'receipt');
+        const requestedTplId = req.query.template_id ? Number(req.query.template_id) : 0;
+        let tmpl = requestedTplId > 0 ? await tmplRepo.getTemplateById(requestedTplId) : null;
+        if (!tmpl) {
+          const countryId = (receipt as any).customer_country_id || 1;
+          tmpl = await tmplRepo.resolveTemplate(countryId, 'all', 'receipt');
+        }
         if (tmpl) {
           (receipt as any).template = tmpl;
         }
@@ -381,9 +385,9 @@ export class CustomerBillingController {
           `INSERT INTO invoices (
             invoice_number, customer_id, project_id, project_customer_id, allocation_id,
             currency_id, tax_id, invoice_date, due_date,
-            subtotal_amount, taxable_amount, tax_amount, total_amount, paid_amount, outstanding_amount,
-            status, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 'sent', ?)`,
+            subtotal_amount, gross_amount, taxable_amount, tax_amount, total_amount,
+            status, extra_reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?)`,
           [
             invNum,
             item.customer_id,
@@ -396,8 +400,8 @@ export class CustomerBillingController {
             dueDateVal,
             custAmount,
             custAmount,
+            custAmount,
             taxAmt,
-            totalAmt,
             totalAmt,
             description ? `${scope_title ? scope_title + ': ' : ''}${description}` : `Completed work demand for ${item.unit_code || 'Unit'}`
           ]

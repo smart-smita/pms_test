@@ -4,7 +4,8 @@ import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { apiRequest, apiService } from '../services/api';
-import { DollarSign, Calendar, Users, FolderKanban, CheckSquare, Filter, RotateCcw, FileText, CheckCircle, Clock, XCircle } from 'lucide-react';
+import { DollarSign, Calendar, Users, FolderKanban, CheckSquare, Filter, RotateCcw, FileText, CheckCircle, Clock, XCircle, Plus } from 'lucide-react';
+import { Modal } from '../components/common/Modal';
 import { useAuth } from '../context/AuthContext';
 import { showSuccess, showError } from '../utils/toast';
 
@@ -17,12 +18,31 @@ export const Payments: React.FC = () => {
   const [projects, setProjects] = useState<any[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
+  const [labours, setLabours] = useState<any[]>([]);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [payForm, setPayForm] = useState({
+    labour_id: '',
+    project_id: '',
+    payment_category: 'direct_labour',
+    bill_number: '',
+    payment_date: new Date().toISOString().slice(0, 10),
+    gross_amount: '',
+    retention_amount: '0',
+    advance_deduction: '0',
+    other_deduction: '0',
+    payment_method: 'Bank Transfer',
+    reference_number: '',
+    remarks: '',
+  });
 
   useEffect(() => {
     apiRequest<any[]>('/projects').then((res) => {
       if (res.success && res.data) {
         setProjects(res.data);
       }
+    });
+    apiRequest<any[]>('/labours').then((res) => {
+      if (res.success && res.data) setLabours(res.data);
     });
   }, []);
 
@@ -290,8 +310,15 @@ export const Payments: React.FC = () => {
             </Button>
           )}
 
-          <div style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            Showing <strong>{data.length}</strong> payment records
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+              Showing <strong>{data.length}</strong> payment records
+            </span>
+            {isAdmin && (
+              <Button variant="primary" onClick={() => setIsCreateOpen(true)}>
+                <Plus size={14} /> Record Labour / Contractor Payment
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -305,6 +332,76 @@ export const Payments: React.FC = () => {
           isLoading={isLoading}
         />
       </div>
+
+      <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} title="Record Labour / Contractor Payment">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const gross = Number(payForm.gross_amount || 0);
+            const net = Math.max(0, gross - Number(payForm.retention_amount || 0) - Number(payForm.advance_deduction || 0) - Number(payForm.other_deduction || 0));
+            const res = await apiRequest('/labour-payments', {
+              method: 'POST',
+              body: JSON.stringify({
+                ...payForm,
+                labour_id: Number(payForm.labour_id),
+                project_id: payForm.project_id ? Number(payForm.project_id) : null,
+                gross_amount: gross,
+                retention_amount: Number(payForm.retention_amount || 0),
+                advance_deduction: Number(payForm.advance_deduction || 0),
+                other_deduction: Number(payForm.other_deduction || 0),
+                total_amount: net,
+              }),
+            });
+            if (res.success) {
+              showSuccess('Payment voucher created');
+              setIsCreateOpen(false);
+              setActiveTab('vouchers');
+              fetchPaymentData('vouchers', selectedProjectId);
+            } else {
+              showError(res.message || 'Failed to create payment voucher');
+            }
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}
+        >
+          <select className="form-select" required value={payForm.labour_id} onChange={(e) => setPayForm({ ...payForm, labour_id: e.target.value })}>
+            <option value="">Select Labourer / Contractor *</option>
+            {labours.map((l) => (
+              <option key={l.labour_id} value={l.labour_id}>{l.labour_name || l.name} ({l.labour_type})</option>
+            ))}
+          </select>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+            <select className="form-select" value={payForm.project_id} onChange={(e) => setPayForm({ ...payForm, project_id: e.target.value })}>
+              <option value="">Select Project (Optional)</option>
+              {projects.map((p) => <option key={p.project_id} value={p.project_id}>{p.project_name}</option>)}
+            </select>
+            <select className="form-select" value={payForm.payment_category} onChange={(e) => setPayForm({ ...payForm, payment_category: e.target.value })}>
+              <option value="direct_labour">Direct Labour</option>
+              <option value="contractor_bill">Contractor Bill</option>
+            </select>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+            <input className="form-input" type="number" step="0.01" placeholder="Gross Amount *" required value={payForm.gross_amount} onChange={(e) => setPayForm({ ...payForm, gross_amount: e.target.value })} />
+            <input className="form-input" type="date" required value={payForm.payment_date} onChange={(e) => setPayForm({ ...payForm, payment_date: e.target.value })} />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
+            <input className="form-input" type="number" step="0.01" placeholder="Retention" value={payForm.retention_amount} onChange={(e) => setPayForm({ ...payForm, retention_amount: e.target.value })} />
+            <input className="form-input" type="number" step="0.01" placeholder="Advance Ded." value={payForm.advance_deduction} onChange={(e) => setPayForm({ ...payForm, advance_deduction: e.target.value })} />
+            <input className="form-input" type="number" step="0.01" placeholder="Other Ded." value={payForm.other_deduction} onChange={(e) => setPayForm({ ...payForm, other_deduction: e.target.value })} />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+            <select className="form-select" value={payForm.payment_method} onChange={(e) => setPayForm({ ...payForm, payment_method: e.target.value })}>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Cash">Cash</option>
+              <option value="Cheque">Cheque</option>
+            </select>
+            <input className="form-input" placeholder="Reference / Bill #" value={payForm.reference_number} onChange={(e) => setPayForm({ ...payForm, reference_number: e.target.value })} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <Button variant="secondary" type="button" onClick={() => setIsCreateOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit">Save Payment Voucher</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

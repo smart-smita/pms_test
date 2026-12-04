@@ -7,9 +7,12 @@ import { Badge } from '../../common/Badge';
 import { LoadingSpinner } from '../../common/LoadingSpinner';
 import { showSuccess, showError } from '../../../utils/toast';
 import { DemandSurveyModal } from '../../demands/DemandSurveyModal';
+import { DemandEmailModal } from '../../demands/DemandEmailModal';
+import { InvoiceLivePreviewModal } from '../../invoices/InvoiceLivePreviewModal';
+import { ReceiptLivePreviewModal } from '../../receipts/ReceiptLivePreviewModal';
 import {
   Building2, Users, FileText, Layers, Receipt, Wallet, BookOpen, History,
-  Plus, Trash2, Download, CheckCircle2, AlertCircle, FileSpreadsheet, Save, Camera
+  Plus, Trash2, Download, CheckCircle2, AlertCircle, FileSpreadsheet, Save, Camera, Mail, Eye
 } from 'lucide-react';
 
 interface CustomerAllocationWorkspaceModalProps {
@@ -71,6 +74,9 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
   const [slabMode, setSlabMode] = useState<'percentage' | 'fixed'>('percentage');
   const [slabsDraft, setSlabsDraft] = useState<SlabDraft[]>([]);
   const [isDemandModalOpen, setIsDemandModalOpen] = useState(false);
+  const [previewInvoiceId, setPreviewInvoiceId] = useState<number | null>(null);
+  const [previewReceiptId, setPreviewReceiptId] = useState<number | null>(null);
+  const [emailDemand, setEmailDemand] = useState<any>(null);
 
   // Receipt creation inline form
   const [receiptForm, setReceiptForm] = useState({
@@ -330,13 +336,10 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
   };
 
   const tabs: { key: SubTab; label: string; icon: any }[] = [
-    { key: 'overview', label: 'Overview & Co-Buyers', icon: Users },
-    { key: 'quotations', label: `Quotations (${quotations.length})`, icon: FileText },
-    { key: 'slabs', label: `Milestones (${slabsDraft.length})`, icon: Layers },
+    { key: 'overview', label: 'Customer Summary', icon: Users },
+    { key: 'slabs', label: `Payment Slabs & Extra (${slabsDraft.length})`, icon: Layers },
     { key: 'demands_invoices', label: `Demands & Invoices (${demands.length + invoices.length})`, icon: Receipt },
-    { key: 'receipts', label: `Receipts (${receipts.length})`, icon: Wallet },
-    { key: 'ledger', label: `Financial Ledger (${ledger.length})`, icon: BookOpen },
-    { key: 'history', label: `History (${history.length})`, icon: History },
+    { key: 'receipts', label: `Payment Receipts (${receipts.length})`, icon: Wallet },
   ];
 
   return (
@@ -856,6 +859,9 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
                                   <Camera size={12} /> Survey PDF
                                 </Button>
                               )}
+                              <Button variant="secondary" onClick={() => setEmailDemand(d)} title="Send Demand / Survey / Invoice to Customer Email">
+                                <Mail size={12} /> Email
+                              </Button>
                               {!d.invoice_id && d.status !== 'cancelled' && (
                                 <Button
                                   variant="primary"
@@ -907,8 +913,19 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
                               <td style={{ padding: '0.45rem', textAlign: 'right', color: bal > 0 ? '#ef4444' : '#10b981' }}>{fmt(bal)}</td>
                               <td style={{ padding: '0.45rem' }}><Badge variant={inv.status === 'paid' ? 'success' : 'warning'}>{inv.status}</Badge></td>
                               <td style={{ padding: '0.45rem', textAlign: 'right', display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                <Button variant="secondary" onClick={() => downloadWithAuth(`/invoices/${inv.invoice_id}/pdf`, { filename: `Invoice-${inv.invoice_number}.pdf`, openInNewTab: true })}>
-                                  <Download size={12} /> PDF
+                                <Button variant="secondary" onClick={() => setPreviewInvoiceId(Number(inv.invoice_id))} title="Preview & Download with Invoice Template">
+                                  <Eye size={12} /> Preview &amp; PDF
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  onClick={async () => {
+                                    const res = await apiRequest(`/invoices/${inv.invoice_id}/send-email`, { method: 'POST', body: JSON.stringify({}) });
+                                    if (res.success) showSuccess(`Invoice ${inv.invoice_number} emailed to customer`);
+                                    else showError(res.message || 'Failed to email invoice');
+                                  }}
+                                  title="Send Invoice PDF to Customer Email"
+                                >
+                                  <Mail size={12} /> Email
                                 </Button>
                                 {bal > 0 && inv.status !== 'cancelled' && (
                                   <Button
@@ -1008,9 +1025,9 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
                         <td style={{ padding: '0.45rem' }}>
                           <Badge variant={r.is_cancelled ? 'danger' : 'success'}>{r.is_cancelled ? 'Cancelled' : (r.clearance_status || 'realised')}</Badge>
                         </td>
-                        <td style={{ padding: '0.45rem', textAlign: 'right' }}>
-                          <Button variant="secondary" onClick={() => downloadWithAuth(`/invoices/receipt-vouchers/${r.receipt_id}/pdf`, { filename: `Receipt-${r.receipt_number}.pdf`, openInNewTab: true })}>
-                            <Download size={12} /> PDF
+                        <td style={{ padding: '0.45rem', textAlign: 'right', display: 'flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
+                          <Button variant="secondary" onClick={() => setPreviewReceiptId(Number(r.receipt_id))} title="Preview & Download Receipt with Selected Template">
+                            <Eye size={12} /> Preview &amp; PDF
                           </Button>
                         </td>
                       </tr>
@@ -1094,6 +1111,34 @@ export const CustomerAllocationWorkspaceModal: React.FC<CustomerAllocationWorksp
             setIsDemandModalOpen(false);
             fetchWorkspace();
             onRefreshParent();
+          }}
+        />
+      )}
+
+      {previewInvoiceId && (
+        <InvoiceLivePreviewModal
+          isOpen={Boolean(previewInvoiceId)}
+          onClose={() => setPreviewInvoiceId(null)}
+          invoiceId={previewInvoiceId}
+        />
+      )}
+
+      {previewReceiptId && (
+        <ReceiptLivePreviewModal
+          isOpen={Boolean(previewReceiptId)}
+          onClose={() => setPreviewReceiptId(null)}
+          receiptId={previewReceiptId}
+        />
+      )}
+
+      {emailDemand && (
+        <DemandEmailModal
+          isOpen={Boolean(emailDemand)}
+          onClose={() => setEmailDemand(null)}
+          demand={emailDemand}
+          onSuccess={() => {
+            setEmailDemand(null);
+            fetchWorkspace();
           }}
         />
       )}

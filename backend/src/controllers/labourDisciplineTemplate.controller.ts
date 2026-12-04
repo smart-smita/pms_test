@@ -401,9 +401,24 @@ export class LabourDisciplineTemplateController {
 
       const [resHeader] = await conn.query<ResultSetHeader>(
         `INSERT INTO labour_discipline_templates (
-           template_code, template_name, project_type_id, description, status, created_by
-         ) VALUES (?, ?, ?, ?, 1, ?)`,
-        [newCode, newName, source.project_type_id, source.description, userId]
+           template_code, template_name, project_type_id, template_mode, country_id, currency_id, tax_id,
+           discount_type, discount_value, payment_terms, terms_conditions, validity_days, format_template_id,
+           description, status, created_by
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        [
+          newCode, newName, source.project_type_id,
+          source.template_mode || 'standard',
+          source.country_id || null,
+          source.currency_id || null,
+          source.tax_id || null,
+          source.discount_type || 'none',
+          source.discount_value || 0,
+          source.payment_terms || null,
+          source.terms_conditions || null,
+          source.validity_days || 30,
+          source.format_template_id || null,
+          source.description, userId,
+        ]
       );
 
       const newTemplateId = resHeader.insertId;
@@ -418,8 +433,10 @@ export class LabourDisciplineTemplateController {
         await conn.query(
           `INSERT INTO labour_discipline_template_items (
              template_id, discipline_id, discipline_name, labour_id, labour_role,
-             labour_type, crew_size, default_hours, unit, default_rate, default_amount, sort_order
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             labour_type, item_category, contract_type, scope_of_work, milestone_terms,
+             estimated_days, estimated_hours, labour_category_id, labour_skill_id, pricing_method,
+             crew_size, default_hours, unit, default_rate, default_amount, sort_order
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             newTemplateId,
             it.discipline_id,
@@ -427,6 +444,15 @@ export class LabourDisciplineTemplateController {
             it.labour_id,
             it.labour_role,
             it.labour_type,
+            it.item_category || 'direct_labour',
+            it.contract_type || 'rate_based',
+            it.scope_of_work || null,
+            it.milestone_terms || null,
+            it.estimated_days || 0,
+            it.estimated_hours || 0,
+            it.labour_category_id || null,
+            it.labour_skill_id || null,
+            it.pricing_method || 'hourly',
             it.crew_size,
             it.default_hours,
             it.unit,
