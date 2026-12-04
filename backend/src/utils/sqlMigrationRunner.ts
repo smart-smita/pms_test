@@ -67,7 +67,8 @@ function normalizeMysqlDdl(sql: string): string {
     .replace(/ADD\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS/gi, 'ADD UNIQUE INDEX')
     .replace(/ADD\s+UNIQUE\s+KEY\s+IF\s+NOT\s+EXISTS/gi, 'ADD UNIQUE KEY')
     .replace(/ADD\s+INDEX\s+IF\s+NOT\s+EXISTS/gi, 'ADD INDEX')
-    .replace(/ADD\s+KEY\s+IF\s+NOT\s+EXISTS/gi, 'ADD KEY');
+    .replace(/ADD\s+KEY\s+IF\s+NOT\s+EXISTS/gi, 'ADD KEY')
+    .replace(/\)\s*PERSISTENT\b/gi, ') STORED');
 }
 
 export async function runSqlMigrations(): Promise<void> {
