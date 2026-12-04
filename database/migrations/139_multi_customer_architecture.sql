@@ -157,6 +157,10 @@ SET @idx = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEM
 SET @sql = IF(@idx = 0, "ALTER TABLE project_customers ADD UNIQUE KEY uq_active_allocation (allocation_id, active_allocation_flag)", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- Ensure InnoDB & clean orphans before adding fk_pc_allocation
+ALTER TABLE project_customers ENGINE=InnoDB;
+UPDATE project_customers pc LEFT JOIN project_allocations pa ON pc.allocation_id = pa.id SET pc.allocation_id = NULL WHERE pc.allocation_id IS NOT NULL AND pa.id IS NULL;
+
 SET @fk = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND CONSTRAINT_NAME = 'fk_pc_allocation');
 SET @sql = IF(@fk = 0, "ALTER TABLE project_customers ADD CONSTRAINT fk_pc_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id) ON DELETE SET NULL", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
@@ -260,7 +264,8 @@ SET @idx = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEM
 SET @sql = IF(@idx = 0, "ALTER TABLE invoices ADD INDEX idx_inv_proj_cust (project_id, project_customer_id, allocation_id)", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
--- Clean up any hypothetically orphaned links before FKs (safe-guard Rule 9)
+-- Ensure InnoDB & clean up any hypothetically orphaned links before FKs (safe-guard Rule 9)
+ALTER TABLE invoices ENGINE=InnoDB;
 UPDATE invoices i LEFT JOIN project_customers pc ON i.project_customer_id = pc.id SET i.project_customer_id = NULL WHERE i.project_customer_id IS NOT NULL AND pc.id IS NULL;
 
 SET @fk = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = @dbname AND TABLE_NAME = 'invoices' AND CONSTRAINT_NAME = 'fk_inv_project_customer');
