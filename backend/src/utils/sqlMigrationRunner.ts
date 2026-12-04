@@ -3,6 +3,73 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { env } from '../config/env';
 
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1] || '';
+
+    if (inLineComment) {
+      current += ch;
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      current += ch;
+      if (ch === '*' && next === '/') {
+        current += next;
+        i++;
+        inBlockComment = false;
+      }
+      continue;
+    }
+
+    if (!inSingle && !inDouble) {
+      if (ch === '-' && next === '-' && (sql[i + 2] === ' ' || sql[i + 2] === '\t' || sql[i + 2] === '\r' || sql[i + 2] === '\n')) {
+        inLineComment = true;
+        current += ch;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        current += ch;
+        continue;
+      }
+    }
+
+    if (ch === "'" && !inDouble && sql[i - 1] !== '\\') {
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle && sql[i - 1] !== '\\') {
+      inDouble = !inDouble;
+    } else if (ch === ';' && !inSingle && !inDouble) {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
+function normalizeMysqlDdl(sql: string): string {
+  return sql
+    .replace(/ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS/gi, 'ADD COLUMN')
+    .replace(/ADD\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS/gi, 'ADD UNIQUE INDEX')
+    .replace(/ADD\s+UNIQUE\s+KEY\s+IF\s+NOT\s+EXISTS/gi, 'ADD UNIQUE KEY')
+    .replace(/ADD\s+INDEX\s+IF\s+NOT\s+EXISTS/gi, 'ADD INDEX')
+    .replace(/ADD\s+KEY\s+IF\s+NOT\s+EXISTS/gi, 'ADD KEY');
+}
+
 export async function runSqlMigrations(): Promise<void> {
   const connection = await mysql.createConnection({
     host: env.DB_HOST,
@@ -14,6 +81,10 @@ export async function runSqlMigrations(): Promise<void> {
   });
 
   try {
+    const [verRows]: any = await connection.query(`SELECT VERSION() AS ver`);
+    const dbVersion = String(verRows?.[0]?.ver || '');
+    const isMariaDb = dbVersion.toLowerCase().includes('mariadb');
+
     // 1. Ensure schema_migrations exists
     await connection.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -81,7 +152,24 @@ export async function runSqlMigrations(): Promise<void> {
 
         await connection.beginTransaction();
         try {
-          await connection.query(upSql);
+          if (isMariaDb) {
+            await connection.query(upSql);
+          } else {
+            // Standard MySQL 5.7/8.0 does not support ADD COLUMN/INDEX IF NOT EXISTS
+            const normalizedSql = normalizeMysqlDdl(upSql);
+            const statements = splitSqlStatements(normalizedSql);
+            for (const stmt of statements) {
+              try {
+                await connection.query(stmt);
+              } catch (stmtErr: any) {
+                // 1060 = ER_DUP_FIELDNAME, 1061 = ER_DUP_KEYNAME
+                if (stmtErr?.errno === 1060 || stmtErr?.errno === 1061) {
+                  continue;
+                }
+                throw stmtErr;
+              }
+            }
+          }
           await connection.query(
             `INSERT INTO schema_migrations (${versionCol}) VALUES (?)`,
             [file]
