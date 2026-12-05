@@ -9,7 +9,7 @@ export class MaterialRepository {
         COALESCE((SELECT SUM(msb.on_hand_qty - msb.reserved_qty) FROM material_store_balances msb WHERE msb.material_id = m.material_id), 0) AS available_stock,
         COALESCE((SELECT SUM(msb.on_hand_qty) FROM material_store_balances msb WHERE msb.material_id = m.material_id), 0) AS on_hand_stock
       FROM materials m 
-      WHERE 1=1`;
+      WHERE COALESCE(m.is_deleted, 0) = 0`;
     const params: any[] = [];
 
     if (filters.category) {
@@ -35,7 +35,7 @@ export class MaterialRepository {
       `SELECT m.*,
          COALESCE((SELECT SUM(msb.on_hand_qty - msb.reserved_qty) FROM material_store_balances msb WHERE msb.material_id = m.material_id), 0) AS available_stock,
          COALESCE((SELECT SUM(msb.on_hand_qty) FROM material_store_balances msb WHERE msb.material_id = m.material_id), 0) AS on_hand_stock
-       FROM materials m WHERE m.material_id = ?`,
+       FROM materials m WHERE m.material_id = ? AND COALESCE(m.is_deleted, 0) = 0`,
       [id]
     );
     return rows[0] || null;
@@ -89,7 +89,28 @@ export class MaterialRepository {
   }
 
   async deleteMaterial(id: number): Promise<boolean> {
-    const [res] = await dbPool.query<ResultSetHeader>(`DELETE FROM materials WHERE material_id = ?`, [id]);
+    const [ledgerRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM stock_ledger WHERE material_id = ?`,
+      [id]
+    );
+    if (Number(ledgerRows[0]?.cnt || 0) > 0) {
+      const err: any = new Error('Cannot delete material with existing stock ledger transactions. Deactivate it instead.');
+      err.statusCode = 409;
+      throw err;
+    }
+    const [poRows] = await dbPool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM purchase_order_items WHERE material_id = ?`,
+      [id]
+    );
+    if (Number(poRows[0]?.cnt || 0) > 0) {
+      const err: any = new Error('Cannot delete material referenced by purchase orders. Deactivate it instead.');
+      err.statusCode = 409;
+      throw err;
+    }
+    const [res] = await dbPool.query<ResultSetHeader>(
+      `UPDATE materials SET is_deleted = 1, deleted_at = NOW(), status = 'inactive' WHERE material_id = ?`,
+      [id]
+    );
     return res.affectedRows > 0;
   }
 

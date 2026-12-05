@@ -113,6 +113,9 @@ export interface TemplateDisciplineItem {
   labour_id?: number | null;
   labour_type?: string;
   payment_basis?: LabourPaymentBasis;
+  material_id?: number | null;
+  purchase_rate?: number;
+  tax_percentage?: number;
   item_name: string;
   description: string;
   quantity: number;
@@ -121,6 +124,35 @@ export interface TemplateDisciplineItem {
   amount: number;
   is_included?: boolean;
 }
+
+const DEFAULT_MATERIAL_ITEMS: TemplateDisciplineItem[] = [
+  {
+    id: 'mat_1',
+    discipline_name: 'Civil Construction Materials',
+    item_name: 'OPC 53 Grade Cement (50 Kg Bags)',
+    description: 'Standard civil construction cement supply & site delivery',
+    quantity: 200,
+    unit: 'Bags',
+    purchase_rate: 360,
+    rate: 420,
+    tax_percentage: 18,
+    amount: 84000,
+    is_included: true,
+  },
+  {
+    id: 'mat_2',
+    discipline_name: 'Electrical Materials',
+    item_name: 'FR Copper Armoured Cable 4C x 16 Sqmm',
+    description: 'IS-certified fire-retardant electrical supply cable',
+    quantity: 300,
+    unit: 'Mtr',
+    purchase_rate: 280,
+    rate: 340,
+    tax_percentage: 18,
+    amount: 102000,
+    is_included: true,
+  },
+];
 
 const DEFAULT_LABOUR_ITEMS: TemplateDisciplineItem[] = [
   {
@@ -415,15 +447,17 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
     }
   };
 
-  // Discipline / Labour Master Integration State
+  // Discipline / Labour / Materials Master Integration State
   const isLabourMode = moduleContext === 'labour';
+  const isMaterialsMode = moduleContext === 'materials';
   const [disciplineMasterList, setDisciplineMasterList] = useState<DisciplineMasterItem[]>(DEFAULT_DISCIPLINE_MASTER_FALLBACK);
   const [labourMasterList, setLabourMasterList] = useState<any[]>([]);
+  const [materialMasterList, setMaterialMasterList] = useState<any[]>([]);
   const [selectedMasterId, setSelectedMasterId] = useState<string>('');
 
-  // Dynamic Discipline / Labour Table Rows (Fully Editable by User & Dynamic from Master)
+  // Dynamic Discipline / Labour / Material Table Rows (Fully Editable by User & Dynamic from Master)
   const [disciplineItems, setDisciplineItems] = useState<TemplateDisciplineItem[]>(
-    isLabourMode ? DEFAULT_LABOUR_ITEMS : DEFAULT_DISCIPLINE_ITEMS
+    isLabourMode ? DEFAULT_LABOUR_ITEMS : isMaterialsMode ? DEFAULT_MATERIAL_ITEMS : DEFAULT_DISCIPLINE_ITEMS
   );
 
   // Real-time Dynamic Calculations from Discipline Items Table
@@ -464,6 +498,35 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
 
   const handleAddFromMaster = (masterIdToUse?: string) => {
     const idToFind = masterIdToUse || selectedMasterId;
+    if (isMaterialsMode) {
+      if (!idToFind) {
+        showWarning('Please select a material from the Material Master dropdown');
+        return;
+      }
+      const mat = materialMasterList.find((m) => String(m.material_id) === String(idToFind));
+      if (!mat) return;
+      const qty = 10;
+      const pRate = Math.max(0, Number(mat.purchase_rate || mat.rate || 0));
+      const bRate = Math.max(0, Number(mat.billing_rate || mat.rate || pRate || 0));
+      const newItem: TemplateDisciplineItem = {
+        id: `mat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        material_id: mat.material_id,
+        discipline_name: mat.category || 'General Materials',
+        item_name: mat.material_name,
+        description: mat.description || mat.brand_spec || `${mat.material_name} (${mat.material_code || ''})`,
+        quantity: qty,
+        unit: mat.unit || 'NOS',
+        purchase_rate: pRate,
+        rate: bRate,
+        tax_percentage: Number(mat.tax_percentage ?? 18),
+        amount: qty * bRate,
+        is_included: true,
+      };
+      setDisciplineItems((prev) => [...prev, newItem]);
+      setSelectedMasterId('');
+      showSuccess(`Added "${mat.material_name}" to materials template`);
+      return;
+    }
     if (isLabourMode) {
       if (!idToFind) {
         showWarning('Please select a labour or contractor from the Labour Master dropdown');
@@ -607,8 +670,16 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen) return;
 
-    // Fetch active Discipline Master records or Labour Master records dynamically from database
-    if (isLabourMode) {
+    // Fetch active Discipline, Labour, or Material Master records dynamically from database
+    if (isMaterialsMode) {
+      apiRequest<any>('/materials/master')
+        .then((res) => {
+          if (res.success && Array.isArray(res.data)) {
+            setMaterialMasterList(res.data.filter((m: any) => m.status !== 'inactive'));
+          }
+        })
+        .catch(() => {});
+    } else if (isLabourMode) {
       apiRequest<any>('/labours')
         .then((res) => {
           if (res.success && Array.isArray(res.data)) {
@@ -687,12 +758,14 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
               if (ps.bankInfo) setBankInfo(ps.bankInfo);
               if (ps.branding) setBranding((prev) => ({ ...prev, ...ps.branding }));
               if (ps.meta) setMeta((prev) => ({ ...prev, ...ps.meta }));
-              if (isLabourMode && ps.labourItems && Array.isArray(ps.labourItems) && ps.labourItems.length > 0) {
+              if (isMaterialsMode && ps.materialItems && Array.isArray(ps.materialItems) && ps.materialItems.length > 0) {
+                setDisciplineItems(ps.materialItems);
+              } else if (isLabourMode && ps.labourItems && Array.isArray(ps.labourItems) && ps.labourItems.length > 0) {
                 setDisciplineItems(ps.labourItems);
               } else if (ps.disciplineItems && Array.isArray(ps.disciplineItems) && ps.disciplineItems.length > 0) {
                 setDisciplineItems(ps.disciplineItems);
               } else {
-                setDisciplineItems(isLabourMode ? DEFAULT_LABOUR_ITEMS : DEFAULT_DISCIPLINE_ITEMS);
+                setDisciplineItems(isLabourMode ? DEFAULT_LABOUR_ITEMS : isMaterialsMode ? DEFAULT_MATERIAL_ITEMS : DEFAULT_DISCIPLINE_ITEMS);
               }
             } else if (d.layout_type) {
               if (d.layout_type === 'modern' || d.layout_type === 'modern_geometric') {
@@ -1077,7 +1150,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
         project_type_id: projectTypeId !== '' ? Number(projectTypeId) : null,
         description: description.trim() || null,
         layout_type: designPreset,
-        costing_mode: isLabourMode ? 'labour_only' : 'turnkey',
+        costing_mode: isLabourMode ? 'labour_only' : isMaterialsMode ? 'materials_only' : 'turnkey',
         print_layout_type: printLayoutType,
         show_header: printLayoutType === 'without_header_footer' ? 0 : 1,
         show_footer: printLayoutType === 'without_header_footer' ? 0 : 1,
@@ -1103,6 +1176,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
           bankInfo,
           disciplineItems,
           ...(isLabourMode ? { labourItems: disciplineItems } : {}),
+          ...(isMaterialsMode ? { materialItems: disciplineItems } : {}),
           print_layout_type: printLayoutType,
           header_space_mm: Number(headerSpaceMm || 45),
           footer_space_mm: Number(footerSpaceMm || 30),
@@ -2971,7 +3045,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
               { id: 'letterhead', label: 'Print Layout', icon: Layout },
               { id: 'branding', label: 'Company', icon: Building2 },
               { id: 'meta', label: 'Quote Meta', icon: Calendar },
-              { id: 'items', label: isLabourMode ? 'Labour' : 'Discipline', icon: Layers },
+              { id: 'items', label: isLabourMode ? 'Labour' : isMaterialsMode ? 'Materials' : 'Discipline', icon: Layers },
               { id: 'format', label: 'Layout & Move', icon: Sliders },
               { id: 'slabs', label: 'Slabs & Terms', icon: DollarSign },
             ].map((tab) => {
@@ -3545,12 +3619,14 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                 <div>
                   <div style={{ fontSize: '0.78rem', fontWeight: 800, color: accentColor, textTransform: 'uppercase' }}>
-                    {isLabourMode ? 'Labour & Contractor Scope Breakdown' : 'Turnkey Disciplines & Scope Breakdown'}
+                    {isLabourMode ? 'Labour & Contractor Scope Breakdown' : isMaterialsMode ? 'Materials Supply & Costing Breakdown' : 'Turnkey Disciplines & Scope Breakdown'}
                   </div>
                   <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
                     {isLabourMode
                       ? 'Integrated directly with Labour & Contractor Master. Configure hourly, daily, contractor, or project-basis costing.'
-                      : 'Integrated directly with Discipline Master. Edit scope, quantities, rates, and turnkey specifications.'}
+                      : isMaterialsMode
+                        ? 'Integrated directly with Material Master. Configure material quantities, units, purchase/billing rates, and tax.'
+                        : 'Integrated directly with Discipline Master. Edit scope, quantities, rates, and turnkey specifications.'}
                   </div>
                 </div>
 
@@ -3568,10 +3644,10 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 800, color: accentColor, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                      <Layers size={13} /> {isLabourMode ? 'Add from Labour / Contractor Master' : 'Add from Discipline Master'}
+                      <Layers size={13} /> {isLabourMode ? 'Add from Labour / Contractor Master' : isMaterialsMode ? 'Add from Material Master' : 'Add from Discipline Master'}
                     </span>
                     <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
-                      {isLabourMode ? `${labourMasterList.length} Labours Available` : `${disciplineMasterList.length} Masters Available`}
+                      {isLabourMode ? `${labourMasterList.length} Labours Available` : isMaterialsMode ? `${materialMasterList.length} Materials Available` : `${disciplineMasterList.length} Masters Available`}
                     </span>
                   </div>
 
@@ -3591,7 +3667,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                       }}
                     >
                       <option value="">
-                        {isLabourMode ? '-- Choose Labour / Contractor from Master --' : '-- Choose Discipline from Master --'}
+                        {isLabourMode ? '-- Choose Labour / Contractor from Master --' : isMaterialsMode ? '-- Choose Material from Master --' : '-- Choose Discipline from Master --'}
                       </option>
                       {isLabourMode
                         ? labourMasterList.map((l) => (
@@ -3599,11 +3675,17 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                               {l.name} ({l.labour_type === 'contractor' ? 'Contractor' : 'Direct'} • {l.payment_type || 'Hourly'})
                             </option>
                           ))
-                        : disciplineMasterList.map((m) => (
-                            <option key={m.discipline_id} value={String(m.discipline_id)}>
-                              {m.discipline_code ? `[${m.discipline_code}] ` : ''}{m.discipline_name}
-                            </option>
-                          ))}
+                        : isMaterialsMode
+                          ? materialMasterList.map((m) => (
+                              <option key={m.material_id} value={String(m.material_id)}>
+                                {m.material_code ? `[${m.material_code}] ` : ''}{m.material_name} ({m.unit || 'NOS'})
+                              </option>
+                            ))
+                          : disciplineMasterList.map((m) => (
+                              <option key={m.discipline_id} value={String(m.discipline_id)}>
+                                {m.discipline_code ? `[${m.discipline_code}] ` : ''}{m.discipline_name}
+                              </option>
+                            ))}
                     </select>
 
                     <button
@@ -3631,7 +3713,7 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                   {/* Quick-add chips */}
                   <div>
                     <div style={{ fontSize: '0.62rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
-                      {isLabourMode ? 'Quick Add Labours / Contractors:' : 'Quick Add Disciplines:'}
+                      {isLabourMode ? 'Quick Add Labours / Contractors:' : isMaterialsMode ? 'Quick Add Materials:' : 'Quick Add Disciplines:'}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
                       {isLabourMode
@@ -3659,7 +3741,32 @@ export const QuotationTemplateBuilderModal: React.FC<Props> = ({
                               <span>{l.name}</span>
                             </button>
                           ))
-                        : disciplineMasterList.slice(0, 8).map((m) => (
+                        : isMaterialsMode
+                          ? materialMasterList.slice(0, 8).map((m) => (
+                              <button
+                                key={m.material_id}
+                                type="button"
+                                onClick={() => handleAddFromMaster(String(m.material_id))}
+                                title={`Click to add ${m.material_name}`}
+                                style={{
+                                  padding: '0.15rem 0.45rem',
+                                  borderRadius: '999px',
+                                  background: 'var(--bg-card)',
+                                  border: '1px solid var(--border-color)',
+                                  color: 'var(--text-primary)',
+                                  fontSize: '0.64rem',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '0.2rem',
+                                }}
+                              >
+                                <Plus size={10} color={accentColor} />
+                                <span>{m.material_name}</span>
+                              </button>
+                            ))
+                          : disciplineMasterList.slice(0, 8).map((m) => (
                             <button
                               key={m.discipline_id}
                               type="button"

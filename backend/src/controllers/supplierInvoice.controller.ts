@@ -184,4 +184,26 @@ export class SupplierInvoiceController {
       return sendError(res, err.message, [], 500);
     }
   };
+
+  getPayments = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const data = await this.svc.getPayments(id);
+      return sendSuccess(res, 'Supplier invoice payments retrieved', data);
+    } catch (err: any) {
+      return sendError(res, err.message, [], 500);
+    }
+  };
+
+  recordPayment = async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const userId = (req as any).user?.employee_id || 1;
+      const ip = req.ip || '127.0.0.1';
+      const result = await this.svc.recordPayment(id, req.body || {}, userId, ip);
+      return sendSuccess(res, 'Supplier payment recorded successfully', result, 201);
+    } catch (err: any) {
+      return sendError(res, err.message, [], err.statusCode || 400);
+    }
+  };
 }

@@ -400,7 +400,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     const fetchData = async () => {
       setIsLoading(true);
       try {
-        const shouldFetchFormatTemplates = quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || (moduleFilter !== 'materials');
+        const shouldFetchFormatTemplates = quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || quotationType === 'materials';
 
         const [
           custRes,
@@ -427,7 +427,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           apiRequest<any[]>('/materials/master'),
           apiRequest<any[]>('/equipment'),
           shouldFetchFormatTemplates
-            ? apiRequest<any[]>(`/quotation-format-templates?module_context=${quotationType === 'labour' ? 'labour' : 'discipline'}`)
+            ? apiRequest<any[]>(`/quotation-format-templates?module_context=${quotationType === 'labour' ? 'labour' : quotationType === 'materials' ? 'materials' : 'discipline'}`)
             : Promise.resolve({ success: true, data: [] } as any),
           apiRequest<any[]>('/labour-discipline-templates'),
         ]);
@@ -770,7 +770,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     const netSubtotal = quotationType === 'labour'
       ? (labourSubtotal + contractorSubtotal)
       : quotationType === 'materials'
-        ? materialSubtotal
+        ? (materialSubtotal + equipmentSubtotal)
         : quotationType === 'discipline'
           ? disciplineSubtotal
           : (labourSubtotal + contractorSubtotal + materialSubtotal + equipmentSubtotal + otherExpensesSubtotal + disciplineSubtotal);
@@ -1150,7 +1150,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
     }
     const rawTplItems = quotationType === 'labour'
       ? (ps?.labourItems || ps?.disciplineItems || ps?.discipline_items)
-      : (ps?.disciplineItems || ps?.discipline_items);
+      : quotationType === 'materials'
+        ? (ps?.materialItems || ps?.disciplineItems || ps?.discipline_items)
+        : (ps?.disciplineItems || ps?.discipline_items);
 
     if (Array.isArray(rawTplItems) && rawTplItems.length > 0) {
       const hasRealWork = wbsItems.some(
@@ -1158,11 +1160,46 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           (it.item_name && it.item_name.trim().length > 0) ||
           Number(it.rate || 0) > 0 ||
           Number(it.amount || 0) > 0 ||
-          (it.labours && it.labours.length > 0)
+          (it.labours && it.labours.length > 0) ||
+          (it.materials && it.materials.length > 0)
       );
       if (!hasRealWork || force) {
         const includedItems = rawTplItems.filter((di: any) => di.is_included !== false);
-        if (quotationType === 'labour') {
+        if (quotationType === 'materials') {
+          const importedMatWbs: QuotationWbsItem[] = includedItems.map((di: any, idx: number) => {
+            const qty = Math.max(0, Number(di.quantity || 1));
+            const rate = Math.max(0, Number(di.rate || 0));
+            const amt = Number(di.amount || qty * rate || 0);
+            return {
+              id: `mat_tpl_${Date.now()}_${idx}`,
+              discipline_name: di.discipline_name || 'Materials Supply',
+              item_name: di.item_name || 'Material Package',
+              description: di.description || '',
+              unit: di.unit || 'NOS',
+              quantity: 1,
+              rate: amt,
+              amount: amt,
+              start_date: formData.quotation_date || todayStr,
+              end_date: '',
+              labours: [],
+              materials: [
+                {
+                  id: `m_tpl_${Date.now()}_${idx}`,
+                  material_id: di.material_id || null,
+                  material_name: di.item_name || di.discipline_name || 'Material Item',
+                  quantity: qty,
+                  unit: di.unit || 'NOS',
+                  rate: rate,
+                  amount: amt,
+                },
+              ],
+              contractors: [],
+              equipment: [],
+              other_expenses: [],
+            };
+          });
+          setWbsItems(importedMatWbs);
+        } else if (quotationType === 'labour') {
           const importedLabourWbs: QuotationWbsItem[] = includedItems.map((di: any, idx: number) => {
             const qtyOrHours = Math.max(0, Number(di.quantity || 1));
             const rate = Math.max(0, Number(di.rate || 0));
@@ -1304,7 +1341,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
   // Determine if Payment Slabs are visible in the selected template
   const isPaymentSlabsSectionVisible = useMemo(() => {
-    if (quotationType !== 'discipline' && quotationType !== 'combined' && quotationType !== 'labour') return false;
+    if (quotationType !== 'discipline' && quotationType !== 'combined' && quotationType !== 'labour' && quotationType !== 'materials') return false;
     if (!formatTemplateId) return true;
     if (!selectedFormatTemplate) return true;
     if (selectedFormatTemplate.show_payment_slabs === 0 || selectedFormatTemplate.show_payment_slabs === false) {
@@ -1325,8 +1362,8 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
 
   // When customer changes, load mapped quotation format template (Discipline only)
   useEffect(() => {
-    if (formData.customer_id && (quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour')) {
-      const formatModuleContext = quotationType === 'labour' ? 'labour' : 'discipline';
+    if (formData.customer_id && (quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || quotationType === 'materials')) {
+      const formatModuleContext = quotationType === 'labour' ? 'labour' : quotationType === 'materials' ? 'materials' : 'discipline';
       apiRequest<any>(`/quotation-format-templates/customer/${formData.customer_id}?module_context=${formatModuleContext}`)
         .then((res) => {
           if (res.success && res.data && res.data.length > 0) {
@@ -2239,7 +2276,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         });
       });
 
-      if ((quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour') && paymentSlabs.length > 0) {
+      if ((quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || quotationType === 'materials') && paymentSlabs.length > 0) {
         const hasPctSlabs = paymentSlabs.some(s => s.type === 'percentage');
         const totalPct = paymentSlabs.reduce((sum, s) => sum + (s.type === 'percentage' ? Number(s.percentage || 0) : 0), 0);
         if (hasPctSlabs && (totalPct > 100.05 || Math.abs(totalPct - 100) > 0.05)) {
@@ -2258,9 +2295,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
         new_project_name: projectMode === 'new' ? formData.new_project_name.trim() : null,
         project_type_id: Number(formData.project_type_id),
         quotation_type: quotationType,
-        format_template_id: quotationType === 'materials' ? null : (formatTemplateId ? Number(formatTemplateId) : null),
+        format_template_id: formatTemplateId ? Number(formatTemplateId) : null,
         discipline_item_template_id: null,
-        payment_slabs: (quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour')
+        payment_slabs: (quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || quotationType === 'materials')
           ? paymentSlabs.map((s, idx) => {
             const pct = s.type === 'percentage' ? Number(s.percentage || 0) : null;
             const calcAmt = pct != null
@@ -2460,7 +2497,7 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           {[
             { step: 1, label: '1. Client & Project', icon: Building2 },
             { step: 2, label: `2. Scope & BOQ (${wbsItems.length})`, icon: Layers },
-            ...((quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined') ? [{ step: 3, label: `3. Milestones (${paymentSlabs.length})`, icon: Calendar }] : []),
+            ...((quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined' || quotationType === 'materials') ? [{ step: 3, label: `3. Milestones (${paymentSlabs.length})`, icon: Calendar }] : []),
             { step: 4, label: '4. Terms & Review', icon: FileCheck },
           ].map(({ step, label, icon: Icon }) => {
             const isActive = activeStep === step;
@@ -2620,11 +2657,17 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   </div>
 
                   {/* Unified Discipline Quotation Template (Design & Commercial Layout) */}
-                  {(quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour') && (
+                  {(quotationType === 'discipline' || quotationType === 'combined' || quotationType === 'labour' || quotationType === 'materials') && (
                     <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed var(--border-color)' }}>
                       <div>
                         <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span>{quotationType === 'labour' ? 'Labour Quotation Format Template (Layout & Letterhead Spacing)' : 'Discipline Quotation Template (Layout, Milestones & Terms)'}</span>
+                          <span>
+                            {quotationType === 'labour'
+                              ? 'Labour Quotation Format Template (Layout & Letterhead Spacing)'
+                              : quotationType === 'materials'
+                                ? 'Materials Quotation Format Template (Items, Rates, Slabs & Terms)'
+                                : 'Discipline Quotation Template (Layout, Milestones & Terms)'}
+                          </span>
                           {formatTemplateId && (
                             <span style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: 500 }}>
                               ✓ Template Active
@@ -4742,10 +4785,10 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
                   <Button
                     variant="primary"
                     type="button"
-                    onClick={() => setActiveStep((quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined') ? 3 : 4)}
+                    onClick={() => setActiveStep((quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined' || quotationType === 'materials') ? 3 : 4)}
                     style={{ fontWeight: 700 }}
                   >
-                    {(quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined') ? 'Next: Payment Milestones Schedule →' : 'Next: Terms & Conditions →'}
+                    {(quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined' || quotationType === 'materials') ? 'Next: Payment Milestones Schedule →' : 'Next: Terms & Conditions →'}
                   </Button>
                 </div>
               )}
@@ -4753,9 +4796,9 @@ export const QuotationForm: React.FC<QuotationFormProps> = ({ quotationId, onBac
           )}
 
           {/* ═══════════════════════════════════════════════════════════════ */}
-          {/* STEP 3: PAYMENT MILESTONES SCHEDULE (Discipline / Labour)      */}
+          {/* STEP 3: PAYMENT MILESTONES SCHEDULE (Discipline / Labour / Materials) */}
           {/* ═══════════════════════════════════════════════════════════════ */}
-          {(quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined') && (showAllSteps || activeStep === 3) && (
+          {(quotationType === 'discipline' || quotationType === 'labour' || quotationType === 'combined' || quotationType === 'materials') && (showAllSteps || activeStep === 3) && (
             <>
               {isPaymentSlabsSectionVisible && (
                 <div className="glass-card" style={{ padding: '1.25rem' }}>

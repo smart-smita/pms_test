@@ -157,7 +157,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
               return false;
             }
           } else if (moduleFilter === 'materials') {
-            if (['timesheets', 'attendance', 'labour-work', 'demands', 'site-surveys', 'allotments'].includes(tab.id)) {
+            if (['timesheets', 'attendance', 'labour-work', 'demands'].includes(tab.id)) {
               return false;
             }
           }

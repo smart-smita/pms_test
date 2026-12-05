@@ -733,8 +733,8 @@ export class ReportRepository {
     } else if (filters?.module_type === 'materials') {
       sql += ` AND (
         p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
-        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
-        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'materials') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'materials')
       )`;
     }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
@@ -803,8 +803,8 @@ export class ReportRepository {
     } else if (filters?.module_type === 'materials') {
       sql += ` AND (
         p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
-        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
-        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'materials') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'materials')
       )`;
     }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
@@ -903,7 +903,8 @@ export class ReportRepository {
         ), 0) AS actual_employee_cost,
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_contractor_cost,
         COALESCE(
-          (SELECT SUM(qty_out * rate) FROM stock_ledger WHERE project_id = p.project_id AND txn_type IN ('issue', 'consumption')),
+          (SELECT NULLIF(SUM(CASE WHEN txn_type IN ('consumption', 'damage') THEN qty_out * rate ELSE 0 END), 0) FROM stock_ledger WHERE project_id = p.project_id),
+          (SELECT GREATEST(0, COALESCE(SUM(CASE WHEN txn_type = 'issue' THEN qty_out * rate WHEN txn_type = 'return' THEN -qty_in * rate ELSE 0 END), 0)) FROM stock_ledger WHERE project_id = p.project_id),
           (SELECT SUM(amount) FROM task_used_materials WHERE project_id = p.project_id),
           0
         ) AS actual_material_cost,
@@ -930,8 +931,8 @@ export class ReportRepository {
     } else if (filters?.module_type === 'materials') {
       sql += ` AND (
         p.project_id IN (SELECT project_id FROM project_modules WHERE module_type = 'materials') OR
-        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'material') OR
-        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'material')
+        p.source_quotation_id IN (SELECT quotation_id FROM quotations WHERE quotation_type = 'materials') OR
+        p.project_id IN (SELECT DISTINCT project_id FROM quotations WHERE quotation_type = 'materials')
       )`;
     }
     if (filters?.project_id) { sql += ` AND p.project_id = ?`; params.push(filters.project_id); }
@@ -967,12 +968,13 @@ export class ReportRepository {
       const revenue = sellingAmount;
       
       const isLabourFilter = filters?.module_type === 'labour';
-      const empCost = Number(r.actual_employee_cost || 0);
-      const contractorCost = Number(r.actual_contractor_cost || 0);
+      const isMaterialsFilter = filters?.module_type === 'materials';
+      const empCost = isMaterialsFilter ? 0 : Number(r.actual_employee_cost || 0);
+      const contractorCost = isMaterialsFilter ? 0 : Number(r.actual_contractor_cost || 0);
       const labour = empCost + contractorCost;
       const material = isLabourFilter ? 0 : Number(r.actual_material_cost || 0);
-      const equipment = isLabourFilter ? 0 : Number(r.actual_equipment_cost || 0);
-      const vendor = isLabourFilter ? 0 : Number(r.actual_vendor_cost || 0);
+      const equipment = (isLabourFilter || isMaterialsFilter) ? 0 : Number(r.actual_equipment_cost || 0);
+      const vendor = (isLabourFilter || isMaterialsFilter) ? 0 : Number(r.actual_vendor_cost || 0);
       
       const actualCost = isLabourFilter ? labour : (empCost + contractorCost + material + equipment + vendor);
       const profitLoss = sellingAmount - actualCost;

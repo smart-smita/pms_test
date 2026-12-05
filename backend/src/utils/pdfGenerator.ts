@@ -822,7 +822,6 @@ export const renderQuotationContent = (doc: PDFKit.PDFDocument, quotation: any) 
     doc.moveTo(380, currentY).lineTo(530, currentY).strokeColor('#94a3b8').stroke();
     doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1e293b').text('Authorized Signatory', 380, currentY + 5, { width: 150, align: 'center' });
 
-    doc.end();
     return;
   }
 

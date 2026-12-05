@@ -58,12 +58,16 @@ export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
   const { user } = useAuth();
   const canManage = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || true;
   const { moduleFilter } = useModuleFilter();
-  const { clientModuleConfiguration, isDisciplineEnabled, isLabourEnabled } = useWorkCategory();
+  const { clientModuleConfiguration, isDisciplineEnabled, isLabourEnabled, isMaterialEnabled } = useWorkCategory();
 
   const isLabourWorkspace = clientModuleConfiguration === 'labour_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'labour');
   const isMaterialsWorkspace = clientModuleConfiguration === 'materials_only' || (clientModuleConfiguration === 'all_modules' && moduleFilter === 'materials');
-  const moduleContext: 'discipline' | 'labour' = isLabourWorkspace ? 'labour' : 'discipline';
-  const isDisciplineAllowed = isLabourWorkspace ? isLabourEnabled : (!isMaterialsWorkspace && isDisciplineEnabled);
+  const moduleContext: 'discipline' | 'labour' | 'materials' = isLabourWorkspace ? 'labour' : isMaterialsWorkspace ? 'materials' : 'discipline';
+  const isDisciplineAllowed = isLabourWorkspace
+    ? isLabourEnabled
+    : isMaterialsWorkspace
+      ? isMaterialEnabled
+      : isDisciplineEnabled;
 
   const [templates, setTemplates] = useState<QuotationFormatTemplate[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);

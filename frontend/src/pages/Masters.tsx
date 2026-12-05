@@ -58,7 +58,7 @@ export interface MasterTabDef {
 export const masterTabDefinitions: MasterTabDef[] = [
   { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'allocation_categories', label: 'Allocation Categories', icon: Layers, slug: 'allocation-categories', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline', 'labour'] },
+  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline', 'labour', 'materials'] },
   { key: 'invoice_templates', label: 'Invoice Management', icon: Receipt, slug: 'invoice-management', modules: ['discipline', 'labour', 'materials', 'shared'] },
   { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', modules: ['discipline'] },
   { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', modules: ['discipline', 'shared'] },
@@ -916,7 +916,9 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
           const displayLabel =
             tab.key === 'quotation_format_templates' && isLabourWorkspace
               ? 'Labour Quotation Templates'
-              : tab.label;
+              : tab.key === 'quotation_format_templates' && isMaterialsWorkspace
+                ? 'Materials Quotation Templates'
+                : tab.label;
           return (
             <button
               key={tab.key}

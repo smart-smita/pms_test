@@ -1223,14 +1223,41 @@ export class WorkspaceBillingService {
       : opts.survey_template_id ? JSON.stringify([opts.survey_template_id]) : null;
     const primarySrvTplId = opts.survey_template_id || (Array.isArray(opts.survey_template_ids) && opts.survey_template_ids[0]) || null;
 
+    // Check if project/quotation is Materials module for mandatory template enforcement
+    const [modRows]: any = await dbPool.query(
+      `SELECT (SELECT quotation_type FROM quotations WHERE quotation_id = ? LIMIT 1) AS q_type,
+              (SELECT module_type FROM project_modules WHERE project_id = ? AND module_type = 'materials' LIMIT 1) AS pm_type`,
+      [demand.quotation_id || 0, demand.project_id]
+    );
+    const isMaterialsProj = modRows[0]?.q_type === 'materials' || modRows[0]?.pm_type === 'materials';
+
+    let resolvedInvTpl: any = null;
     if (opts.invoice_template_id) {
-      const [tplRows]: any = await dbPool.query(`SELECT * FROM invoice_templates WHERE template_id = ?`, [opts.invoice_template_id]);
-      if (tplRows.length > 0) {
-        await dbPool.query(
-          `UPDATE invoices SET template_id = ?, template_snapshot = ?, survey_template_id = ?, survey_template_ids = COALESCE(?, survey_template_ids), slab_id = COALESCE(slab_id, ?), is_extra = ?, extra_reason = ? WHERE invoice_id = ?`,
-          [opts.invoice_template_id, JSON.stringify(tplRows[0]), primarySrvTplId, srvIdsJson, demand.slab_id || null, demand.is_extra ? 1 : 0, demand.extra_reason || null, invoiceId]
-        );
+      const [tplRows]: any = await dbPool.query(
+        `SELECT * FROM invoice_templates WHERE template_id = ? AND is_active = 1 LIMIT 1`,
+        [opts.invoice_template_id]
+      );
+      resolvedInvTpl = tplRows[0] || null;
+      if (isMaterialsProj && !resolvedInvTpl) {
+        throw Object.assign(new Error('Selected Invoice Template is missing or inactive. Please select an active Invoice Template.'), { statusCode: 400 });
       }
+    } else if (isMaterialsProj) {
+      const [tplRows]: any = await dbPool.query(
+        `SELECT * FROM invoice_templates
+         WHERE is_active = 1 AND document_type = 'invoice' AND (module_type = 'materials' OR module_type = 'all')
+         ORDER BY (module_type = 'materials') DESC, is_default DESC, template_id ASC LIMIT 1`
+      );
+      resolvedInvTpl = tplRows[0] || null;
+      if (!resolvedInvTpl) {
+        throw Object.assign(new Error('No active Customer Invoice Template found for Materials. Please configure one first.'), { statusCode: 400 });
+      }
+    }
+
+    if (resolvedInvTpl) {
+      await dbPool.query(
+        `UPDATE invoices SET template_id = ?, template_version = ?, template_snapshot = ?, survey_template_id = ?, survey_template_ids = COALESCE(?, survey_template_ids), slab_id = COALESCE(slab_id, ?), is_extra = ?, extra_reason = ? WHERE invoice_id = ?`,
+        [resolvedInvTpl.template_id, resolvedInvTpl.template_version || 1, JSON.stringify(resolvedInvTpl), primarySrvTplId, srvIdsJson, demand.slab_id || null, demand.is_extra ? 1 : 0, demand.extra_reason || null, invoiceId]
+      );
     } else if (primarySrvTplId || srvIdsJson || demand.slab_id || demand.is_extra) {
       await dbPool.query(
         `UPDATE invoices SET survey_template_id = COALESCE(?, survey_template_id), survey_template_ids = COALESCE(?, survey_template_ids), slab_id = COALESCE(slab_id, ?), is_extra = ?, extra_reason = ? WHERE invoice_id = ?`,

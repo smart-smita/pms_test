@@ -5,6 +5,8 @@ import { useModuleFilter } from '../../context/ModuleFilterContext';
 import { useTerminology } from '../../context/TerminologyContext';
 import {
   LayoutDashboard,
+  LayoutTemplate,
+  ClipboardCheck,
   Camera,
   FileText,
   CalendarCheck,
@@ -330,6 +332,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             tabSlug: 'materials',
             label: 'Materials Master',
             icon: Package,
+          },
+          {
+            id: 'masters/quotation-format-templates',
+            tabSlug: 'quotation_format_templates',
+            label: 'Materials Quotation Templates',
+            icon: LayoutTemplate,
+          },
+          {
+            id: 'site-survey-templates',
+            tabSlug: 'site_survey_templates',
+            label: 'Site Survey Templates',
+            icon: ClipboardCheck,
           },
           {
             id: 'masters?tab=equipment',

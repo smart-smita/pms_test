@@ -158,9 +158,9 @@ export class ProcurementRepository {
     for (const item of data.items) {
       await conn.query(
         `INSERT INTO material_indent_items (
-           indent_id, material_id, requested_quantity, approved_quantity, remarks
-         ) VALUES (?, ?, ?, 0.00, ?)`,
-        [indentId, item.material_id, item.requested_quantity, item.remarks || null]
+           indent_id, material_id, required_quantity, requested_quantity, approved_quantity, remarks
+         ) VALUES (?, ?, ?, ?, 0.00, ?)`,
+        [indentId, item.material_id, item.requested_quantity, item.requested_quantity, item.remarks || null]
       );
     }
 

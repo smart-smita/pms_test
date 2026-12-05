@@ -29,12 +29,12 @@ export class QuotationFormatTemplateController {
     return 'invalid';
   }
 
-  private validateModuleContext(req: Request, res: Response): 'discipline' | 'labour' | null {
+  private validateModuleContext(req: Request, res: Response): 'discipline' | 'labour' | 'materials' | null {
     const moduleCtx = this.getModuleContext(req);
-    if (moduleCtx === 'materials' || moduleCtx === 'invalid') {
+    if (moduleCtx === 'invalid') {
       res.status(403).json({
         success: false,
-        message: 'Access denied: Quotation format templates are only available in the Discipline and Labour modules.'
+        message: 'Access denied: Invalid quotation format template module context.'
       });
       return null;
     }
@@ -64,11 +64,13 @@ export class QuotationFormatTemplateController {
     }
 
     const ps = safeParse(body.page_settings);
-    const items = Array.isArray(ps?.labourItems)
-      ? ps.labourItems
-      : Array.isArray(ps?.disciplineItems)
-        ? ps.disciplineItems
-        : [];
+    const items = Array.isArray(ps?.materialItems)
+      ? ps.materialItems
+      : Array.isArray(ps?.labourItems)
+        ? ps.labourItems
+        : Array.isArray(ps?.disciplineItems)
+          ? ps.disciplineItems
+          : [];
     for (const it of items) {
       const qty = Number(it?.quantity ?? 0);
       const rate = Number(it?.rate ?? 0);
@@ -267,7 +269,7 @@ export class QuotationFormatTemplateController {
       const signatures = show_signatures !== undefined ? show_signatures : req.body.show_signature_block;
       const footer = footer_text !== undefined ? footer_text : req.body.footer_note;
 
-      const resolvedCostingMode = costing_mode || (moduleCtx === 'labour' ? 'labour_only' : 'turnkey');
+      const resolvedCostingMode = costing_mode || (moduleCtx === 'labour' ? 'labour_only' : moduleCtx === 'materials' ? 'materials_only' : 'turnkey');
 
       const [resHeader] = await dbPool.query<ResultSetHeader>(
         `INSERT INTO quotation_format_templates (
@@ -335,7 +337,7 @@ export class QuotationFormatTemplateController {
 
       const body = req.body;
       if (body.template_name !== undefined) { fields.push('template_name = ?'); params.push(String(body.template_name).trim()); }
-      if (body.module_context !== undefined && (body.module_context === 'discipline' || body.module_context === 'labour')) {
+      if (body.module_context !== undefined && (body.module_context === 'discipline' || body.module_context === 'labour' || body.module_context === 'materials')) {
         fields.push('module_context = ?');
         params.push(body.module_context);
       }
@@ -409,6 +411,7 @@ export class QuotationFormatTemplateController {
       if (fields.length === 0) {
         return res.json({ success: true, message: 'Nothing to update' });
       }
+      fields.push('template_version = COALESCE(template_version, 1) + 1');
 
       params.push(id);
       await dbPool.query(`UPDATE quotation_format_templates SET ${fields.join(', ')} WHERE id = ?`, params);

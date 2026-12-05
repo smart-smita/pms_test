@@ -59,6 +59,8 @@ router.get('/supplier-invoices/:id/preview', requirePermission('vendor_invoices'
 router.post('/supplier-invoices/:id/send-email', requirePermission('vendor_invoices', 'send_email'), supplierInvoiceCtrl.sendEmail);
 router.post('/supplier-invoices/:id/resend-email', requirePermission('vendor_invoices', 'send_email'), supplierInvoiceCtrl.resendEmail);
 router.get('/supplier-invoices/:id/email-history', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getEmailHistory);
+router.get('/supplier-invoices/:id/payments', requirePermission('vendor_invoices', 'view'), supplierInvoiceCtrl.getPayments);
+router.post('/supplier-invoices/:id/payments', requirePermission('vendor_invoices', 'update'), supplierInvoiceCtrl.recordPayment);
 
 // Legacy routes preserved for backward compatibility
 router.get('/vendor-invoices', requirePermission('vendor_invoices', 'view'), ctrl.getVendorInvoices);

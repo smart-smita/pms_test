@@ -504,4 +504,116 @@ export class SupplierInvoiceService {
   async getEmailHistory(invoiceId: number) {
     return this.repo.getEmailHistory(invoiceId);
   }
+
+  async getPayments(invoiceId: number) {
+    const { dbPool } = await import('../config/db');
+    const [rows]: any = await dbPool.query(
+      `SELECT vp.*, v.vendor_name
+       FROM vendor_payments vp
+       LEFT JOIN vendors v ON vp.vendor_id = v.vendor_id
+       WHERE vp.vendor_invoice_id = ? AND COALESCE(vp.is_cancelled, 0) = 0
+       ORDER BY vp.payment_date DESC, vp.payment_id DESC`,
+      [invoiceId]
+    );
+    return rows;
+  }
+
+  async recordPayment(
+    invoiceId: number,
+    data: { amount: number; payment_date?: string; payment_mode?: string; reference_number?: string; remarks?: string },
+    userId: number,
+    reqIp?: string
+  ) {
+    const { dbPool } = await import('../config/db');
+    const conn = await dbPool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const [invRows]: any = await conn.query(
+        `SELECT vendor_invoice_id, invoice_number, po_id, vendor_id, payable_amount, invoice_amount, paid_amount, payment_status
+         FROM vendor_invoices
+         WHERE vendor_invoice_id = ? AND COALESCE(is_deleted, 0) = 0
+         FOR UPDATE`,
+        [invoiceId]
+      );
+      if (!invRows.length) {
+        throw Object.assign(new Error(`Supplier Invoice #${invoiceId} not found`), { statusCode: 404 });
+      }
+      const inv = invRows[0];
+      if (inv.payment_status === 'cancelled') {
+        throw Object.assign(new Error('Cannot record payment for a cancelled supplier invoice'), { statusCode: 400 });
+      }
+
+      const payable = Number(inv.payable_amount ?? inv.invoice_amount ?? 0);
+      const alreadyPaid = Number(inv.paid_amount ?? 0);
+      const remaining = Math.max(0, Math.round((payable - alreadyPaid) * 100) / 100);
+      const amt = Math.round(Number(data.amount || 0) * 100) / 100;
+
+      if (!amt || amt <= 0) {
+        throw Object.assign(new Error('Payment amount must be greater than zero'), { statusCode: 400 });
+      }
+      if (amt > remaining + 0.01) {
+        throw Object.assign(
+          new Error(`Payment amount (${amt}) exceeds remaining supplier balance (${remaining})`),
+          { statusCode: 400 }
+        );
+      }
+
+      const payDate = data.payment_date || new Date().toISOString().split('T')[0];
+      const mode = data.payment_mode || 'Bank Transfer';
+      const receiptNumber = `SUP-PAY-${new Date().toISOString().slice(0, 7).replace('-', '')}-${Date.now().toString().slice(-4)}`;
+
+      const [ins]: any = await conn.query(
+        `INSERT INTO vendor_payments (
+          vendor_invoice_id, po_id, receipt_number, vendor_id,
+          payment_date, amount, payment_mode, reference_number, remarks, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          invoiceId,
+          inv.po_id || null,
+          receiptNumber,
+          inv.vendor_id || null,
+          payDate,
+          amt,
+          mode,
+          data.reference_number || null,
+          data.remarks || null,
+          userId || null,
+        ]
+      );
+
+      const newPaid = Math.round((alreadyPaid + amt) * 100) / 100;
+      const newStatus = newPaid >= payable - 0.01 ? 'paid' : 'partially_paid';
+
+      await conn.query(
+        `UPDATE vendor_invoices SET paid_amount = ?, payment_status = ? WHERE vendor_invoice_id = ?`,
+        [newPaid, newStatus, invoiceId]
+      );
+
+      await conn.commit();
+
+      await AuditService.log({
+        user_id: userId,
+        action: 'RECORD_SUPPLIER_PAYMENT',
+        module: 'vendor_invoices',
+        record_id: invoiceId,
+        description: `Recorded supplier payment ${receiptNumber} of ${amt} against ${inv.invoice_number} (Status: ${newStatus})`,
+        ip_address: reqIp,
+      });
+
+      return {
+        payment_id: ins.insertId,
+        receipt_number: receiptNumber,
+        vendor_invoice_id: invoiceId,
+        paid_amount: newPaid,
+        balance_amount: Math.max(0, Math.round((payable - newPaid) * 100) / 100),
+        payment_status: newStatus,
+      };
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
 }

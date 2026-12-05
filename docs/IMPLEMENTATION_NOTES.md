@@ -362,3 +362,20 @@ Executed via `backend/src/tests/test_all_17_scenarios.ts`:
   - `QuotationForm.tsx`: Added multi-template support (`+ Append Template`) for Labour quotations and inherited template currency/tax/terms.
   - `QuotationCostingAndPdfPanels.tsx`: Wired `/reports/labour-contractor-pnl` with Customer vs Labour/Contractor reconciliation, worker/contractor costing table, CSV export, and Print/PDF.
   - `Payments.tsx`: Added `Record Labour / Contractor Payment` modal (`POST /labour-payments`) supporting direct labour and contractor bills with retention/advance deductions.
+
+
+## Materials & Procurement Module Completion (2026-12-05)
+- **Migrations**:
+  - `165_materials_procurement_complete.sql`: Added soft deletes on `materials`, `template_version` & `template_snapshot` on `quotation_format_templates`, `site_survey_templates`, `invoice_templates`, `site_surveys`, `invoices`, `customer_receipt_vouchers`, `site_survey_material_items` table, `vendor_payments.po_id`, seeded default Materials Quotation/Survey/Invoice/Receipt templates, and seeded/granted `purchase_orders`, `grn`, `stock`, `material_issue`, and `materials` permissions.
+  - `166_align_material_indents_columns.sql`: Aligned `material_indents` (`indent_number`, `task_id`, `requested_by`, `approved_by`, `approved_at`) and `material_indent_items` (`requested_quantity`, `approved_quantity`) with `ProcurementRepository`.
+- **Backend**:
+  - `QuotationFormatTemplateController`: Enabled `module_context = 'materials'` with `costing_mode = 'materials_only'`, payload validation, and `template_version` increment on update.
+  - `MaterialRepository`: Soft-delete (`is_deleted = 1`) with `409 Conflict` guard when referenced in `stock_ledger` or `purchase_order_items`.
+  - `SupplierInvoiceService` / `SupplierInvoiceController` / `procurement.routes.ts`: Added `GET/POST /procurement/supplier-invoices/:id/payments` using row-locked transactions (`FOR UPDATE`), `vendor_payments` inserts, `'partially_paid'`/`'paid'` status updates, and `audit_logs`.
+  - `SiteSurveyService`, `WorkspaceBillingService`, `ReceiptAllocationService`: Enforced active template existence & saved `template_id`, `template_version`, `template_snapshot` (plus `site_survey_material_items` for Materials surveys).
+  - `ReportRepository`: Fixed `quotation_type = 'materials'` filter and removed `issue` + `consumption` + `vendor_invoices` double-counting in `getProjectProfitLossReport`.
+- **Frontend**:
+  - Enabled **Materials Quotation Templates** and **Site Survey Templates** in `Sidebar.tsx`, `Masters.tsx`, `QuotationFormatTemplates.tsx`, and `QuotationTemplateBuilderModal.tsx` (with `/materials/master` item picker).
+  - Enabled format templates, `materialItems` import, `equipmentSubtotal`, and Step 3 Payment Slabs for `quotationType === 'materials'` in `QuotationForm.tsx`.
+  - Added **Record Supplier Payment** modal & payment history in `SupplierInvoicesTab.tsx`, and enabled `site-surveys` & `allotments` for `moduleFilter === 'materials'` in `WorkspaceTabs.tsx`.
+- **Verification**: `backend/src/tests/test_materials_procurement_e2e.ts` passed all 8 E2E & regression checks; backend & frontend builds verified.

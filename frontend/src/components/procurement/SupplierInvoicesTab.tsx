@@ -64,6 +64,18 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
   const [selectedVendorProfile, setSelectedVendorProfile] = useState<any | null>(null);
   const [availableWbsList, setAvailableWbsList] = useState<any[]>([]);
 
+  // Supplier Payment Modal State
+  const [paymentTarget, setPaymentTarget] = useState<any | null>(null);
+  const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
+  const [isRecordingPayment, setIsRecordingPayment] = useState(false);
+  const [paymentForm, setPaymentForm] = useState({
+    amount: '',
+    payment_date: new Date().toISOString().split('T')[0],
+    payment_mode: 'Bank Transfer',
+    reference_number: '',
+    remarks: '',
+  });
+
   // Invoice Form State
   const [formState, setFormState] = useState<{
     vendor_id: string;
@@ -649,6 +661,61 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
     }
   };
 
+  const handleOpenPaymentModal = async (invoice: any) => {
+    const payable = Number(invoice.payable_amount ?? invoice.total_amount ?? 0);
+    const paid = Number(invoice.paid_amount ?? 0);
+    const bal = Math.max(0, Math.round((payable - paid) * 100) / 100);
+    setPaymentTarget(invoice);
+    setPaymentForm({
+      amount: String(bal.toFixed(2)),
+      payment_date: new Date().toISOString().split('T')[0],
+      payment_mode: 'Bank Transfer',
+      reference_number: '',
+      remarks: '',
+    });
+    try {
+      const res = await apiRequest<any[]>(`/procurement/supplier-invoices/${invoice.vendor_invoice_id}/payments`);
+      if (res.success && Array.isArray(res.data)) setPaymentHistory(res.data);
+      else setPaymentHistory([]);
+    } catch {
+      setPaymentHistory([]);
+    }
+  };
+
+  const handleRecordSupplierPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentTarget) return;
+    const amt = Number(paymentForm.amount || 0);
+    if (!amt || amt <= 0) {
+      showError('Enter a valid payment amount greater than zero');
+      return;
+    }
+    setIsRecordingPayment(true);
+    try {
+      const res = await apiRequest<any>(`/procurement/supplier-invoices/${paymentTarget.vendor_invoice_id}/payments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: amt,
+          payment_date: paymentForm.payment_date,
+          payment_mode: paymentForm.payment_mode,
+          reference_number: paymentForm.reference_number || null,
+          remarks: paymentForm.remarks || null,
+        }),
+      });
+      if (res.success) {
+        showSuccess(`Supplier payment ${res.data?.receipt_number || ''} recorded`);
+        setPaymentTarget(null);
+        fetchInvoices();
+      } else {
+        showError(res.message || 'Failed to record supplier payment');
+      }
+    } catch (err: any) {
+      showError(err.message || 'Failed to record supplier payment');
+    } finally {
+      setIsRecordingPayment(false);
+    }
+  };
+
   // Handle Cancel Invoice
   const handleCancelInvoice = async (invoice: any) => {
     const isConfirmed = await confirm({
@@ -901,6 +968,26 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
               }}
             >
               <Mail size={15} />
+            </button>
+          )}
+          {(r.payment_status === 'unpaid' || r.payment_status === 'partially_paid') && hasPermission('vendor_invoices', 'update') && (
+            <button
+              className="action-btn pay"
+              title="Record Supplier Payment"
+              onClick={() => handleOpenPaymentModal(r)}
+              style={{
+                padding: '0.35rem 0.5rem',
+                color: '#10b981',
+                background: 'rgba(16, 185, 129, 0.15)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <DollarSign size={15} />
             </button>
           )}
           {r.payment_status === 'unpaid' && hasPermission('vendor_invoices', 'cancel') && (
@@ -1901,6 +1988,69 @@ export const SupplierInvoicesTab: React.FC<SupplierInvoicesTabProps> = ({ vendor
               </Button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {paymentTarget && (
+        <Modal
+          isOpen={Boolean(paymentTarget)}
+          onClose={() => setPaymentTarget(null)}
+          title={`Record Supplier Payment — ${paymentTarget.invoice_number}`}
+          size="md"
+        >
+          <form onSubmit={handleRecordSupplierPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem', padding: '0.65rem', background: 'var(--bg-secondary)', borderRadius: '8px', fontSize: '0.8rem' }}>
+              <div><div style={{ color: 'var(--text-muted)' }}>Payable</div><strong>{Number(paymentTarget.payable_amount ?? paymentTarget.total_amount ?? 0).toFixed(2)}</strong></div>
+              <div><div style={{ color: 'var(--text-muted)' }}>Paid</div><strong style={{ color: '#10b981' }}>{Number(paymentTarget.paid_amount || 0).toFixed(2)}</strong></div>
+              <div><div style={{ color: 'var(--text-muted)' }}>Balance</div><strong style={{ color: '#ef4444' }}>{Math.max(0, Number(paymentTarget.payable_amount ?? paymentTarget.total_amount ?? 0) - Number(paymentTarget.paid_amount || 0)).toFixed(2)}</strong></div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+              <div>
+                <label className="form-label">Amount *</label>
+                <input type="number" step="0.01" min="0.01" required className="form-input" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} />
+              </div>
+              <div>
+                <label className="form-label">Payment Date *</label>
+                <input type="date" required className="form-input" value={paymentForm.payment_date} onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+              <div>
+                <label className="form-label">Payment Mode</label>
+                <select className="form-input" value={paymentForm.payment_mode} onChange={(e) => setPaymentForm({ ...paymentForm, payment_mode: e.target.value })}>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cheque">Cheque</option>
+                  <option value="Cash">Cash</option>
+                  <option value="UPI / Online">UPI / Online</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Reference / UTR #</label>
+                <input type="text" className="form-input" value={paymentForm.reference_number} onChange={(e) => setPaymentForm({ ...paymentForm, reference_number: e.target.value })} placeholder="UTR / Chq #" />
+              </div>
+            </div>
+            <div>
+              <label className="form-label">Remarks</label>
+              <input type="text" className="form-input" value={paymentForm.remarks} onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })} placeholder="Payment notes..." />
+            </div>
+            {paymentHistory.length > 0 && (
+              <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.6rem' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, marginBottom: '0.35rem' }}>Recorded Supplier Payments ({paymentHistory.length})</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', maxHeight: '140px', overflowY: 'auto' }}>
+                  {paymentHistory.map((p: any) => (
+                    <div key={p.payment_id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', padding: '0.35rem 0.5rem', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                      <span><strong>{p.receipt_number || `#${p.payment_id}`}</strong> • {String(p.payment_date || '').slice(0, 10)} • {p.payment_mode}</span>
+                      <strong style={{ color: '#10b981' }}>{Number(p.amount || 0).toFixed(2)}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <Button type="button" variant="secondary" onClick={() => setPaymentTarget(null)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={isRecordingPayment}>{isRecordingPayment ? 'Saving...' : 'Record Payment'}</Button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

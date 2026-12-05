@@ -189,22 +189,54 @@ export class ReceiptAllocationService {
         towardsGst = roundDecimal(totalReceived - towardsAv, 2);
       }
 
+      // Resolve & snapshot Receipt Template (mandatory for Materials projects)
+      const [modRows]: any = await conn.query(
+        `SELECT module_type FROM project_modules WHERE project_id = ? AND module_type = 'materials' LIMIT 1`,
+        [data.project_id]
+      );
+      const isMatProj = modRows.length > 0;
+      let receiptTpl: any = null;
+      const reqTplId = (data as any).template_id ? Number((data as any).template_id) : null;
+      if (reqTplId) {
+        const [tRows]: any = await conn.query(
+          `SELECT * FROM invoice_templates WHERE template_id = ? AND is_active = 1 LIMIT 1`,
+          [reqTplId]
+        );
+        receiptTpl = tRows[0] || null;
+        if (isMatProj && !receiptTpl) {
+          throw Object.assign(new Error('Selected Customer Receipt Template is missing or inactive.'), { statusCode: 400 });
+        }
+      } else {
+        const [tRows]: any = await conn.query(
+          `SELECT * FROM invoice_templates
+           WHERE is_active = 1 AND document_type = 'receipt' AND (module_type = 'materials' OR module_type = 'all')
+           ORDER BY (module_type = 'materials') DESC, is_default DESC, template_id ASC LIMIT 1`
+        );
+        receiptTpl = tRows[0] || null;
+        if (isMatProj && !receiptTpl) {
+          throw Object.assign(new Error('No active Customer Receipt Template found for Materials. Please configure one first.'), { statusCode: 400 });
+        }
+      }
+
       // 1. Insert receipt voucher with initial unallocated_amount = totalReceived
       const [recRes] = await conn.query<ResultSetHeader>(
         `INSERT INTO customer_receipt_vouchers (
-          receipt_number, invoice_id, project_id, project_customer_id, allocation_id, customer_id, slab_id,
+          receipt_number, invoice_id, project_id, project_customer_id, allocation_id, template_id, template_version, template_snapshot, customer_id, slab_id,
           currency_id, exchange_rate,
           receipt_date, payment_mode, payment_mode_id, instrument_reference,
           bank_name, amount_towards_av, amount_towards_gst, total_amount_received,
           allocated_amount, unallocated_amount, amount_in_words, clearance_status,
           remarks
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, 'realised', ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, 'realised', ?)`,
         [
           receiptNumber,
           data.invoice_id || null,
           data.project_id,
           projectCustomerId || null,
           allocationId || null,
+          receiptTpl?.template_id || null,
+          receiptTpl?.template_version || null,
+          receiptTpl ? JSON.stringify(receiptTpl) : null,
           customerId || null,
           data.slab_id || null,
           recCurrencyId,
