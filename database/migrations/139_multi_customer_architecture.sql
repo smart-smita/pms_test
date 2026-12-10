@@ -165,7 +165,8 @@ UPDATE project_customers pc LEFT JOIN project_allocations pa ON pc.allocation_id
 SET @fk = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND CONSTRAINT_NAME = 'fk_pc_allocation');
 SET @pa_id_type = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_allocations' AND COLUMN_NAME = 'id' LIMIT 1);
 SET @pc_alloc_type = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND COLUMN_NAME = 'allocation_id' LIMIT 1);
-SET @sql = IF(@fk = 0 AND @pa_id_type = @pc_alloc_type, "ALTER TABLE project_customers ADD CONSTRAINT fk_pc_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id) ON DELETE SET NULL", "SELECT 1");
+SET @pc_alloc_null = (SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND COLUMN_NAME = 'allocation_id' LIMIT 1);
+SET @sql = IF(@fk = 0 AND @pa_id_type = @pc_alloc_type AND @pc_alloc_null = 'YES', "ALTER TABLE project_customers ADD CONSTRAINT fk_pc_allocation FOREIGN KEY (allocation_id) REFERENCES project_allocations(id) ON DELETE SET NULL", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -274,7 +275,8 @@ UPDATE invoices i LEFT JOIN project_customers pc ON i.project_customer_id = pc.i
 SET @fk = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = @dbname AND TABLE_NAME = 'invoices' AND CONSTRAINT_NAME = 'fk_inv_project_customer');
 SET @pc_id_type = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND COLUMN_NAME = 'id' LIMIT 1);
 SET @inv_pc_type = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'invoices' AND COLUMN_NAME = 'project_customer_id' LIMIT 1);
-SET @sql = IF(@fk = 0 AND @pc_id_type = @inv_pc_type, "ALTER TABLE invoices ADD CONSTRAINT fk_inv_project_customer FOREIGN KEY (project_customer_id) REFERENCES project_customers(id) ON DELETE SET NULL", "SELECT 1");
+SET @inv_pc_null = (SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'invoices' AND COLUMN_NAME = 'project_customer_id' LIMIT 1);
+SET @sql = IF(@fk = 0 AND @pc_id_type = @inv_pc_type AND @inv_pc_null = 'YES', "ALTER TABLE invoices ADD CONSTRAINT fk_inv_project_customer FOREIGN KEY (project_customer_id) REFERENCES project_customers(id) ON DELETE SET NULL", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- customer_receipt_vouchers
