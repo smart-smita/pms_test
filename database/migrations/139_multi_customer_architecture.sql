@@ -150,7 +150,7 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- Generated PERSISTENT flag + UNIQUE constraint preventing double-allocation of an active unit/allocation
 SET @col = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND COLUMN_NAME = 'active_allocation_flag');
-SET @sql = IF(@col = 0, "ALTER TABLE project_customers ADD COLUMN active_allocation_flag TINYINT(1) AS (CASE WHEN status IN ('reserved','booked','agreement_pending','active') AND is_deleted = 0 AND allocation_id IS NOT NULL THEN 1 ELSE NULL END) PERSISTENT", "SELECT 1");
+SET @sql = IF(@col = 0, "ALTER TABLE project_customers ADD COLUMN active_allocation_flag TINYINT(1) AS (CASE WHEN status IN ('reserved','booked','agreement_pending','active') AND is_deleted = 0 AND allocation_id IS NOT NULL THEN 1 ELSE NULL END) STORED", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @idx = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'project_customers' AND INDEX_NAME = 'uq_active_allocation');
@@ -315,14 +315,17 @@ SET @sql = IF(@col = 0, "ALTER TABLE financial_transaction_history ADD COLUMN cu
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- billing_master: migrate single-project unique constraint to (project_id, customer_scope_id)
-ALTER TABLE billing_master MODIFY COLUMN customer_id INT(11) DEFAULT NULL;
+SET @bm_cust_null = (SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'billing_master' AND COLUMN_NAME = 'customer_id' LIMIT 1);
+SET @bm_cust_type = (SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'billing_master' AND COLUMN_NAME = 'customer_id' LIMIT 1);
+SET @sql = IF(@bm_cust_null = 'NO' AND @bm_cust_type IS NOT NULL, CONCAT("ALTER TABLE billing_master MODIFY COLUMN customer_id ", @bm_cust_type, " DEFAULT NULL"), "SELECT 1");
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @col = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'billing_master' AND COLUMN_NAME = 'project_customer_id');
 SET @sql = IF(@col = 0, "ALTER TABLE billing_master ADD COLUMN project_customer_id INT(11) DEFAULT NULL AFTER customer_id", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @col = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'billing_master' AND COLUMN_NAME = 'customer_scope_id');
-SET @sql = IF(@col = 0, "ALTER TABLE billing_master ADD COLUMN customer_scope_id INT(11) AS (COALESCE(project_customer_id, 0)) PERSISTENT", "SELECT 1");
+SET @sql = IF(@col = 0, "ALTER TABLE billing_master ADD COLUMN customer_scope_id INT(11) AS (COALESCE(project_customer_id, 0)) STORED", "SELECT 1");
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @idx = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = @dbname AND TABLE_NAME = 'billing_master' AND INDEX_NAME = 'project_id');
