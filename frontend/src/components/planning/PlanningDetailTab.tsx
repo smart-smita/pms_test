@@ -22,7 +22,7 @@ export const PlanningDetailTab: React.FC<PlanningDetailTabProps> = ({ planningDa
         </h3>
 
         {wbsList.length === 0 ? (
-          <p style={{ color: 'var(--text-secondary)' }}>No WBS imported from quotation.</p>
+          <p style={{ color: 'var(--text-secondary)' }}>No disciplines imported from quotation.</p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {wbsList.map((wbs: any) => (
@@ -63,7 +63,7 @@ export const PlanningDetailTab: React.FC<PlanningDetailTabProps> = ({ planningDa
                       </div>
                     ))}
                     {tasksList.filter((t: any) => t.planning_wbs_id === wbs.id).length === 0 && (
-                      <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>No tasks for this WBS.</span>
+                      <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>No tasks for this discipline.</span>
                     )}
                   </div>
                 </div>

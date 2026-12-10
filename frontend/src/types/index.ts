@@ -831,7 +831,14 @@ export interface WbsTemplateDetail {
   wbs_id?: number | null;
   wbs_code?: string;
   wbs_name: string;
+  scope?: string;
   description?: string;
+  unit?: string;
+  quantity?: number;
+  rate?: number;
+  amount?: number;
+  notes?: string;
+  status?: 'active' | 'inactive';
   sort_order: number;
   children?: WbsTemplateDetail[];
 }

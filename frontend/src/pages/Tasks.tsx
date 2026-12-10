@@ -9,6 +9,7 @@ import { FormInput } from '../components/forms/FormInput';
 import { FormSelect } from '../components/forms/FormSelect';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { apiRequest, parseApiErrors, apiService } from '../services/api';
+import { downloadWithAuth } from '../utils/authenticatedDownload';
 import { Task, Project, Employee } from '../types';
 import { showSuccess, showError, showWarning } from '../utils/toast';
 import { useAuth } from '../context/AuthContext';
@@ -27,7 +28,7 @@ const getTodayStr = () => {
   return `${year}-${month}-${day}`;
 };
 
-export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) => void }> = ({ projectId: propProjectId, onNavigate }) => {
+export const Tasks: React.FC<{ projectId?: number; quotationId?: number; onNavigate?: (page: string) => void }> = ({ projectId: propProjectId, quotationId: propQuotationId, onNavigate }) => {
   const { user } = useAuth();
   const isSuperAdmin = user?.role_name === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
   const isAdmin = user?.role_name === 'Admin' || isSuperAdmin;
@@ -47,6 +48,20 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   const [filterProjectId, setFilterProjectId] = useState<number>(propProjectId || 0);
   const [filterWbsId, setFilterWbsId] = useState<number>(0);
   const [filterDisciplines, setFilterDisciplines] = useState<any[]>([]);
+  const [disciplinePlans, setDisciplinePlans] = useState<any[]>([]);
+  const [vendorInvoices, setVendorInvoices] = useState<any[]>([]);
+  const [projectSlabsData, setProjectSlabsData] = useState<any>(null);
+  const [taskSearchQuery, setTaskSearchQuery] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'discipline' | 'table'>('discipline');
+  const [paySlabTarget, setPaySlabTarget] = useState<{ plan: any; slab: any; invoice: any } | null>(null);
+  const [paySlabForm, setPaySlabForm] = useState({
+    payment_date: new Date().toISOString().slice(0, 10),
+    amount: '',
+    payment_mode: 'Bank Transfer',
+    reference_number: '',
+    remarks: '',
+  });
+  const [payingSlab, setPayingSlab] = useState(false);
 
   // Task Create/Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -331,21 +346,169 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     }
   }, [propProjectId]);
 
-  // Cascading Disciplines fetch for top filter
+  const loadProjectSlabsAndPlans = async (projId: number) => {
+    if (!projId) {
+      setDisciplinePlans([]);
+      setProjectSlabsData(null);
+      return;
+    }
+    try {
+      const [plansRes, slabsRes, viRes] = await Promise.all([
+        apiRequest<any[]>(`/project-first/projects/${projId}/plans`).catch(() => ({ success: false, data: [] })),
+        apiRequest<any>(`/projects/${projId}/slabs/status`).catch(() => ({ success: false, data: null })),
+        apiRequest<any[]>(`/project-first/vendor-invoices?project_id=${projId}`).catch(() => ({ success: false, data: [] })),
+      ]);
+      setDisciplinePlans(plansRes?.success && Array.isArray(plansRes.data) ? plansRes.data : []);
+      setProjectSlabsData(slabsRes?.success ? slabsRes.data : null);
+      setVendorInvoices(viRes?.success && Array.isArray(viRes.data) ? viRes.data : []);
+    } catch {
+      setDisciplinePlans([]);
+      setProjectSlabsData(null);
+    }
+  };
+
+  // Cascading Disciplines & Slabs fetch for top filter
   useEffect(() => {
-    if (filterProjectId) {
-      apiService.get<any[]>(`/projects/${filterProjectId}/wbs`).then((res) => {
+    const activeProjId = filterProjectId || propProjectId || 0;
+    if (activeProjId) {
+      apiService.get<any[]>(`/projects/${activeProjId}/wbs`).then((res) => {
         if (res.success && res.data) {
           setFilterDisciplines(res.data);
         } else {
           setFilterDisciplines([]);
         }
       });
+      loadProjectSlabsAndPlans(activeProjId);
     } else {
       setFilterDisciplines([]);
       setFilterWbsId(0);
+      setDisciplinePlans([]);
+      setProjectSlabsData(null);
     }
-  }, [filterProjectId]);
+  }, [filterProjectId, propProjectId]);
+
+  const handleSlabMilestoneAction = async (slabId: number, action: 'achieve' | 'approve') => {
+    const res = await apiRequest(`/project-first/vendor-slabs/${slabId}/${action}`, { method: 'POST' });
+    if (res.success) {
+      showSuccess(action === 'achieve' ? 'Milestone marked achieved' : 'Slab approved for payment');
+      const activeProjId = filterProjectId || propProjectId || 0;
+      if (activeProjId) loadProjectSlabsAndPlans(activeProjId);
+    } else {
+      showError(res.message || 'Failed to update slab');
+    }
+  };
+
+  const handleCreateSlabInvoice = async (pl: any, slab: any) => {
+    const activeProjId = filterProjectId || propProjectId || pl.project_id || 0;
+    const res = await apiRequest('/project-first/vendor-invoices', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: activeProjId,
+        vendor_id: pl.vendor_id,
+        vendor_quotation_id: pl.vendor_quotation_id,
+        vendor_slab_id: slab.id,
+        discipline_plan_id: pl.id,
+        wbs_id: pl.project_wbs_id,
+        invoice_number: `VI-${activeProjId}-${slab.id}-${Date.now().toString().slice(-4)}`,
+        invoice_date: new Date().toISOString().split('T')[0],
+        subtotal_amount: Number(slab.calculated_amount || 0),
+        tax_percentage: 0,
+      }),
+    });
+    if (res.success) {
+      showSuccess(`Vendor invoice generated for ${slab.slab_name}`);
+      if (activeProjId) loadProjectSlabsAndPlans(activeProjId);
+    } else {
+      showError(res.message || 'Failed to generate vendor invoice');
+    }
+  };
+
+  const handleSubmitTaskProgress = async (row: any) => {
+    const res = await apiRequest(`/tasks/${row.task_id}/submit-progress`, {
+      method: 'POST',
+      body: JSON.stringify({
+        progress_percentage: Number(row.progress_percentage || 0),
+        actual_hours: Number(row.actual_hours || 0),
+        remarks: `Submitted ${Number(row.progress_percentage || 0)}% progress for approval`,
+      }),
+    });
+    if (res.success) {
+      showSuccess('Task progress submitted for manager approval');
+      fetchData();
+    } else {
+      showError(res.message || 'Failed to submit progress');
+    }
+  };
+
+  const handleApproveTaskProgress = async (row: any, action: 'approve' | 'reject') => {
+    const res = await apiRequest(`/tasks/${row.task_id}/approve-progress`, {
+      method: 'POST',
+      body: JSON.stringify({
+        action,
+        rejection_reason: action === 'reject' ? 'Progress rejected by manager' : undefined,
+      }),
+    });
+    if (res.success) {
+      showSuccess(action === 'approve' ? 'Task progress approved' : 'Task progress rejected');
+      fetchData();
+    } else {
+      showError(res.message || `Failed to ${action} progress`);
+    }
+  };
+
+  const openPayVendorModal = (pl: any, slab: any) => {
+    const matchedInv = vendorInvoices.find((vi: any) => Number(vi.vendor_slab_id) === Number(slab.id));
+    const rem = Math.max(Number(slab.calculated_amount || 0) - Number(slab.paid_amount || 0), 0);
+    setPaySlabTarget({ plan: pl, slab, invoice: matchedInv || null });
+    setPaySlabForm({
+      payment_date: new Date().toISOString().slice(0, 10),
+      amount: String(rem > 0 ? rem : Number(slab.calculated_amount || 0)),
+      payment_mode: 'Bank Transfer',
+      reference_number: '',
+      remarks: `Task progress payment for ${slab.slab_name}`,
+    });
+  };
+
+  const handleRecordVendorSlabPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paySlabTarget) return;
+    const { plan, slab, invoice } = paySlabTarget;
+    if (!invoice?.id) {
+      return showError('Please generate the vendor invoice first before recording payment');
+    }
+    const activeProjId = filterProjectId || propProjectId || plan.project_id || 0;
+    setPayingSlab(true);
+    try {
+      const res = await apiRequest<any>('/project-first/vendor-payments', {
+        method: 'POST',
+        body: JSON.stringify({
+          project_id: activeProjId,
+          vendor_id: plan.vendor_id,
+          vendor_invoice_id: invoice.id,
+          payment_date: paySlabForm.payment_date,
+          amount: Number(paySlabForm.amount),
+          payment_mode: paySlabForm.payment_mode,
+          reference_number: paySlabForm.reference_number || undefined,
+          remarks: paySlabForm.remarks || undefined,
+        }),
+      });
+      if (res.success) {
+        showSuccess('Vendor payment recorded & receipt generated');
+        const payId = res.data?.id || res.data?.payment_id;
+        if (payId) {
+          downloadWithAuth(`/project-first/vendor-payments/${payId}/pdf`, {
+            filename: `Vendor-Receipt-${payId}.pdf`,
+          });
+        }
+        setPaySlabTarget(null);
+        if (activeProjId) loadProjectSlabsAndPlans(activeProjId);
+      } else {
+        showError(res.message || 'Failed to record vendor payment');
+      }
+    } finally {
+      setPayingSlab(false);
+    }
+  };
 
   // Form WBS fetch (all WBS types)
   useEffect(() => {
@@ -366,6 +529,11 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   }, [projectId]);
 
   const openCreateModal = () => {
+    const targetProjId = propProjectId || filterProjectId || projects[0]?.project_id || 0;
+    if (onNavigate && targetProjId > 0) {
+      onNavigate(`project/workspace/${targetProjId}/tasks/new`);
+      return;
+    }
     setEditingTask(null);
     setProjectId(propProjectId || projects[0]?.project_id || 0);
     setWbsId(0);
@@ -396,6 +564,10 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
   };
 
   const openEditModal = async (t: Task) => {
+    if (onNavigate && t.project_id) {
+      onNavigate(`project/workspace/${t.project_id}/tasks/${t.task_id}/edit`);
+      return;
+    }
     setEditingTask(t);
     setProjectId(t.project_id);
     setWbsId(t.wbs_id || 0);
@@ -676,7 +848,6 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
         employee_ids: timesheetEmployeeIds.map(Number),
         log_date: timesheetForm.log_date,
         working_hours: hrs,
-        cost: timesheetForm.cost !== '' ? Number(timesheetForm.cost) : undefined,
         comment: timesheetForm.comment || null,
       });
 
@@ -943,12 +1114,80 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     return d;
   };
 
-  // Filter tasks based on selected Project & Discipline
+  // Filter tasks based on selected Project, Quotation & Discipline
   const filteredTasks = tasks.filter((t) => {
     if (filterProjectId && t.project_id !== filterProjectId) return false;
+    if (propQuotationId && Number((t as any).quotation_id) !== Number(propQuotationId)) return false;
     if (filterWbsId && t.wbs_id !== filterWbsId) return false;
+    if (taskSearchQuery.trim()) {
+      const q = taskSearchQuery.trim().toLowerCase();
+      const hay = `${t.task_name || ''} ${t.task_code || ''} ${t.project_name || ''} ${t.wbs_name || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+
+  // Group filtered tasks Discipline-wise and attach matching Quotation Payment Slabs
+  const disciplineGroups = useMemo(() => {
+    const groupsMap = new Map<string, {
+      key: string;
+      wbsId: number;
+      disciplineName: string;
+      projectName: string;
+      tasks: Task[];
+      plans: any[];
+    }>();
+
+    const getDisciplineKey = (t: any) => {
+      const wId = Number(t.wbs_id || 0);
+      const wName = (t.wbs_name || t.discipline_name || '').trim();
+      return wId > 0 ? `wbs-${wId}` : (wName ? `name-${wName.toLowerCase()}` : 'unassigned');
+    };
+
+    for (const t of filteredTasks) {
+      const key = getDisciplineKey(t);
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          wbsId: Number((t as any).wbs_id || 0),
+          disciplineName: (t as any).wbs_name || (t as any).discipline_name || 'General / Unassigned Discipline',
+          projectName: (t as any).project_name || '',
+          tasks: [],
+          plans: [],
+        });
+      }
+      groupsMap.get(key)!.tasks.push(t);
+    }
+
+    // Also include disciplines that have vendor plans/slabs even if 0 tasks match (when not scoped to a single quotation)
+    if (!taskSearchQuery.trim() && !propQuotationId) {
+      for (const pl of disciplinePlans) {
+        if (filterWbsId && Number(pl.project_wbs_id) !== Number(filterWbsId)) continue;
+        const wId = Number(pl.project_wbs_id || 0);
+        const key = wId > 0 ? `wbs-${wId}` : `name-${String(pl.discipline_name || '').toLowerCase()}`;
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, {
+            key,
+            wbsId: wId,
+            disciplineName: pl.discipline_name || 'Discipline',
+            projectName: '',
+            tasks: [],
+            plans: [],
+          });
+        }
+      }
+    }
+
+    // Attach vendor plans & slabs to each discipline group
+    for (const grp of groupsMap.values()) {
+      grp.plans = disciplinePlans.filter((pl) =>
+        (grp.wbsId > 0 && Number(pl.project_wbs_id) === grp.wbsId) ||
+        (pl.discipline_name && pl.discipline_name.toLowerCase() === grp.disciplineName.toLowerCase())
+      );
+    }
+
+    return Array.from(groupsMap.values());
+  }, [filteredTasks, disciplinePlans, filterWbsId, taskSearchQuery]);
 
   const columns: Column<Task>[] = isDisciplineMode ? [
     { header: 'Project', accessor: (r) => r.project_name || '-', sortKey: 'project_name' },
@@ -1064,7 +1303,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
     },
   ] : [
     { header: 'Project', accessor: (r) => r.project_name || '-', sortKey: 'project_name' },
-    { header: 'WBS / Discipline', accessor: (r) => r.wbs_name || '-', sortKey: 'wbs_name' },
+    { header: 'Discipline', accessor: (r) => r.wbs_name || '-', sortKey: 'wbs_name' },
     { header: 'Task Name', accessor: 'task_name', sortKey: 'task_name' },
     ...((isAdmin || canManage)
       ? [
@@ -1219,6 +1458,26 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
         )}
       </div>
 
+      {/* Quotation-Level Cost (Paid & Unpaid) + Overall Task Progress Summary */}
+      {propQuotationId && (() => {
+        const totalPlanCost = filteredTasks.reduce((s, t: any) => s + Number(t.budget_amount || 0), 0);
+        const overallPct = filteredTasks.length > 0
+          ? Math.round(filteredTasks.reduce((s, t: any) => s + Number(t.progress_percentage || (t.status === 'completed' ? 100 : 0)), 0) / filteredTasks.length)
+          : 0;
+        const qGroups = (projectSlabsData?.quotation_groups || []).filter((qg: any) => Number(qg.quotation_id) === Number(propQuotationId));
+        const qTotal = qGroups.reduce((s: number, qg: any) => s + Number(qg.total_amount || 0), 0) || totalPlanCost;
+        const qPaid = qGroups.reduce((s: number, qg: any) => s + (qg.slabs || []).reduce((ss: number, sl: any) => ss + Number(sl.paid_amount || sl.vendor_paid_amount || 0), 0), 0);
+        const qUnpaid = Math.max(qTotal - qPaid, 0);
+        return (
+          <div className="glass-card" style={{ marginBottom: '1rem', padding: '0.85rem 1.25rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
+            <div><div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Overall Task Progress</div><div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#4f46e5' }}>{overallPct}% ({filteredTasks.length} Tasks)</div></div>
+            <div><div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Quotation / Cost Total</div><div style={{ fontWeight: 800, fontSize: '1.05rem' }}>{currencySymbol} {qTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div></div>
+            <div><div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Paid</div><div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#10b981' }}>{currencySymbol} {qPaid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div></div>
+            <div><div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Unpaid / Remaining</div><div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#ef4444' }}>{currencySymbol} {qUnpaid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div></div>
+          </div>
+        );
+      })()}
+
       {/* Cascading Filter Bar */}
       <div className="glass-card" style={{ marginBottom: '1.25rem', padding: '1rem 1.25rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
@@ -1264,12 +1523,13 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
             </select>
           </div>
 
-          {(filterProjectId !== 0 || filterWbsId !== 0) && (
+          {(filterProjectId !== 0 || filterWbsId !== 0 || taskSearchQuery) && (
             <Button
               variant="secondary"
               onClick={() => {
                 setFilterProjectId(propProjectId || 0);
                 setFilterWbsId(0);
+                setTaskSearchQuery('');
               }}
               style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }}
             >
@@ -1277,12 +1537,322 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
             </Button>
           )}
 
-          <div style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            Showing <strong>{filteredTasks.length}</strong> of {tasks.length} tasks
+          <div style={{ minWidth: '220px', flex: '1 1 220px', maxWidth: '320px' }}>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Search tasks, code, discipline..."
+              value={taskSearchQuery}
+              onChange={(e) => setTaskSearchQuery(e.target.value)}
+              style={{ padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.35rem', marginLeft: 'auto', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginRight: '0.5rem' }}>
+              Showing <strong>{filteredTasks.length}</strong> of {tasks.length} tasks
+            </span>
+            <button
+              type="button"
+              className={viewMode === 'discipline' ? 'btn btn-primary' : 'btn btn-secondary'}
+              style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+              onClick={() => setViewMode('discipline')}
+            >
+              Discipline-Wise
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'table' ? 'btn btn-primary' : 'btn btn-secondary'}
+              style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+              onClick={() => setViewMode('table')}
+            >
+              Flat Table
+            </button>
           </div>
         </div>
       </div>
 
+      {viewMode === 'discipline' ? (
+        isLoading ? (
+          <div className="glass-card" style={{ padding: '2.5rem', textAlign: 'center' }}><LoadingSpinner /></div>
+        ) : disciplineGroups.length === 0 ? (
+          <div className="glass-card" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+            No tasks found. Add tasks from Quotation &rarr; Planning or click <strong>Create Task</strong>.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {disciplineGroups.map((grp) => {
+              const totalPlannedHrs = grp.tasks.reduce((s, t) => s + Number(t.estimated_hours || 0), 0);
+              const totalActualHrs = grp.tasks.reduce((s, t) => s + Number(t.actual_hours || 0), 0);
+              const totalBudget = grp.tasks.reduce((s, t) => s + Number((t as any).budget_amount || 0), 0);
+              const avgProgress = grp.tasks.length > 0
+                ? Math.round(grp.tasks.reduce((s, t) => s + Number((t as any).progress_percentage || (t.status === 'completed' ? 100 : 0)), 0) / grp.tasks.length)
+                : 0;
+              const quotationGroups = (projectSlabsData?.quotation_groups || []).filter((qg: any) =>
+                !propQuotationId || Number(qg.quotation_id) === Number(propQuotationId)
+              );
+
+              return (
+                <div key={grp.key} className="glass-card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #6366f1' }}>
+                  {/* Discipline Header */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', paddingBottom: '0.85rem', borderBottom: '1px solid var(--border-color)' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                          {grp.disciplineName}
+                        </h3>
+                        <Badge variant="info">{grp.tasks.length} {grp.tasks.length === 1 ? 'Task' : 'Tasks'}</Badge>
+                        {grp.projectName && !propProjectId && (
+                          <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>• {grp.projectName}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap', fontSize: '0.82rem' }}>
+                      <div><span style={{ color: 'var(--text-muted)' }}>Hours:</span> <strong>{totalActualHrs}h / {totalPlannedHrs}h</strong></div>
+                      <div><span style={{ color: 'var(--text-muted)' }}>Budget:</span> <strong>{currencySymbol} {totalBudget.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong></div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: '130px' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Progress:</span>
+                        <div style={{ flex: 1, height: '6px', background: 'var(--bg-secondary)', borderRadius: '3px', overflow: 'hidden', minWidth: '55px' }}>
+                          <div style={{ width: `${avgProgress}%`, height: '100%', background: avgProgress >= 100 ? '#10b981' : '#6366f1' }} />
+                        </div>
+                        <strong>{avgProgress}%</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Tasks Table under Discipline */}
+                  {grp.tasks.length > 0 ? (
+                    <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                        <thead>
+                          <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)', fontSize: '0.76rem', textTransform: 'uppercase' }}>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Task</th>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Hours (Plan / Act)</th>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Budget / Cost</th>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Schedule</th>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Progress</th>
+                            <th style={{ padding: '0.55rem 0.6rem' }}>Status</th>
+                            <th style={{ padding: '0.55rem 0.6rem', textAlign: 'right' }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {grp.tasks.map((row: any) => {
+                            const est = Number(row.estimated_hours || 0);
+                            const act = Number(row.actual_hours || 0);
+                            const planCost = Number(row.budget_amount || (Number(row.planned_labour_cost || 0) + Number(row.planned_material_cost || 0) + Number(row.planned_other_cost || 0)) || 0);
+                            const pct = Number(row.progress_percentage || (row.status === 'completed' ? 100 : 0));
+                            return (
+                              <tr key={row.task_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                <td style={{ padding: '0.6rem' }}>
+                                  <div style={{ fontWeight: 600 }}>{row.task_name}</div>
+                                  {row.task_code && <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>#{row.task_code}</div>}
+                                </td>
+                                <td style={{ padding: '0.6rem' }}>
+                                  <div>Plan: <strong>{est}h</strong></div>
+                                  <div style={{ fontSize: '0.75rem', color: '#10b981' }}>Actual: {act}h</div>
+                                </td>
+                                <td style={{ padding: '0.6rem' }}>
+                                  <div style={{ fontWeight: 600 }}>{currencySymbol} {planCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                                  {Number(row.actual_cost || 0) > 0 && (
+                                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Act: {currencySymbol} {Number(row.actual_cost).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                                  )}
+                                </td>
+                                <td style={{ padding: '0.6rem', fontSize: '0.78rem' }}>
+                                  <div>{formatDateTime(row.start_date, row.start_time)}</div>
+                                  <div style={{ color: 'var(--text-muted)' }}>to {formatDateTime(row.target_date, row.target_time)}</div>
+                                </td>
+                                <td style={{ padding: '0.6rem', minWidth: '95px' }}>
+                                  <div style={{ fontSize: '0.74rem', fontWeight: 600, marginBottom: '0.15rem' }}>{pct}%</div>
+                                  <div style={{ width: '100%', height: '6px', background: 'var(--bg-secondary)', borderRadius: '3px', overflow: 'hidden' }}>
+                                    <div style={{ width: `${pct}%`, height: '100%', background: pct >= 100 ? '#10b981' : '#6366f1' }} />
+                                  </div>
+                                </td>
+                                <td style={{ padding: '0.6rem' }}>
+                                  <Badge variant={row.status === 'completed' ? 'success' : row.status === 'in-progress' ? 'info' : row.status === 'delayed' || row.status === 'cancelled' ? 'danger' : 'warning'}>
+                                    {row.status}
+                                  </Badge>
+                                </td>
+                                <td style={{ padding: '0.6rem', textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                    <Button variant="secondary" onClick={() => openViewLogs(row)} style={{ padding: '0.3rem 0.5rem', color: '#6366f1' }} title="View Log History">
+                                      <Eye size={13} /> Logs
+                                    </Button>
+                                    {row.status === 'completed' && (
+                                      <Button variant="secondary" onClick={() => openViewDetails(row)} style={{ padding: '0.3rem 0.5rem', color: '#0284c7' }}>
+                                        <FileText size={13} /> Details
+                                      </Button>
+                                    )}
+                                    {row.status !== 'completed' && row.status !== 'cancelled' && (
+                                      <Button variant="secondary" onClick={() => openLogTimesheetModal(row)} style={{ padding: '0.3rem 0.5rem', color: '#10b981' }}>
+                                        <Calendar size={13} /> Time
+                                      </Button>
+                                    )}
+                                    {(isAdmin || canManage) && row.status !== 'completed' && row.status !== 'cancelled' && (
+                                      <Button variant="secondary" onClick={() => openEditModal(row)} style={{ padding: '0.3rem 0.5rem' }}>
+                                        <Edit size={13} /> Edit
+                                      </Button>
+                                    )}
+                                    {row.status !== 'completed' && row.status !== 'cancelled' && (
+                                      <Button variant="secondary" onClick={() => openStatusModal(row)} style={{ padding: '0.3rem 0.5rem' }}>
+                                        <RefreshCw size={13} /> Status
+                                      </Button>
+                                    )}
+                                    {(isAdmin || canManage) && row.status !== 'completed' && row.status !== 'cancelled' && (
+                                      <Button variant="secondary" onClick={() => handleDelete(row.task_id, row.task_name)} style={{ padding: '0.3rem 0.5rem', color: '#ef4444' }}>
+                                        <Trash2 size={13} />
+                                      </Button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div style={{ padding: '0.75rem 0', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                      No tasks added under this discipline yet.
+                    </div>
+                  )}
+
+                  {/* Quotation Slabs-Wise Pay Payment under Discipline (only shown in project-wide Task Management, not inside Quotation-Wise Execution) */}
+                  {!propQuotationId && (grp.plans.length > 0 || quotationGroups.length > 0) && (
+                    <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.86rem', color: 'var(--text-main)' }}>
+                          <DollarSign size={15} style={{ color: '#10b981' }} />
+                          Quotation Slabs-Wise Pay Payment ({grp.disciplineName})
+                        </div>
+                      </div>
+
+                      {grp.plans.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                          {grp.plans.map((pl: any) => (
+                            <div key={pl.id} style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.65rem 0.85rem' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem', fontSize: '0.82rem' }}>
+                                <div>
+                                  <strong>{pl.plan_name}</strong>
+                                  {pl.vendor_name && <span style={{ marginLeft: '0.5rem', color: 'var(--text-secondary)' }}>Vendor: <strong>{pl.vendor_name}</strong></span>}
+                                  {pl.quotation_number && <span style={{ marginLeft: '0.5rem', color: '#6366f1', fontWeight: 600 }}>({pl.quotation_number})</span>}
+                                </div>
+                                <div style={{ fontWeight: 600 }}>
+                                  Planned Value: {currencySymbol} {Number(pl.planned_cost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </div>
+                              </div>
+                              {Array.isArray(pl.slabs) && pl.slabs.length > 0 ? (
+                                <div style={{ overflowX: 'auto' }}>
+                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                                    <thead>
+                                      <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                                        <th style={{ padding: '0.35rem 0.45rem' }}>Slab</th>
+                                        <th style={{ padding: '0.35rem 0.45rem' }}>Milestone</th>
+                                        <th style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>% / Fixed</th>
+                                        <th style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>Slab Amount</th>
+                                        <th style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>Paid</th>
+                                        <th style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>Remaining</th>
+                                        <th style={{ padding: '0.35rem 0.45rem' }}>Status</th>
+                                        <th style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>Pay Action</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {pl.slabs.map((s: any) => {
+                                        const calcAmt = Number(s.calculated_amount || 0);
+                                        const paidAmt = Number(s.paid_amount || 0);
+                                        const remAmt = Math.max(calcAmt - paidAmt, 0);
+                                        return (
+                                          <tr key={s.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                            <td style={{ padding: '0.35rem 0.45rem', fontWeight: 600 }}>{s.slab_name}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem' }}>{s.milestone_name || '-'}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>{s.slab_type === 'percentage' ? `${s.percentage}%` : 'Fixed'}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem', textAlign: 'right', fontWeight: 600 }}>{currencySymbol} {calcAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{currencySymbol} {paidAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem', textAlign: 'right', color: remAmt > 0 ? '#f59e0b' : 'var(--text-muted)' }}>{currencySymbol} {remAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                            <td style={{ padding: '0.35rem 0.45rem' }}>
+                                              <Badge variant={s.status === 'paid' ? 'success' : s.status === 'invoiced' ? 'info' : 'warning'}>{s.status || 'pending'}</Badge>
+                                            </td>
+                                            <td style={{ padding: '0.35rem 0.45rem', textAlign: 'right' }}>
+                                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.3rem' }}>
+                                                {!s.is_milestone_achieved && (
+                                                  <Button variant="secondary" style={{ padding: '0.2rem 0.45rem', fontSize: '0.73rem' }} onClick={() => handleSlabMilestoneAction(s.id, 'achieve')}>
+                                                    Achieve
+                                                  </Button>
+                                                )}
+                                                {s.is_milestone_achieved && !s.approved_for_payment && (
+                                                  <Button variant="primary" style={{ padding: '0.2rem 0.45rem', fontSize: '0.73rem' }} onClick={() => handleSlabMilestoneAction(s.id, 'approve')}>
+                                                    Approve Pay
+                                                  </Button>
+                                                )}
+                                                {s.is_milestone_achieved && s.approved_for_payment && s.status !== 'invoiced' && s.status !== 'paid' && (
+                                                  <Button variant="primary" style={{ padding: '0.2rem 0.45rem', fontSize: '0.73rem' }} onClick={() => handleCreateSlabInvoice(pl, s)}>
+                                                    Create Invoice
+                                                  </Button>
+                                                )}
+                                                {s.status === 'invoiced' && (
+                                                  <Button variant="primary" style={{ padding: '0.2rem 0.45rem', fontSize: '0.73rem', background: '#059669', borderColor: '#059669' }} onClick={() => openPayVendorModal(pl, s)}>
+                                                    Pay &amp; Receipt
+                                                  </Button>
+                                                )}
+                                                {s.status === 'paid' && <span style={{ fontSize: '0.74rem', color: '#10b981', fontWeight: 700 }}>Paid</span>}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>No payment slabs configured for this plan.</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          {quotationGroups.map((qg: any) => (
+                            <div key={qg.quotation_id} style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.6rem 0.8rem' }}>
+                              <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                                Quotation {qg.quotation_code} {qg.is_extra ? '(Extra)' : ''} — Total: {currencySymbol} {Number(qg.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              </div>
+                              <div style={{ overflowX: 'auto' }}>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                                  <thead>
+                                    <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                                      <th style={{ padding: '0.3rem 0.4rem' }}>Slab</th>
+                                      <th style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>%</th>
+                                      <th style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>Amount</th>
+                                      <th style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>Paid</th>
+                                      <th style={{ padding: '0.3rem 0.4rem' }}>Status</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {(qg.slabs || []).map((s: any) => (
+                                      <tr key={s.slab_id || s.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                        <td style={{ padding: '0.3rem 0.4rem', fontWeight: 600 }}>{s.slab_name || s.milestone_name}</td>
+                                        <td style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>{Number(s.percentage || 0)}%</td>
+                                        <td style={{ padding: '0.3rem 0.4rem', textAlign: 'right' }}>{currencySymbol} {Number(s.amount || s.slab_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                        <td style={{ padding: '0.3rem 0.4rem', textAlign: 'right', color: '#10b981' }}>{currencySymbol} {Number(s.paid_amount || s.vendor_paid_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+                                        <td style={{ padding: '0.3rem 0.4rem' }}>
+                                          <Badge variant={s.status === 'paid' ? 'success' : s.is_invoiced ? 'info' : 'warning'}>{s.status || (s.is_invoiced ? 'invoiced' : 'pending')}</Badge>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : (
       <div className="glass-card">
         <DataTable
           columns={columns}
@@ -1357,8 +1927,56 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
           )}
         />
       </div>
+      )}
 
       {/* View Task Details Modal */}
+      <Modal
+        isOpen={!!paySlabTarget}
+        onClose={() => setPaySlabTarget(null)}
+        title={`Pay Vendor & Generate Receipt — ${paySlabTarget?.slab?.slab_name || ''}`}
+      >
+        <form onSubmit={handleRecordVendorSlabPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            Vendor: <strong>{paySlabTarget?.plan?.vendor_name || 'Vendor'}</strong> • Invoice: <strong>{paySlabTarget?.invoice?.invoice_number || '-'}</strong>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Payment Date *</label>
+              <input type="date" required className="form-input" value={paySlabForm.payment_date} onChange={(e) => setPaySlabForm({ ...paySlabForm, payment_date: e.target.value })} />
+            </div>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Amount ({currencySymbol}) *</label>
+              <input type="number" step="0.01" min="0.01" required className="form-input" value={paySlabForm.amount} onChange={(e) => setPaySlabForm({ ...paySlabForm, amount: e.target.value })} />
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Payment Mode *</label>
+              <select className="form-input" value={paySlabForm.payment_mode} onChange={(e) => setPaySlabForm({ ...paySlabForm, payment_mode: e.target.value })}>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="Cheque">Cheque</option>
+                <option value="Cash">Cash</option>
+                <option value="Online">Online</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Reference / Cheque No.</label>
+              <input type="text" className="form-input" value={paySlabForm.reference_number} onChange={(e) => setPaySlabForm({ ...paySlabForm, reference_number: e.target.value })} placeholder="UTR / Ref #" />
+            </div>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Remarks</label>
+            <input type="text" className="form-input" value={paySlabForm.remarks} onChange={(e) => setPaySlabForm({ ...paySlabForm, remarks: e.target.value })} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <Button type="button" variant="secondary" onClick={() => setPaySlabTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={payingSlab}>
+              {payingSlab ? 'Processing...' : 'Pay & Download Receipt'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal
         isOpen={isViewDetailsOpen}
         onClose={() => {
@@ -1411,7 +2029,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                   </div>
                   <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{viewingTask.project_name || 'N/A'}</div>
                   <div style={{ fontSize: '0.8rem', color: '#6366f1', fontWeight: 600, marginTop: '2px' }}>
-                    WBS: {viewingTask.wbs_name || 'General Discipline'}
+                    Discipline: {viewingTask.wbs_name || 'General Discipline'}
                   </div>
                 </div>
 
@@ -1647,14 +2265,6 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                   <span style={{ color: 'var(--text-muted)' }}>Logged Actual: </span>
                   <strong style={{ color: '#059669' }}>{Number(timesheetTask.actual_hours || 0)}h</strong>
                 </div>
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Plan Budget: </span>
-                  <strong>{currencySymbol} {Number(timesheetTask.budget_amount || 0).toLocaleString('en-IN')}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Actual Cost: </span>
-                  <strong style={{ color: '#059669' }}>{currencySymbol} {Number(timesheetTask.actual_cost || 0).toLocaleString('en-IN')}</strong>
-                </div>
               </div>
             </div>
 
@@ -1698,22 +2308,11 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
               />
             </div>
 
-            <div style={{ marginBottom: '0.85rem' }}>
-              <FormInput
-                label={`Actual Amount / Cost Used (${currencySymbol})`}
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="Optional (auto-calculated from hourly rate if blank)"
-                value={timesheetForm.cost}
-                onChange={(e) => setTimesheetForm({ ...timesheetForm, cost: e.target.value })}
-              />
-              {timesheetEmployeeIds.length > 1 && (
-                <div style={{ fontSize: '0.74rem', color: 'var(--accent-primary)', marginTop: '0.25rem' }}>
-                  Multiple employees selected: entered hours &amp; cost apply once for this session (split across {timesheetEmployeeIds.length} employees).
-                </div>
-              )}
-            </div>
+            {timesheetEmployeeIds.length > 1 && (
+              <div style={{ fontSize: '0.74rem', color: 'var(--accent-primary)', marginBottom: '0.85rem' }}>
+                Multiple employees selected: entered hours apply once for this session (split across {timesheetEmployeeIds.length} employees).
+              </div>
+            )}
 
             {/* Hours Exceeded Realtime Validation Banner */}
             {Number(timesheetForm.working_hours || 0) > 0 &&
@@ -1820,14 +2419,14 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 error={formErrors.task_name}
               />
               <FormSelect
-                label="WBS *"
+                label="Discipline *"
                 value={wbsId}
                 onChange={(e) => {
                   setWbsId(parseInt(e.target.value, 10) || 0);
                   setFormErrors((prev) => ({ ...prev, wbs_id: '' }));
                 }}
                 options={[
-                  { value: 0, label: 'Select WBS' },
+                  { value: 0, label: 'Select Discipline' },
                   ...projectWbs.map((w) => ({ value: w.id, label: w.wbs_name })),
                 ]}
                 required
@@ -1994,13 +2593,13 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                   }}>
                     <AlertTriangle size={14} style={{ flexShrink: 0 }} />
                     <span>
-                      <strong>Notice:</strong> Task hours ({parsedWorkingHours} hrs) exceed parent WBS allocated hours ({wbsTotalHours} hrs).
+                      <strong>Notice:</strong> Task hours ({parsedWorkingHours} hrs) exceed parent Discipline allocated hours ({wbsTotalHours} hrs).
                     </span>
                   </div>
                 )}
                 {wbsTotalHours > 0 && !isHoursExceeded && (
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                    Parent WBS allocation: {wbsTotalHours} hrs
+                    Parent Discipline allocation: {wbsTotalHours} hrs
                   </div>
                 )}
               </div>
@@ -2294,7 +2893,7 @@ export const Tasks: React.FC<{ projectId?: number; onNavigate?: (page: string) =
                 }}>
                   <AlertTriangle size={16} style={{ flexShrink: 0 }} />
                   <span>
-                    <strong>Quantity Exceeded:</strong> Total material quantity ({totalMaterialQty}) exceeds parent WBS planned quantity ({wbsPlannedQty}).
+                    <strong>Quantity Exceeded:</strong> Total material quantity ({totalMaterialQty}) exceeds parent Discipline planned quantity ({wbsPlannedQty}).
                   </span>
                 </div>
               )}

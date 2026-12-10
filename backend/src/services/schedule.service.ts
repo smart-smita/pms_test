@@ -52,10 +52,7 @@ export class ScheduleService {
       [actualCalendarId]
     );
     const holidays = new Set<string>(
-      holRows.map((h: any) => {
-        const d = new Date(h.holiday_date);
-        return d.toISOString().split('T')[0];
-      })
+      holRows.map((h: any) => this.formatDateStr(h.holiday_date))
     );
 
     return {
@@ -224,6 +221,18 @@ export class ScheduleService {
     tasksRows.forEach((t: any) => {
       const dur = Math.max(1, Number(t.duration || 1));
       const parentWbs = wbsRows.find((w: any) => w.id === t.planning_wbs_id);
+      if (t.manually_adjusted && t.start_date && t.end_date) {
+        const manualStart = this.parseDate(t.start_date);
+        const manualEnd = this.parseDate(t.end_date);
+        const manualDur = this.countWorkDays(this.formatDateStr(manualStart), this.formatDateStr(manualEnd), cal);
+        tasksMap.set(t.id, {
+          ...t,
+          duration: manualDur,
+          calculated_start: manualStart,
+          calculated_end: manualEnd,
+        });
+        return;
+      }
       let initialStart: Date | null = null;
       if (t.start_date) {
         initialStart = this.getNextWorkDay(this.parseDate(t.start_date), cal);

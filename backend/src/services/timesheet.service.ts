@@ -18,11 +18,14 @@ export class TimesheetService {
     return ts;
   }
 
-  async getTaskLogHistory(taskId: number) {
+  async getTaskLogHistory(taskId: number, user?: { role?: string; employee_id?: number }) {
     const task = await this.taskRepo.findById(taskId);
     if (!task) throw new Error('Task not found');
 
-    const logs = await this.timesheetRepo.findByTaskId(taskId);
+    const role = (user?.role || '').toLowerCase();
+    const employeeId = role === 'employee' && user?.employee_id ? Number(user.employee_id) : undefined;
+    const managerId = role === 'manager' && user?.employee_id ? Number(user.employee_id) : undefined;
+    const logs = await this.timesheetRepo.findByTaskId(taskId, employeeId, managerId);
     const totalLoggedHours = logs.reduce((sum, item) => sum + Number(item.working_hours || 0), 0);
     const plannedHours = Number(task.estimated_hours || 0);
     const remainingHours = Math.max(0, plannedHours - totalLoggedHours);
@@ -181,13 +184,9 @@ export class TimesheetService {
       employee_id: data.employee_id,
       log_date: data.log_date,
       working_hours: data.working_hours,
-      cost: data.cost,
+      cost: 0,
       comment: data.comment,
     });
-
-    if (finalTaskId) {
-      await syncTaskAndDisciplineProgress(finalTaskId, { recalculateTaskFromLogs: true });
-    }
 
     try {
       const { InvoiceService } = await import('./invoice.service');
@@ -385,9 +384,6 @@ export class TimesheetService {
     }
 
     await this.timesheetRepo.update(id, data);
-    if (ts.task_id) {
-      await syncTaskAndDisciplineProgress(Number(ts.task_id), { recalculateTaskFromLogs: true });
-    }
     return (await this.timesheetRepo.findById(id))!;
   }
 
@@ -395,9 +391,6 @@ export class TimesheetService {
     const ts = await this.timesheetRepo.findById(id);
     if (!ts) throw new Error('Timesheet entry not found');
     const deleted = await this.timesheetRepo.delete(id);
-    if (deleted && ts.task_id) {
-      await syncTaskAndDisciplineProgress(Number(ts.task_id), { recalculateTaskFromLogs: true });
-    }
     return deleted;
   }
 }

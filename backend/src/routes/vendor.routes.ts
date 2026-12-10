@@ -10,6 +10,7 @@ const ctrl = new VendorController();
 router.use(authenticateJwt);
 
 router.get('/', requirePermission('vendors', 'view'), ctrl.getAll);
+router.get('/:id/ledger', requirePermission('vendors', 'view'), ctrl.getLedger);
 router.get('/:id', requirePermission('vendors', 'view'), ctrl.getById);
 router.post('/', requirePermission('vendors', 'create'), ctrl.create);
 router.put('/:id', requirePermission('vendors', 'update'), ctrl.update);

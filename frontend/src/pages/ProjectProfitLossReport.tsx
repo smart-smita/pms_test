@@ -49,15 +49,15 @@ interface ProjectProfitLossRow {
   profit_margin_percentage: number;
 }
 
-export const ProjectProfitLossReport: React.FC = () => {
+export const ProjectProfitLossReport: React.FC<{ projectId?: number }> = ({ projectId: propProjectId }) => {
   const { moduleFilter } = useModuleFilter();
   const isLabour = moduleFilter === 'labour';
 
   const [data, setData] = useState<ProjectProfitLossRow[]>([]);
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  const [selectedProject, setSelectedProject] = useState<string>('');
+  const [selectedProject, setSelectedProject] = useState<string>(propProjectId ? String(propProjectId) : '');
   const [loading, setLoading] = useState(true);
-  const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null);
+  const [expandedProjectId, setExpandedProjectId] = useState<number | null>(propProjectId || null);
   const [disciplineData, setDisciplineData] = useState<Record<number, any>>({});
   const [loadingDiscipline, setLoadingDiscipline] = useState<number | null>(null);
 
@@ -100,6 +100,22 @@ export const ProjectProfitLossReport: React.FC = () => {
       }
     }
   };
+
+  useEffect(() => {
+    if (propProjectId) {
+      setSelectedProject(String(propProjectId));
+      setExpandedProjectId(propProjectId);
+      if (!disciplineData[propProjectId]) {
+        setLoadingDiscipline(propProjectId);
+        apiService.get<any>(`/reports/discipline-profit-loss/${propProjectId}`)
+          .then((res) => {
+            if (res.data) setDisciplineData((prev) => ({ ...prev, [propProjectId]: res.data }));
+          })
+          .catch(() => {})
+          .finally(() => setLoadingDiscipline(null));
+      }
+    }
+  }, [propProjectId]);
 
   useEffect(() => {
     fetchData();

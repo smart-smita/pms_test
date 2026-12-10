@@ -98,7 +98,10 @@ export class TaskController {
     }
 
     try {
-      const task = await this.taskService.createTask(parseResult.data);
+      const task = await this.taskService.createTask({
+        ...parseResult.data,
+        created_by: req.user?.employee_id || (req.user as any)?.id,
+      });
       await AuditService.log({
         user_id: req.user?.employee_id || (req.user as any)?.id,
         module: 'tasks',
@@ -265,6 +268,162 @@ export class TaskController {
       }
     } catch (error: any) {
       res.status(500).json({ success: false, message: 'Server error', error: error.message });
+    }
+  };
+
+  getActivityLogs = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const { TaskActivityService } = await import('../services/taskActivity.service');
+      const logs = await TaskActivityService.getByTask(id);
+      return sendSuccess(res, 'Task activity logs retrieved', logs);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to fetch task activity logs', [], 500);
+    }
+  };
+
+  addActivityLog = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const task = await this.taskService.getTaskById(id);
+      const { TaskActivityService } = await import('../services/taskActivity.service');
+      const logId = await TaskActivityService.log({
+        task_id: id,
+        project_id: task.project_id,
+        action_type: req.body.action_type || 'updated',
+        user_id: req.user?.employee_id || null,
+        old_value: req.body.old_value,
+        new_value: req.body.new_value,
+        description: req.body.description,
+        attachments_json: req.body.attachments_json,
+      });
+      return sendSuccess(res, 'Task activity logged', { id: logId }, 201);
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to log task activity', [], 400);
+    }
+  };
+
+  submitProgress = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const task = await this.taskService.getTaskById(id);
+      const userId = req.user?.employee_id || (req.user as any)?.id || null;
+      const pct = Math.min(Math.max(Number(req.body.progress_percentage ?? task.progress_percentage ?? 0), 0), 100);
+      const actualHours = req.body.actual_hours !== undefined ? Number(req.body.actual_hours) : undefined;
+      const remarks = req.body.remarks || req.body.notes || null;
+
+      const { dbPool } = await import('../config/db');
+      await dbPool.query(
+        `UPDATE tasks SET
+           submitted_progress_percentage = ?,
+           progress_approval_status = 'submitted',
+           progress_submitted_by = ?,
+           progress_submitted_at = NOW(),
+           updated_at = NOW()
+         WHERE task_id = ?`,
+        [pct, userId, id]
+      );
+
+      const { TaskActivityService } = await import('../services/taskActivity.service');
+      await TaskActivityService.log({
+        task_id: id,
+        project_id: task.project_id,
+        action_type: 'progress_submitted',
+        user_id: userId,
+        old_value: `${task.progress_percentage || 0}% (${(task as any).progress_approval_status || 'draft'})`,
+        new_value: `${pct}% (submitted for approval)`,
+        description: remarks || `Submitted ${pct}% progress for manager approval`,
+      });
+
+      return sendSuccess(res, 'Task progress submitted for approval', { task_id: id, submitted_progress_percentage: pct, progress_approval_status: 'submitted' });
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to submit task progress', [], 400);
+    }
+  };
+
+  approveProgress = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const task = await this.taskService.getTaskById(id);
+      const userId = req.user?.employee_id || (req.user as any)?.id || null;
+      const action = req.body.action === 'reject' ? 'reject' : 'approve';
+      const rejectionReason = req.body.rejection_reason || req.body.remarks || null;
+
+      const { dbPool } = await import('../config/db');
+      if (action === 'approve') {
+        const approvedPct = Number((task as any).submitted_progress_percentage ?? task.progress_percentage ?? 0);
+        const newStatus = approvedPct >= 100 ? 'completed' : (approvedPct > 0 ? 'in-progress' : task.status);
+        await dbPool.query(
+          `UPDATE tasks SET
+             progress_percentage = ?,
+             approved_progress_percentage = ?,
+             progress_approval_status = 'approved',
+             progress_approved_by = ?,
+             progress_approved_at = NOW(),
+             progress_rejection_reason = NULL,
+             status = ?,
+             updated_at = NOW()
+           WHERE task_id = ?`,
+          [approvedPct, approvedPct, userId, newStatus, id]
+        );
+        const { TaskActivityService } = await import('../services/taskActivity.service');
+        await TaskActivityService.log({
+          task_id: id,
+          project_id: task.project_id,
+          action_type: 'progress_approved',
+          user_id: userId,
+          old_value: `${(task as any).approved_progress_percentage || 0}%`,
+          new_value: `${approvedPct}% (approved)`,
+          description: rejectionReason || `Approved task progress at ${approvedPct}%`,
+        });
+        return sendSuccess(res, 'Task progress approved', { task_id: id, approved_progress_percentage: approvedPct, progress_approval_status: 'approved' });
+      } else {
+        await dbPool.query(
+          `UPDATE tasks SET
+             progress_approval_status = 'rejected',
+             progress_approved_by = ?,
+             progress_approved_at = NOW(),
+             progress_rejection_reason = ?,
+             updated_at = NOW()
+           WHERE task_id = ?`,
+          [userId, rejectionReason, id]
+        );
+        const { TaskActivityService } = await import('../services/taskActivity.service');
+        await TaskActivityService.log({
+          task_id: id,
+          project_id: task.project_id,
+          action_type: 'progress_rejected',
+          user_id: userId,
+          old_value: `${(task as any).submitted_progress_percentage || 0}% (submitted)`,
+          new_value: `rejected`,
+          description: rejectionReason || 'Submitted task progress rejected',
+        });
+        return sendSuccess(res, 'Task progress rejected', { task_id: id, progress_approval_status: 'rejected' });
+      }
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to review task progress', [], 400);
+    }
+  };
+
+  approveTask = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const task = await this.taskService.getTaskById(id);
+      const userId = req.user?.employee_id || (req.user as any)?.id;
+      const { dbPool } = await import('../config/db');
+      await dbPool.query(`UPDATE tasks SET approved_by = ?, approved_at = NOW() WHERE task_id = ?`, [userId || null, id]);
+      const { TaskActivityService } = await import('../services/taskActivity.service');
+      await TaskActivityService.log({
+        task_id: id,
+        project_id: task.project_id,
+        action_type: 'manager_approved',
+        user_id: userId,
+        new_value: { approved_by: userId },
+        description: req.body?.remarks || 'Task approved by manager',
+      });
+      return sendSuccess(res, 'Task approved', { task_id: id, approved_by: userId });
+    } catch (error: any) {
+      return sendError(res, error.message || 'Failed to approve task', [], 400);
     }
   };
 }

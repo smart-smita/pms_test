@@ -6,11 +6,13 @@ const service = new VendorService();
 export class VendorController {
   async getAll(req: Request, res: Response) {
     try {
-      const { vendor_type, status, search } = req.query;
+      const { vendor_type, category, status, search, country_id } = req.query;
       const data = await service.getAll({
         vendor_type: vendor_type as string,
+        category: category as string,
         status: status as string,
-        search: search as string
+        search: search as string,
+        country_id: country_id ? Number(country_id) : undefined,
       });
       res.json({ success: true, data });
     } catch (err: any) {
@@ -62,6 +64,16 @@ export class VendorController {
     } catch (err: any) {
       const status = err.message.includes('Cannot delete') ? 409 : 400;
       res.status(status).json({ success: false, message: err.message });
+    }
+  }
+
+  async getLedger(req: Request, res: Response) {
+    try {
+      const id = parseInt(req.params.id, 10);
+      const data = await service.getLedger(id);
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(404).json({ success: false, message: err.message });
     }
   }
 }

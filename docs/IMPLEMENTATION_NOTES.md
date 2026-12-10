@@ -379,3 +379,97 @@ Executed via `backend/src/tests/test_all_17_scenarios.ts`:
   - Enabled format templates, `materialItems` import, `equipmentSubtotal`, and Step 3 Payment Slabs for `quotationType === 'materials'` in `QuotationForm.tsx`.
   - Added **Record Supplier Payment** modal & payment history in `SupplierInvoicesTab.tsx`, and enabled `site-surveys` & `allotments` for `moduleFilter === 'materials'` in `WorkspaceTabs.tsx`.
 - **Verification**: `backend/src/tests/test_materials_procurement_e2e.ts` passed all 8 E2E & regression checks; backend & frontend builds verified.
+
+
+---
+
+## Project-First Workflow Restructuring (2026-12-05)
+
+### Architecture Overview
+- **Workflow**: `Project First → Discipline Management → Vendor / Self Work → Vendor Quotation → Planning & Vendor Slabs → Module-Wise Tasks & Activity Logs → 3-Level Progress → Vendor Invoices → Vendor Payment Vouchers`
+- **Financial Separation**:
+  - **Customer Financial Management** (`quotations`, `payment_slabs` for `customer_project`, `discipline_demands`, `invoices`, `customer_receipt_vouchers`, `receipt_allocations`, `project_customers`, `project_allocations`) remains completely untouched and isolated.
+  - **Vendor Financial Management** (`vendor_quotations`, `vendor_quotation_items`, `discipline_plans`, `vendor_payment_slabs`, `vendor_invoices`, `vendor_payments`) operates independently and never mutates customer balances or customer payment slabs.
+
+### Database Migration (`167_project_first_workflow.sql`)
+- **`projects`**: Added `project_category`, `tax_id`, `tax_inclusive`, `billing_address`.
+- **`vendors` & `vendor_category_mappings`**: Added multi-category support (`labour`, `materials`, `discipline`), `currency_id`, `opening_balance`, `notes`, `documents_json`.
+- **`project_wbs` & `project_discipline_allocations`**: Added `discipline_category`, `work_type`, `work_ownership` (`vendor | self | split`), `attachments_json`, and multi-vendor/split allocations without duplicating `project_wbs`.
+- **`vendor_quotations` & `vendor_quotation_items`**: Dedicated vendor quotation schema with revision history and approval tracking.
+- **`discipline_plans` & `vendor_payment_slabs`**: Vendor-wise and self-managed plans plus independent vendor payment slabs (100% percentage validation, milestone achievement & approval gating).
+- **`tasks` & `task_activity_logs`**: Added `module_type` (`discipline | labour | materials`), `ownership_type`, `vendor_id`, `vendor_quotation_id`, `estimated_quantity`, `completed_quantity`, `unit`, `assigned_manager_id`, and `task_activity_logs`.
+- **`vendor_invoices`, `vendor_payments`, `invoice_templates`, `quotation_format_templates`**: Added `advance_adjusted`, `retention_amount`, `adjustment_amount`, `verified_by/at`, `approved_by/at`, `party_scope` (`customer | vendor`), `template_scope` (`customer | vendor_discipline | multi_discipline | self_estimate`), and seeded default vendor quotation/invoice/voucher templates + RBAC permissions.
+
+### Key Backend Endpoints (`/api/v1/project-first/*`)
+- `GET /projects/:projectId/overview` — Consolidated Project, Discipline, Vendor, Task, 4-Category Cost Summary, Customer Financial Summary, and P&L (zero double counting).
+- `GET/POST/PUT /projects/:projectId/disciplines` & `POST/DELETE /projects/:projectId/allocations` — Discipline & Work Ownership management.
+- `GET/POST /vendor-quotations`, `PATCH /vendor-quotations/:id/status`, `POST /vendor-quotations/:id/revise`, `GET /vendor-quotations/:id/pdf`
+- `GET /projects/:projectId/plans`, `POST /plans`, `POST /vendor-quotations/:vendorQuotationId/slabs`, `POST /vendor-slabs/:slabId/achieve`, `POST /vendor-slabs/:slabId/approve`, `GET /projects/:projectId/progress`
+- `GET/POST /vendor-invoices`, `POST /vendor-invoices/:id/verify`, `POST /vendor-invoices/:id/approve`, `GET /vendor-invoices/:id/pdf`
+- `GET /projects/:projectId/vendor-payments`, `POST /vendor-invoices/:invoiceId/payments`, `GET /vendor-payments/:id/pdf`
+- `GET /projects/:projectId/activity-logs`, `GET/POST /tasks/:id/activity-logs`, `POST /tasks/:id/approve`, `GET /vendors/:id/ledger`
+
+### Frontend & RBAC
+- `ProjectFirstTabs.tsx` integrated into `ProjectWorkspace.tsx` and `WorkspaceTabs.tsx` with module- and permission-gated tabs (`Overview`, `Disciplines`, `Vendor Quotations`, `Planning & Slabs`, `Progress`, `Vendor Invoices & Pay`, `Customer Slabs`, `Customer Billing`, `Activity Logs`).
+- Fixed RBAC gating in `Vendors.tsx` (`hasPermission`) and `QuotationFormatTemplates.tsx` (removed `|| true` bypass).
+
+
+---
+
+## Database Cleanup, Master Deduplication & Unique Constraints (2026-12-07)
+
+### Backup & Recovery
+- **Pre-cleanup backup**: `database/backups/pre_cleanup_20261207.sql` (3.0 MB, `--single-transaction --triggers`).
+- **Recovery command**: `mysql -u <user> -p <db_name> < database/backups/pre_cleanup_20261207.sql`
+
+### Safe Transactional Reset Script
+- **Script**: `backend/scripts/reset_business_data.ts` (requires `--confirm-reset` and blocks `NODE_ENV=production`).
+- Deletes all business/demo transactional tables in strict FK dependency order without `TRUNCATE TABLE`, preserving auth (`employees`, `roles`, `permissions`, `role_permissions`), `schema_migrations`, `company_profiles`, `system_settings`, and canonical master tables.
+
+### Before vs. After Record Counts
+| Table | Before | After | Action |
+|---|---:|---:|---|
+| `terms_templates` | 3,009 | 15 | Removed 2,994 duplicate boot-seed rows |
+| `taxes` | 2,775 | 19 | Removed 2,756 duplicate boot-seed rows |
+| `quotation_format_templates` | 28 | 16 | Removed 12 duplicate rows |
+| `disciplines` | 28 | 25 | Removed 3 duplicate rows |
+| `employees` / `roles` / `role_permissions` | 13 / 9 / 869 | 13 / 9 / 869 | Preserved |
+| `system_settings` / `company_profiles` | 40 / 1 | 40 / 1 | Preserved |
+| `projects` / `project_wbs` / `tasks` | 8 / 47 / 41 | 0 / 0 / 0 | Cleared |
+| `quotations` / `invoices` / `customer_receipt_vouchers` | 14 / 32 / 15 | 0 / 0 / 0 | Cleared |
+| `vendor_invoices` / `vendor_payments` / `audit_logs` | 6 / 3 / 621 | 0 / 0 / 0 | Cleared |
+
+### Database-Level Unique Constraints (`168_master_deduplication_and_unique_constraints.sql`)
+- Added generated `normalized_name` (`LOWER(TRIM(...))`) + `UNIQUE KEY` on:
+  - `disciplines` (`uq_disc_norm_name`)
+  - `work_breakdown_structures` (`uq_wbs_norm_name`)
+  - `taxes` (`uq_tax_norm_name_country` on `(normalized_name, country_id)`)
+  - `terms_templates` (`uq_terms_norm_name`)
+  - `labour_categories` (`uq_labcat_norm_name`)
+  - `materials` (`uq_mat_norm_name`)
+  - `project_types` (`uq_pt_norm_name`)
+  - `vendors` (`uq_vendor_norm_name`)
+  - `currencies` (`uq_cur_code` on `currency_code`)
+  - `quotation_format_templates` (`uq_qft_norm_scope` on `(normalized_name, module_context, template_scope)`)
+  - `invoice_templates` (`uq_it_norm_scope` on `(normalized_name, document_type, party_scope, country_id)`)
+- Hardened `VendorService.create`, `WbsService.createMasterWbs`, `MaterialService.createMaterial`, and `MasterService.createDiscipline` with normalized duplicate checks.
+
+
+## Quotation-Wise Execution, Task Progress Approval & Slab Payments (Migration 182)
+- **Database (`database/migrations/182_quotation_task_progress_approval.sql`)**: Added `progress_approval_status`, `submitted_progress_percentage`, `approved_progress_percentage`, `progress_submitted_by/at`, `progress_approved_by/at`, `progress_rejection_reason` to `tasks`, and `required_progress_percentage` to `payment_slabs` and `vendor_payment_slabs`.
+- **Backend APIs**:
+  - `POST /api/v1/tasks/:id/submit-progress`: Submits task progress for manager review and logs to `task_activity_logs`.
+  - `POST /api/v1/tasks/:id/approve-progress`: Approves or rejects submitted task progress and updates `approved_progress_percentage`.
+  - `GET /api/v1/quotations/:id/execution-dashboard`: Computes weighted approved quotation progress (`SUM(weight * approved_progress_percentage / 100) / SUM(weight) * 100`), planned vs actual hours/cost, task counts, and slab statuses (`Pending`, `Eligible`, `Partially Invoiced`, `Invoiced`, `Partially Paid`, `Paid`) strictly filtered by `quotationId`.
+- **Frontend**:
+  - `WorkspaceQuotationsTab.tsx`: Added the Quotation-Wise Execution Dashboard KPI strip and discipline-level Vendor & Slabs-Wise Payment cards.
+  - `Tasks.tsx`: Added quotation-scoped task filtering (`propQuotationId`), **Submit** / **Approve** / **Reject** progress actions, and **Pay & Receipt** vendor payment modal with PDF receipt download.
+
+
+## Country-Wise Invoice, Receipt & Survey Template Masters (Migration 183)
+- **Database (`database/migrations/183_country_template_masters_and_versioning.sql`)**:
+  - Created independent `receipt_templates` table (`customer_receipt` vs `vendor_voucher`, `country_id`, `design_style`, `page_size`, `orientation`, `layout_json`, `version`, `is_default`, `is_active`).
+  - Added `version` to `invoice_templates` and `site_survey_templates`, and `receipt_template_id` / `template_version` to `invoice_payments` and `vendor_payments`.
+  - Seeded 18 country-wise demo templates (2 Invoice, 2 Receipt, 2 Survey for each of India, UAE, and UK).
+- **Backend**: Added `/api/v1/receipt-templates` (`receiptTemplate.routes.ts`, `receiptTemplate.controller.ts`) with list, create, update, duplicate, and archive endpoints.
+- **Frontend**: Added `InvoiceTemplates.tsx` and `ReceiptTemplates.tsx` Master pages, wired into `App.tsx` and `Sidebar.tsx` under **Master**.

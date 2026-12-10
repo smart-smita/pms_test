@@ -281,6 +281,16 @@ export class WorkspaceBillingController {
     }
   }
 
+  static async getQuotationExecutionDashboard(req: Request, res: Response) {
+    try {
+      const quotationId = Number(req.params.id);
+      const data = await WorkspaceBillingService.getQuotationExecutionDashboard(quotationId);
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(err.statusCode || 500).json({ success: false, message: err.message });
+    }
+  }
+
   static async createExtraInvoice(req: Request, res: Response) {
     try {
       const userId = (req as any).user?.employee_id || (req as any).user?.user_id;

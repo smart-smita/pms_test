@@ -155,7 +155,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
               onChange={(e) => setSelectedWbsFilter(e.target.value)}
               style={{ fontSize: '0.82rem', minWidth: '180px' }}
             >
-              <option value="all">All WBS Disciplines ({materialsList.length})</option>
+              <option value="all">All Disciplines ({materialsList.length})</option>
               {wbsList.map((w: any) => (
                 <option key={w.id} value={String(w.id)}>
                   {w.wbs_name}
@@ -188,7 +188,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
           <thead>
             <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
               <th style={{ padding: '0.85rem 1rem' }}>Material Item & Spec</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Parent WBS</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Parent Discipline</th>
               <th style={{ padding: '0.85rem 1rem' }}>Planned Quantity</th>
               <th style={{ padding: '0.85rem 1rem' }}>Unit</th>
               <th style={{ padding: '0.85rem 1rem' }}>Unit Rate ({curSym})</th>
@@ -370,7 +370,7 @@ export const PlanningMaterialsTab: React.FC<PlanningMaterialsTabProps> = ({
       <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Add Material Requirement">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label className="form-label">Parent WBS Discipline *</label>
+            <label className="form-label">Parent Discipline *</label>
             <select
               className="form-select"
               value={newMaterialWbsId}

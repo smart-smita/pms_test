@@ -55,8 +55,8 @@ interface Props {
 }
 
 export const QuotationFormatTemplates: React.FC<Props> = ({ isEmbedded }) => {
-  const { user } = useAuth();
-  const canManage = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || true;
+  const { user, hasPermission } = useAuth();
+  const canManage = user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || hasPermission('quotation_templates', 'manage') || hasPermission('vendor_templates', 'manage');
   const { moduleFilter } = useModuleFilter();
   const { clientModuleConfiguration, isDisciplineEnabled, isLabourEnabled, isMaterialEnabled } = useWorkCategory();
 

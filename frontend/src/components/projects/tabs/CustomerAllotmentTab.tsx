@@ -26,10 +26,13 @@ interface CustomerAllotmentTabProps {
 
 export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
   projectId,
+  project,
   onNavigate,
   onRefreshProject,
 }) => {
   const [data, setData] = useState<any>(null);
+  const [directCustomers, setDirectCustomers] = useState<any[]>([]);
+  const [singleSlabsData, setSingleSlabsData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -58,6 +61,14 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
   const [allocToDelete, setAllocToDelete] = useState<any>(null);
   const [workspacePcId, setWorkspacePcId] = useState<number | null>(null);
   const [isBatchInvoicingOpen, setIsBatchInvoicingOpen] = useState(false);
+  const [isAddDirectCustOpen, setIsAddDirectCustOpen] = useState(false);
+  const [directCustForm, setDirectCustForm] = useState({
+    customer_id: '',
+    unit_number: '',
+    agreement_value: '',
+    catchup_mode: 'immediate_lump_sum' as 'immediate_lump_sum' | 'scheduled_installments',
+    generate_catchup_demand: true,
+  });
 
   // Forms
   const [allocForm, setAllocForm] = useState({
@@ -115,12 +126,18 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
       if (statusFilter) qs.set('status', statusFilter);
       if (categoryFilter) qs.set('category_id', categoryFilter);
       if (searchQuery.trim()) qs.set('search', searchQuery.trim());
-      const res = await apiRequest<any>(`/projects/${projectId}/consolidated-financials${qs.toString() ? `?${qs.toString()}` : ''}`);
+      const [res, custRes, slabsRes] = await Promise.all([
+        apiRequest<any>(`/projects/${projectId}/consolidated-financials${qs.toString() ? `?${qs.toString()}` : ''}`),
+        apiRequest<any[]>(`/projects/${projectId}/customer-slabs/customers`).catch(() => ({ success: false, data: [] })),
+        apiRequest<any>(`/projects/${projectId}/customer-slabs`).catch(() => ({ success: false, data: null })),
+      ]);
       if (res.success && res.data) {
         setData(res.data);
       } else {
         showError(res.message || 'Failed to load allocations & customer agreements');
       }
+      setDirectCustomers(custRes.success && Array.isArray(custRes.data) ? custRes.data : []);
+      setSingleSlabsData(slabsRes.success ? slabsRes.data : null);
     } catch (e: any) {
       showError(e.message);
     } finally {
@@ -661,6 +678,136 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
   const invSum = data?.inventory_summary || {};
   const fin = data?.consolidated_financials || {};
   const execCost = data?.execution_costs || {};
+  const isMultipleMode = (project?.customer_management_type || data?.project?.customer_management_type) === 'multiple_customers';
+
+  const handleSaveDirectCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!directCustForm.customer_id) return showError('Please select a customer');
+    if (!Number(directCustForm.agreement_value) || Number(directCustForm.agreement_value) <= 0) {
+      return showError('Please enter a valid dynamic agreement amount');
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<any>(`/projects/${projectId}/customer-slabs/customers`, {
+        method: 'POST',
+        body: JSON.stringify({
+          customer_id: Number(directCustForm.customer_id),
+          unit_number: directCustForm.unit_number.trim() || undefined,
+          agreement_value: Number(directCustForm.agreement_value),
+          catchup_mode: directCustForm.catchup_mode,
+          generate_catchup_demand: directCustForm.generate_catchup_demand,
+        }),
+      });
+      if (res.success) {
+        showSuccess('Customer added to project with dynamic agreement amount');
+        setIsAddDirectCustOpen(false);
+        setDirectCustForm({ customer_id: '', unit_number: '', agreement_value: '', catchup_mode: 'immediate_lump_sum', generate_catchup_demand: true });
+        await fetchConsolidated();
+        onRefreshProject?.();
+      } else {
+        showError(res.message || 'Failed to add project customer');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!isMultipleMode) {
+    const singleCust = directCustomers[0] || null;
+    const slabs = singleSlabsData?.slabs || [];
+    const totalAgreed = Number(singleCust?.agreement_value || data?.project?.budget_amount || project?.budget_amount || 0);
+    const totalInvoiced = Number(singleCust?.invoiced_amount || 0);
+    const totalPaid = Number(singleCust?.received_amount || 0);
+    const outstanding = Math.max(totalAgreed - totalPaid, 0);
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Users size={20} color="#10b981" /> Project Customer (Single Customer — Slab-Wise Payment Only)
+            </h2>
+            <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              Single customer projects bill strictly through milestone payment slabs configured in Customer Payment Terms.
+            </p>
+          </div>
+          <Badge variant="success">Slab-Wise Payment Only</Badge>
+        </div>
+
+        {loading ? (
+          <div className="glass-card" style={{ padding: '2.5rem', textAlign: 'center' }}><LoadingSpinner /></div>
+        ) : !singleCust ? (
+          <div className="glass-card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+            No customer linked to this project yet. Edit the project to assign a customer.
+          </div>
+        ) : (
+          <>
+            <div className="glass-card" style={{ padding: '1.15rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
+              <div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Customer</div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, marginTop: '0.2rem' }}>{singleCust.customer_name}</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{singleCust.customer_code || ''} {singleCust.country_name ? `• ${singleCust.country_name}` : ''}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Contract / Slab Total</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#6366f1', marginTop: '0.2rem' }}>{fmt(totalAgreed)}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Invoiced</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#3b82f6', marginTop: '0.2rem' }}>{fmt(totalInvoiced)}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Paid</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#10b981', marginTop: '0.2rem' }}>{fmt(totalPaid)}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Remaining Balance</div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: outstanding > 0 ? '#ef4444' : '#10b981', marginTop: '0.2rem' }}>{fmt(outstanding)}</div>
+              </div>
+            </div>
+
+            <div className="glass-card" style={{ padding: '1.15rem' }}>
+              <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '1rem', fontWeight: 700 }}>Customer Slab-Wise Payment Schedule</h3>
+              {slabs.length === 0 ? (
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                  No payment slabs configured yet. Go to <strong>2. Customer Payment Terms</strong> to configure slabs.
+                </div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                        <th style={{ padding: '0.5rem' }}>Slab</th>
+                        <th style={{ padding: '0.5rem', textAlign: 'right' }}>%</th>
+                        <th style={{ padding: '0.5rem', textAlign: 'right' }}>Slab Amount</th>
+                        <th style={{ padding: '0.5rem', textAlign: 'right' }}>Paid</th>
+                        <th style={{ padding: '0.5rem' }}>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {slabs.map((s: any) => (
+                        <tr key={s.slab_id || s.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '0.5rem', fontWeight: 600 }}>{s.slab_name}</td>
+                          <td style={{ padding: '0.5rem', textAlign: 'right' }}>{Number(s.percentage || 0)}%</td>
+                          <td style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 600 }}>{fmt(s.computed_amount || s.amount || 0)}</td>
+                          <td style={{ padding: '0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{fmt(s.paid_amount || 0)}</td>
+                          <td style={{ padding: '0.5rem' }}>
+                            <Badge variant={s.computed_status === 'Paid' ? 'success' : s.computed_status === 'Invoiced' || s.computed_status === 'Demanded' ? 'info' : 'warning'}>
+                              {s.computed_status || 'Pending'}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -687,8 +834,11 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
           <Button variant="secondary" onClick={openAddAllocation}>
             <Plus size={14} /> Add Allocation
           </Button>
+          <Button variant="secondary" onClick={() => setIsAddDirectCustOpen(true)}>
+            <UserPlus size={14} /> + Add Customer (Dynamic Amount)
+          </Button>
           <Button variant="secondary" onClick={() => openAssignCustomerModal()} disabled={availableAllocations.length === 0}>
-            <UserPlus size={14} /> Assign Customer
+            <UserPlus size={14} /> Assign to Unit
           </Button>
           <Button
             variant="primary"
@@ -818,6 +968,63 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
           </select>
         </div>
       </div>
+
+      {/* Direct Project Customers (Dynamic Agreements) */}
+      {directCustomers.length > 0 && (
+        <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Users size={17} color="#6366f1" /> Project Customers &amp; Dynamic Agreements ({directCustomers.length})
+            </h3>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                  <th style={{ padding: '0.5rem' }}>Customer</th>
+                  <th style={{ padding: '0.5rem' }}>Unit / Scope</th>
+                  <th style={{ padding: '0.5rem', textAlign: 'right' }}>Dynamic Agreement</th>
+                  <th style={{ padding: '0.5rem', textAlign: 'right' }}>Invoiced</th>
+                  <th style={{ padding: '0.5rem', textAlign: 'right' }}>Paid</th>
+                  <th style={{ padding: '0.5rem', textAlign: 'right' }}>Remaining</th>
+                  <th style={{ padding: '0.5rem' }}>Catch-Up</th>
+                  <th style={{ padding: '0.5rem', textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {directCustomers.map((dc: any) => {
+                  const agreed = Number(dc.agreement_value || 0);
+                  const paid = Number(dc.received_amount || 0);
+                  const rem = Math.max(agreed - paid, 0);
+                  return (
+                    <tr key={dc.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '0.5rem' }}>
+                        <div style={{ fontWeight: 600 }}>{dc.customer_name}</div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{dc.customer_code || ''}</div>
+                      </td>
+                      <td style={{ padding: '0.5rem' }}>{dc.unit_number || 'General Scope'}</td>
+                      <td style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 700 }}>{fmt(agreed)}</td>
+                      <td style={{ padding: '0.5rem', textAlign: 'right', color: '#3b82f6', fontWeight: 600 }}>{fmt(dc.invoiced_amount || 0)}</td>
+                      <td style={{ padding: '0.5rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{fmt(paid)}</td>
+                      <td style={{ padding: '0.5rem', textAlign: 'right', color: rem > 0 ? '#ef4444' : '#10b981', fontWeight: 700 }}>{fmt(rem)}</td>
+                      <td style={{ padding: '0.5rem', fontSize: '0.76rem' }}>
+                        {Number(dc.completed_catchup_amount || 0) > 0 ? fmt(dc.completed_catchup_amount) : '-'}
+                      </td>
+                      <td style={{ padding: '0.5rem', textAlign: 'right' }}>
+                        {typeof dc.id === 'number' && (
+                          <Button variant="secondary" style={{ padding: '0.28rem 0.55rem', fontSize: '0.75rem' }} onClick={() => setWorkspacePcId(dc.id)}>
+                            <Eye size={13} /> Workspace
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Table */}
       <div className="glass-card">
@@ -1226,6 +1433,64 @@ export const CustomerAllotmentTab: React.FC<CustomerAllotmentTabProps> = ({
           onRefreshProject?.();
         }}
       />
+
+      {/* Add Direct Project Customer (Dynamic Amount) Modal */}
+      <Modal
+        isOpen={isAddDirectCustOpen}
+        onClose={() => setIsAddDirectCustOpen(false)}
+        title="Add Project Customer (Dynamic Amount & Details)"
+      >
+        <form onSubmit={handleSaveDirectCustomer} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <SearchableSelect
+            label="Customer *"
+            placeholder="Search and select customer..."
+            options={customerOptions}
+            value={directCustForm.customer_id}
+            onChange={(v) => setDirectCustForm((prev) => ({ ...prev, customer_id: String(v) }))}
+            required
+          />
+          <div>
+            <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Unit / Scope / Lot Details</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="e.g. Villa 04, Phase 1, Floor 2"
+              value={directCustForm.unit_number}
+              onChange={(e) => setDirectCustForm((prev) => ({ ...prev, unit_number: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Dynamic Agreement Amount ({cur}) *</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              className="form-input"
+              placeholder="Enter customer-specific amount"
+              value={directCustForm.agreement_value}
+              onChange={(e) => setDirectCustForm((prev) => ({ ...prev, agreement_value: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Catch-Up Billing Mode (for Completed Terms)</label>
+            <select
+              className="form-input"
+              value={directCustForm.catchup_mode}
+              onChange={(e) => setDirectCustForm((prev) => ({ ...prev, catchup_mode: e.target.value as any }))}
+            >
+              <option value="immediate_lump_sum">Immediate Lump Sum Catch-Up Demand</option>
+              <option value="scheduled_installments">Scheduled Installments</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <Button type="button" variant="secondary" onClick={() => setIsAddDirectCustOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={submitting}>
+              {submitting ? 'Adding...' : 'Add Customer'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

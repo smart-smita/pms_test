@@ -4,6 +4,7 @@ import { Button } from '../components/common/Button';
 import { Modal } from '../components/common/Modal';
 import { FormInput } from '../components/forms/FormInput';
 import { FormSelect } from '../components/forms/FormSelect';
+import { SearchableSelect, SearchableOption } from '../components/common/SearchableSelect';
 import { Badge } from '../components/common/Badge';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { showSuccess, showError } from '../utils/toast';
@@ -41,6 +42,8 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
   const [templates, setTemplates] = useState<WbsTemplate[]>([]);
   const [projectTypesList, setProjectTypesList] = useState<ProjectTypeMaster[]>([]);
   const [wbsMasterList, setWbsMasterList] = useState<WbsMaster[]>([]);
+  const [disciplineMasterList, setDisciplineMasterList] = useState<any[]>([]);
+  const [unitMasterList, setUnitMasterList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Filters
@@ -70,6 +73,47 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
   
   // Details list: items having project_type_id and parent_id
   const [formDetails, setFormDetails] = useState<WbsTemplateDetail[]>([]);
+
+  // Quick Add Discipline Master modal state
+  const [quickDiscModalNodeId, setQuickDiscModalNodeId] = useState<string | number | null>(null);
+  const [quickDiscName, setQuickDiscName] = useState('');
+  const [quickDiscCode, setQuickDiscCode] = useState('');
+  const [quickDiscDesc, setQuickDiscDesc] = useState('');
+  const [isSavingQuickDisc, setIsSavingQuickDisc] = useState(false);
+
+  const handleSaveQuickDiscipline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickDiscName.trim()) return showError('Discipline name is required');
+    setIsSavingQuickDisc(true);
+    try {
+      const res = await apiRequest<any[]>('/masters/disciplines', {
+        method: 'POST',
+        body: JSON.stringify({
+          discipline_name: quickDiscName.trim(),
+          discipline_code: quickDiscCode.trim() || undefined,
+          description: quickDiscDesc.trim() || undefined,
+        }),
+      });
+      if (res.success && Array.isArray(res.data)) {
+        setDisciplineMasterList(res.data);
+        const created = res.data.find(
+          (d: any) => d.discipline_name?.trim().toLowerCase() === quickDiscName.trim().toLowerCase()
+        );
+        if (quickDiscModalNodeId && created) {
+          handleUpdateNode(quickDiscModalNodeId, 'wbs_name', created.discipline_name);
+          handleUpdateNode(quickDiscModalNodeId, 'wbs_code', created.discipline_code);
+        }
+        showSuccess(`Discipline "${quickDiscName.trim()}" added to Discipline Master`);
+        setQuickDiscModalNodeId(null);
+      } else {
+        showError(res.message || 'Failed to add discipline');
+      }
+    } catch (err: any) {
+      showError(err.message || 'Failed to add discipline');
+    } finally {
+      setIsSavingQuickDisc(false);
+    }
+  };
 
   // Expanded Nodes
   const [expandedNodes, setExpandedNodes] = useState<Set<string | number>>(new Set());
@@ -125,14 +169,18 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
 
   const fetchAll = useCallback(async () => {
     setIsLoading(true);
-    const [tRes, ptRes, wbsRes] = await Promise.all([
+    const [tRes, ptRes, wbsRes, discRes, unitRes] = await Promise.all([
       apiRequest<WbsTemplate[]>('/wbs-templates'),
       apiRequest<ProjectTypeMaster[]>('/masters/project-types'),
       apiRequest<WbsMaster[]>('/wbs'),
+      apiRequest<any[]>('/masters/disciplines'),
+      apiRequest<any[]>('/masters/units'),
     ]);
     if (tRes.success && tRes.data) setTemplates(tRes.data);
     if (ptRes.success && ptRes.data) setProjectTypesList(ptRes.data);
     if (wbsRes.success && wbsRes.data) setWbsMasterList(wbsRes.data);
+    if (discRes.success && discRes.data) setDisciplineMasterList(discRes.data);
+    if (unitRes.success && unitRes.data) setUnitMasterList(unitRes.data);
     setIsLoading(false);
   }, []);
 
@@ -253,7 +301,12 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
       parent_id: parentId,
       wbs_name: '',
       wbs_code: '',
+      scope: '',
       description: '',
+      unit: 'L.S',
+      quantity: 1,
+      rate: 0,
+      amount: 0,
       sort_order: siblings.length,
     };
 
@@ -276,6 +329,11 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
           updated.wbs_name = master.wbs_name;
           updated.wbs_code = master.wbs_code;
         }
+      }
+      if (field === 'quantity' || field === 'rate') {
+        const q = Number(field === 'quantity' ? val : (updated.quantity ?? 1));
+        const r = Number(field === 'rate' ? val : (updated.rate ?? 0));
+        updated.amount = Math.round(q * r * 100) / 100;
       }
       return updated;
     }));
@@ -438,11 +496,19 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
                   {node.children.length} {node.children.length === 1 ? 'child' : 'children'}
                 </span>
               )}
-              {node.description && (
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginLeft: 'auto' }}>
-                  {node.description}
+              {node.scope && (
+                <span style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', fontWeight: 600 }}>
+                  • {node.scope}
                 </span>
               )}
+              {node.description && (
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                  — {node.description}
+                </span>
+              )}
+              <span style={{ marginLeft: 'auto', fontSize: '0.82rem', fontWeight: 700, color: '#10b981' }}>
+                {Number(node.quantity ?? 1)} {node.unit || 'L.S'} × {Number(node.rate ?? 0).toFixed(2)} = {Number(node.amount ?? (Number(node.quantity ?? 1) * Number(node.rate ?? 0))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
             </div>
           </div>
 
@@ -625,73 +691,137 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
             </div>
           </div>
 
-          {/* Bottom Row: Responsive Inputs (Code, Name, Master autofill) */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '0.5rem',
-              alignItems: 'center',
-            }}
-          >
-            <div style={{ maxWidth: '140px', minWidth: '100px' }}>
-              <input
-                type="text"
-                placeholder="Code *"
-                value={node.wbs_code || ''}
-                onChange={(e) => handleUpdateNode(node.id, 'wbs_code', e.target.value)}
-                style={{
-                  width: '100%',
-                  height: '34px',
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)',
-                  borderRadius: '6px',
-                  padding: '0 0.6rem',
-                  fontSize: '0.82rem',
-                  fontFamily: 'monospace',
-                  fontWeight: 600,
-                }}
-              />
+          {/* Bottom Row: Discipline Name (Searchable), Scope/Item, Description, Qty, Unit (Searchable), Rate, Amount */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1.3fr) minmax(180px, 1.3fr) minmax(180px, 1.4fr)', gap: '0.6rem', alignItems: 'end' }}>
+              <div>
+                <SearchableSelect
+                  label="Discipline Name"
+                  required
+                  placeholder="Select Discipline..."
+                  options={(() => {
+                    const opts: SearchableOption[] = disciplineMasterList
+                      .filter((d) => String(d.status || 'active').toLowerCase() !== 'inactive')
+                      .map((d) => ({
+                        value: d.discipline_name,
+                        label: d.discipline_name,
+                        code: d.discipline_code,
+                      }));
+                    if (node.wbs_name && !opts.some((o) => o.value === node.wbs_name)) {
+                      opts.unshift({ value: node.wbs_name, label: node.wbs_name, code: node.wbs_code });
+                    }
+                    return opts;
+                  })()}
+                  value={node.wbs_name || ''}
+                  onChange={(val, opt) => {
+                    handleUpdateNode(node.id, 'wbs_name', String(val));
+                    if (opt?.code) handleUpdateNode(node.id, 'wbs_code', opt.code);
+                  }}
+                  onAddNew={() => {
+                    setQuickDiscModalNodeId(node.id);
+                    setQuickDiscName('');
+                    setQuickDiscCode('');
+                    setQuickDiscDesc('');
+                  }}
+                  addNewLabel="+ Add New Discipline"
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.25rem' }}>
+                  Scope / Item Name
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Turnkey Electrical Fitout"
+                  value={node.scope || ''}
+                  onChange={(e) => handleUpdateNode(node.id, 'scope', e.target.value)}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.25rem' }}>
+                  Specifications / Description
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Technical specs or work description..."
+                  value={node.description || ''}
+                  onChange={(e) => handleUpdateNode(node.id, 'description', e.target.value)}
+                />
+              </div>
             </div>
-            <div style={{ minWidth: '200px', flex: 2 }}>
-              <input
-                type="text"
-                placeholder="Discipline Name (e.g. Civil Works, Drainage, Pipe Installation) *"
-                value={node.wbs_name || ''}
-                onChange={(e) => handleUpdateNode(node.id, 'wbs_name', e.target.value)}
-                style={{
-                  width: '100%',
-                  height: '34px',
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)',
-                  borderRadius: '6px',
-                  padding: '0 0.65rem',
-                  fontSize: '0.84rem',
-                }}
-              />
-            </div>
-            <div style={{ minWidth: '200px', flex: 1.5 }}>
-              <select
-                value={node.wbs_id || ''}
-                onChange={(e) => handleUpdateNode(node.id, 'wbs_id', e.target.value ? Number(e.target.value) : null)}
-                style={{
-                  width: '100%',
-                  height: '34px',
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-secondary)',
-                  borderRadius: '6px',
-                  padding: '0 0.6rem',
-                  fontSize: '0.8rem',
-                }}
-              >
-                <option value="">Link to Master WBS (Optional)...</option>
-                {wbsMasterList.map(w => (
-                  <option key={w.id} value={w.id}>{w.wbs_code} - {w.wbs_name}</option>
-                ))}
-              </select>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.6rem', alignItems: 'end', background: 'var(--bg-secondary)', padding: '0.6rem 0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Qty</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="form-input"
+                  value={node.quantity ?? 1}
+                  onChange={(e) => handleUpdateNode(node.id, 'quantity', Math.max(0, parseFloat(e.target.value) || 0))}
+                />
+              </div>
+              <div>
+                <SearchableSelect
+                  label="Unit"
+                  placeholder="Select Unit..."
+                  options={(() => {
+                    const opts: SearchableOption[] = unitMasterList
+                      .filter((u) => u.is_active === undefined || u.is_active === 1 || u.status === 'active' || u.status === 1)
+                      .map((u) => {
+                        const sym = u.unit_symbol || u.unit_code || u.unit_name;
+                        return { value: sym, label: `${u.unit_name} (${sym})`, code: sym };
+                      });
+                    if (node.unit && !opts.some((o) => o.value === node.unit)) {
+                      opts.unshift({ value: node.unit, label: node.unit });
+                    }
+                    return opts;
+                  })()}
+                  value={node.unit || 'L.S'}
+                  onChange={(val) => handleUpdateNode(node.id, 'unit', String(val))}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Rate</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  className="form-input"
+                  value={node.rate ?? 0}
+                  onChange={(e) => handleUpdateNode(node.id, 'rate', Math.max(0, parseFloat(e.target.value) || 0))}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Amount</label>
+                <div style={{ padding: '0.45rem 0.65rem', borderRadius: '6px', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)', color: '#10b981', fontWeight: 700, fontSize: '0.9rem', textAlign: 'right' }}>
+                  {Number(node.amount ?? (Number(node.quantity ?? 1) * Number(node.rate ?? 0))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Notes</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Row notes..."
+                  value={node.notes || ''}
+                  onChange={(e) => handleUpdateNode(node.id, 'notes', e.target.value)}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.2rem' }}>Status</label>
+                <select
+                  className="form-input"
+                  value={node.status || 'active'}
+                  onChange={(e) => handleUpdateNode(node.id, 'status', e.target.value)}
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1849,6 +1979,44 @@ export const WbsTemplates: React.FC<WbsTemplatesProps> = ({ isEmbedded, initialA
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* QUICK ADD DISCIPLINE MASTER MODAL */}
+      <Modal
+        isOpen={!!quickDiscModalNodeId}
+        onClose={() => setQuickDiscModalNodeId(null)}
+        title="Add New Discipline to Master"
+      >
+        <form onSubmit={handleSaveQuickDiscipline} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <FormInput
+            label="Discipline Name"
+            type="text"
+            value={quickDiscName}
+            onChange={(e) => setQuickDiscName(e.target.value)}
+            placeholder="e.g., Acoustic Treatment, Solar PV"
+            required
+          />
+          <FormInput
+            label="Discipline Code (Optional)"
+            type="text"
+            value={quickDiscCode}
+            onChange={(e) => setQuickDiscCode(e.target.value)}
+            placeholder="Auto-generated if blank"
+          />
+          <FormInput
+            label="Description (Optional)"
+            type="text"
+            value={quickDiscDesc}
+            onChange={(e) => setQuickDiscDesc(e.target.value)}
+            placeholder="Short specification or scope note"
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+            <Button type="button" variant="secondary" onClick={() => setQuickDiscModalNodeId(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={isSavingQuickDisc}>
+              {isSavingQuickDisc ? 'Saving...' : 'Save & Select'}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       {/* DELETE MODAL */}

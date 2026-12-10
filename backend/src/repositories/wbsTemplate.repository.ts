@@ -33,10 +33,17 @@ export interface WbsTemplateDetailRow {
   project_type_id: number;
   project_type_name?: string;
   parent_id: number | null;
-  wbs_id: number | null;
+  wbs_id?: number | null;
+  wbs_name: string;
   wbs_code?: string;
-  wbs_name?: string;
+  scope?: string;
   description?: string;
+  unit?: string;
+  quantity?: number;
+  rate?: number;
+  amount?: number;
+  notes?: string;
+  status?: 'active' | 'inactive';
   sort_order: number;
   created_at?: string;
   updated_at?: string;
@@ -264,13 +271,23 @@ export class WbsTemplateRepository {
     wbs_id?: number | null;
     wbs_name?: string;
     wbs_code?: string;
+    scope?: string;
     description?: string;
+    unit?: string;
+    quantity?: number;
+    rate?: number;
+    amount?: number;
+    notes?: string;
+    status?: 'active' | 'inactive';
     sort_order?: number;
   }): Promise<number> {
+    const qty = Number(data.quantity ?? 1);
+    const rate = Number(data.rate ?? 0);
+    const amount = data.amount !== undefined ? Number(data.amount) : Math.round(qty * rate * 100) / 100;
     const [result] = await dbPool.execute<ResultSetHeader>(
       `INSERT INTO wbs_template_details
-         (template_id, project_type_id, parent_id, wbs_id, wbs_name, wbs_code, description, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (template_id, project_type_id, parent_id, wbs_id, wbs_name, wbs_code, scope, description, unit, quantity, rate, amount, notes, status, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.template_id,
         data.project_type_id,
@@ -278,7 +295,14 @@ export class WbsTemplateRepository {
         data.wbs_id || null,
         data.wbs_name || '',
         data.wbs_code || null,
+        data.scope || null,
         data.description || null,
+        data.unit || 'L.S',
+        qty,
+        rate,
+        amount,
+        data.notes || null,
+        data.status || 'active',
         data.sort_order || 0,
       ]
     );
@@ -293,7 +317,14 @@ export class WbsTemplateRepository {
     if (data.wbs_id !== undefined) { fields.push('wbs_id = ?'); params.push(data.wbs_id); }
     if (data.wbs_name !== undefined) { fields.push('wbs_name = ?'); params.push(data.wbs_name); }
     if (data.wbs_code !== undefined) { fields.push('wbs_code = ?'); params.push(data.wbs_code); }
+    if (data.scope !== undefined) { fields.push('scope = ?'); params.push(data.scope || null); }
     if (data.description !== undefined) { fields.push('description = ?'); params.push(data.description || null); }
+    if (data.unit !== undefined) { fields.push('unit = ?'); params.push(data.unit || 'L.S'); }
+    if (data.quantity !== undefined) { fields.push('quantity = ?'); params.push(Number(data.quantity)); }
+    if (data.rate !== undefined) { fields.push('rate = ?'); params.push(Number(data.rate)); }
+    if (data.amount !== undefined) { fields.push('amount = ?'); params.push(Number(data.amount)); }
+    if (data.notes !== undefined) { fields.push('notes = ?'); params.push(data.notes || null); }
+    if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status || 'active'); }
     if (data.sort_order !== undefined) { fields.push('sort_order = ?'); params.push(data.sort_order); }
     if (!fields.length) return false;
     params.push(id);
@@ -348,7 +379,14 @@ export class WbsTemplateRepository {
         wbs_id: d.wbs_id,
         wbs_name: d.wbs_name,
         wbs_code: d.wbs_code,
+        scope: d.scope,
         description: d.description,
+        unit: d.unit,
+        quantity: d.quantity,
+        rate: d.rate,
+        amount: d.amount,
+        notes: d.notes,
+        status: d.status,
         sort_order: d.sort_order || i,
       });
       idMap.set(d.id, newDetailId);

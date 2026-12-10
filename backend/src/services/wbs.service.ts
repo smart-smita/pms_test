@@ -47,9 +47,18 @@ export class WbsService {
   }
 
   async createMasterWbs(data: { wbs_code: string; wbs_name: string; description?: string }) {
-    const existing = await this.wbsRepo.findMasterByCode(data.wbs_code);
-    if (existing) throw new Error('WBS code already exists');
-    const id = await this.wbsRepo.createMaster(data);
+    const trimmedName = data.wbs_name.trim();
+    const { dbPool } = await import('../config/db');
+    const [dupName]: any = await dbPool.query(
+      `SELECT * FROM work_breakdown_structures WHERE LOWER(TRIM(wbs_name)) = LOWER(?) LIMIT 1`,
+      [trimmedName]
+    );
+    if (dupName.length > 0) {
+      return dupName[0];
+    }
+    const existing = await this.wbsRepo.findMasterByCode(data.wbs_code.trim());
+    if (existing) return existing;
+    const id = await this.wbsRepo.createMaster({ ...data, wbs_code: data.wbs_code.trim(), wbs_name: trimmedName });
     return await this.wbsRepo.findMasterById(id);
   }
 

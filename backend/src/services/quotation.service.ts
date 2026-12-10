@@ -1,11 +1,51 @@
 import { QuotationRepository, CreateQuotationDTO, QuotationDisciplineDTO } from '../repositories/quotation.repository';
 import { CalculationService } from './calculation.service';
 import { PaymentTermService } from './paymentTerm.service';
+import { SettingService } from './setting.service';
 import { generateQuotationPDF } from '../utils/pdfGenerator';
 import { Response } from 'express';
 import { dbPool } from '../config/db';
 
 export class QuotationService {
+  private static async validateModuleConfiguration(projectId: number | null | undefined, qType: string): Promise<void> {
+    const cfg = await SettingService.getWorkCategoriesConfig();
+    const clientCfg = cfg.client_module_configuration;
+
+    if (clientCfg === 'labour_only' && qType !== 'labour') {
+      throw new Error(`Quotation type '${qType}' is not allowed. Client module configuration is Labour Only.`);
+    }
+    if (clientCfg === 'materials_only' && qType !== 'materials') {
+      throw new Error(`Quotation type '${qType}' is not allowed. Client module configuration is Materials Only.`);
+    }
+    if (clientCfg === 'discipline_only' && qType !== 'discipline') {
+      throw new Error(`Quotation type '${qType}' is not allowed. Client module configuration is Discipline Only.`);
+    }
+    if (qType === 'combined' && (!cfg.is_labour_enabled || !cfg.is_material_enabled)) {
+      throw new Error(`Quotation type 'combined' requires both Labour and Materials modules to be enabled.`);
+    }
+
+    if (projectId) {
+      const [pMods]: any = await dbPool.execute(
+        `SELECT module_type FROM project_modules WHERE project_id = ?`,
+        [projectId]
+      );
+      if (pMods && pMods.length > 0) {
+        const allowedModules: string[] = pMods.map((m: any) => m.module_type);
+        if (qType === 'combined') {
+          if (!allowedModules.includes('labour') || !allowedModules.includes('materials')) {
+            throw new Error(`Quotation type 'combined' is not permitted because the selected project does not have both Labour and Materials enabled (Enabled: ${allowedModules.join(', ')})`);
+          }
+        } else if (qType === 'discipline') {
+          if (!cfg.is_discipline_enabled) {
+            throw new Error(`Quotation type 'discipline' is disabled in client module configuration.`);
+          }
+        } else if (!allowedModules.includes(qType)) {
+          throw new Error(`Quotation type '${qType}' is not permitted for the selected project. Project only allows: ${allowedModules.join(', ')}`);
+        }
+      }
+    }
+  }
+
   private static async validateMultiCustomerLink(
     projectId: number | null | undefined,
     customerId: number,
@@ -96,10 +136,17 @@ export class QuotationService {
         { statusCode: 400 }
       );
     }
-    throw Object.assign(
-      new Error('Multi-customer projects require selecting an Allocation / Unit for the quotation.'),
-      { statusCode: 400 }
+    const [allocCnt]: any = await dbPool.query(
+      `SELECT COUNT(*) AS cnt FROM project_allocations WHERE project_id = ? AND is_deleted = 0`,
+      [projectId]
     );
+    if (Number(allocCnt[0]?.cnt || 0) > 0) {
+      throw Object.assign(
+        new Error('Multi-customer projects require selecting an Allocation / Unit for the quotation.'),
+        { statusCode: 400 }
+      );
+    }
+    return { allocation_id: null, project_customer_id: null };
   }
 
   static async getAll(filters: { customer_id?: number; project_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
@@ -129,23 +176,19 @@ export class QuotationService {
       data.allocation_id = link.allocation_id;
     }
 
-    // Validate quotation type against project's enabled modules
-    if (data.project_id) {
-      const [pMods]: any = await dbPool.execute(
-        `SELECT module_type FROM project_modules WHERE project_id = ?`,
-        [data.project_id]
-      );
-      if (pMods && pMods.length > 0) {
-        const allowedModules: string[] = pMods.map((m: any) => m.module_type);
-        const qType = (data.quotation_type || 'discipline') as string;
-        if (qType === 'combined') {
-          if (!allowedModules.includes('labour') || !allowedModules.includes('materials')) {
-            throw new Error(`Quotation type 'combined' is not permitted because the selected project does not have both Labour and Materials enabled (Enabled: ${allowedModules.join(', ')})`);
-          }
-        } else if (!allowedModules.includes(qType)) {
-          throw new Error(`Quotation type '${qType}' is not permitted for the selected project. Project only allows: ${allowedModules.join(', ')}`);
-        }
-      }
+    // Validate quotation type against client module configuration & project's enabled modules
+    const qType = (data.quotation_type || 'discipline') as string;
+    await this.validateModuleConfiguration(data.project_id, qType);
+
+    // Enforce Discipline-Only Costing rule in quotations (Labour & Materials actuals are managed in Tasks)
+    if (qType !== 'combined' && Array.isArray(disciplines)) {
+      disciplines.forEach((d: any) => {
+        d.labours = [];
+        d.materials = [];
+        d.contractors = [];
+        d.equipment = [];
+        d.other_expenses = [];
+      });
     }
 
     // Run unified decimal-safe calculations
@@ -277,21 +320,16 @@ export class QuotationService {
       data.allocation_id = link.allocation_id;
     }
     const checkQType = (data.quotation_type || existing.quotation_type || 'discipline') as string;
-    if (checkProjectId) {
-      const [pMods]: any = await dbPool.execute(
-        `SELECT module_type FROM project_modules WHERE project_id = ?`,
-        [checkProjectId]
-      );
-      if (pMods && pMods.length > 0) {
-        const allowedModules: string[] = pMods.map((m: any) => m.module_type);
-        if (checkQType === 'combined') {
-          if (!allowedModules.includes('labour') || !allowedModules.includes('materials')) {
-            throw new Error(`Quotation type 'combined' is not permitted because the selected project does not have both Labour and Materials enabled (Enabled: ${allowedModules.join(', ')})`);
-          }
-        } else if (!allowedModules.includes(checkQType)) {
-          throw new Error(`Quotation type '${checkQType}' is not permitted for the selected project. Project only allows: ${allowedModules.join(', ')}`);
-        }
-      }
+    await this.validateModuleConfiguration(checkProjectId, checkQType);
+
+    if (checkQType !== 'combined' && Array.isArray(disciplines)) {
+      disciplines.forEach((d: any) => {
+        d.labours = [];
+        d.materials = [];
+        d.contractors = [];
+        d.equipment = [];
+        d.other_expenses = [];
+      });
     }
 
     if (disciplines && disciplines.length > 0) {

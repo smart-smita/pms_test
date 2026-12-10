@@ -99,7 +99,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
     : isLabourOnly
     ? [
         { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
-        { id: 'wbs', label: 'Work Breakdown (WBS)', icon: <Layers size={15} /> },
+        { id: 'wbs', label: 'Discipline Planning', icon: <Layers size={15} /> },
         { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
         { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
         { id: 'labour', label: 'Labour Roles & Crew', icon: <Briefcase size={15} /> },
@@ -111,7 +111,7 @@ export const PlanningHeader: React.FC<PlanningHeaderProps> = ({
       ]
     : [
         { id: 'overview', label: 'Overview', icon: <FileText size={15} /> },
-        { id: 'wbs', label: 'Work Breakdown (WBS)', icon: <Layers size={15} /> },
+        { id: 'wbs', label: 'Discipline Planning', icon: <Layers size={15} /> },
         { id: 'tasks', label: 'Task Planning', icon: <Briefcase size={15} /> },
         { id: 'dependencies', label: 'Dependencies', icon: <History size={15} /> },
         { id: 'labour', label: 'Labour', icon: <Briefcase size={15} /> },

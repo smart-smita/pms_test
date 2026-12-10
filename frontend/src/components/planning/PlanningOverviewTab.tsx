@@ -284,7 +284,7 @@ export const PlanningOverviewTab: React.FC<PlanningOverviewTabProps> = ({ planni
               );
             })}
             {wbsList.length === 0 && (
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No WBS disciplines imported yet.</p>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No disciplines imported yet.</p>
             )}
           </div>
         </div>

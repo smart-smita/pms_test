@@ -118,6 +118,8 @@ export const Vendors: React.FC = () => {
     swift_bic: '',
     iban: '',
     payment_terms_days: 30,
+    opening_balance: 0,
+    categories: ['discipline'] as ('labour' | 'materials' | 'discipline')[],
     status: 'active' as 'active' | 'inactive'
   });
 
@@ -193,6 +195,8 @@ export const Vendors: React.FC = () => {
       swift_bic: '',
       iban: '',
       payment_terms_days: 30,
+      opening_balance: 0,
+      categories: ['discipline'],
       status: 'active'
     });
     setFormErrors({});
@@ -235,6 +239,10 @@ export const Vendors: React.FC = () => {
       swift_bic: v.swift_bic || '',
       iban: v.iban || '',
       payment_terms_days: v.payment_terms_days || 30,
+      opening_balance: Number((v as any).opening_balance || 0),
+      categories: Array.isArray((v as any).categories) && (v as any).categories.length > 0
+        ? (v as any).categories
+        : (v.vendor_type === 'material' ? ['materials'] : v.vendor_type === 'contractor' ? ['discipline', 'labour'] : ['discipline']),
       status: v.status
     });
     setFormErrors({});
@@ -243,14 +251,38 @@ export const Vendors: React.FC = () => {
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
-    if (!formData.vendor_name.trim()) errs.vendor_name = 'Vendor name is required';
-    if (!formData.vendor_code.trim()) errs.vendor_code = 'Vendor code is required';
+    const nameLower = formData.vendor_name.trim().toLowerCase();
+    const codeLower = formData.vendor_code.trim().toLowerCase();
+    const taxLower = formData.tax_identifier_value.trim().toLowerCase();
+    const phoneDigits = formData.phone.replace(/[^\d]/g, '');
+
+    if (!nameLower) errs.vendor_name = 'Vendor name is required';
+    if (!codeLower) errs.vendor_code = 'Vendor code is required';
+
+    const dupVendor = vendors.find((v) => {
+      if (editingVendor && v.vendor_id === editingVendor.vendor_id) return false;
+      if (nameLower && v.vendor_name?.trim().toLowerCase() === nameLower) return true;
+      if (codeLower && v.vendor_code?.trim().toLowerCase() === codeLower) return true;
+      if (taxLower && (v.tax_identifier_value || v.gst_number || '').trim().toLowerCase() === taxLower) return true;
+      return false;
+    });
+    if (dupVendor) {
+      if (dupVendor.vendor_name?.trim().toLowerCase() === nameLower) {
+        errs.vendor_name = `Vendor "${dupVendor.vendor_name}" already exists`;
+      }
+      if (dupVendor.vendor_code?.trim().toLowerCase() === codeLower) {
+        errs.vendor_code = `Vendor code "${dupVendor.vendor_code}" already exists`;
+      }
+      if (taxLower && (dupVendor.tax_identifier_value || dupVendor.gst_number || '').trim().toLowerCase() === taxLower) {
+        errs.tax_identifier = `${countryConfig.tax_id_label} already registered to ${dupVendor.vendor_name}`;
+      }
+    }
+
     if (formData.email && !formData.email.includes('@')) errs.email = 'Invalid email address';
 
     // International Phone Validation (7-15 digits)
     if (formData.phone) {
-      const digits = formData.phone.replace(/[^\d]/g, '');
-      if (digits.length < 7 || digits.length > 15) {
+      if (phoneDigits.length < 7 || phoneDigits.length > 15) {
         errs.phone = 'Phone number must contain between 7 and 15 digits';
       }
     }
@@ -382,7 +414,23 @@ export const Vendors: React.FC = () => {
     },
     {
       header: 'Category Type',
-      accessor: (row) => getTypeBadge(row.vendor_type)
+      accessor: (row) => {
+        const cats: string[] = Array.isArray((row as any).categories) ? (row as any).categories : [];
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+            {getTypeBadge(row.vendor_type)}
+            {cats.length > 0 && (
+              <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                {cats.map((c) => (
+                  <span key={c} style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem', borderRadius: '999px', background: 'rgba(79,70,229,0.12)', color: '#6366f1', fontWeight: 600, textTransform: 'capitalize' }}>
+                    {c}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
     },
     {
       header: 'Contact Person',
@@ -430,25 +478,29 @@ export const Vendors: React.FC = () => {
       header: 'Actions',
       accessor: (row) => (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => openEditModal(row)}
-            title="Edit Vendor"
-          >
-            <Edit size={16} />
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              setDeletingVendor(row);
-              setIsDeleteModalOpen(true);
-            }}
-            title="Deactivate Vendor"
-          >
-            <Trash2 size={16} color="var(--danger)" />
-          </Button>
+          {hasPermission('vendors', 'update') && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => openEditModal(row)}
+              title="Edit Vendor"
+            >
+              <Edit size={16} />
+            </Button>
+          )}
+          {hasPermission('vendors', 'delete') && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setDeletingVendor(row);
+                setIsDeleteModalOpen(true);
+              }}
+              title="Deactivate Vendor"
+            >
+              <Trash2 size={16} color="var(--danger)" />
+            </Button>
+          )}
         </div>
       )
     }
@@ -467,9 +519,11 @@ export const Vendors: React.FC = () => {
             Manage approved vendors, material suppliers, equipment plant agencies, and civil subcontractors
           </p>
         </div>
-        <Button onClick={openCreateModal} variant="primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Plus size={18} /> Add Supplier / Contractor
-        </Button>
+        {hasPermission('vendors', 'create') && (
+          <Button onClick={openCreateModal} variant="primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Plus size={18} /> Add Supplier / Contractor
+          </Button>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -614,7 +668,7 @@ export const Vendors: React.FC = () => {
                   required
                 />
                 <FormSelect
-                  label="Vendor Category"
+                  label="Vendor Type"
                   value={formData.vendor_type}
                   onChange={(e) => setFormData({ ...formData, vendor_type: e.target.value as any })}
                   options={[
@@ -625,6 +679,64 @@ export const Vendors: React.FC = () => {
                   ]}
                   required
                 />
+                <FormInput
+                  label="Opening Balance"
+                  type="number"
+                  step="0.01"
+                  value={String(formData.opening_balance ?? 0)}
+                  onChange={(e) => setFormData({ ...formData, opening_balance: Number(e.target.value) || 0 })}
+                />
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '0.4rem' }}>
+                    Vendor Categories (Single, Multi-Select, or All) <span style={{ color: '#ef4444' }}>*</span>
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    {(['labour', 'materials', 'discipline'] as const).map((cat) => {
+                      const active = formData.categories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? formData.categories.filter((c) => c !== cat)
+                              : [...formData.categories, cat];
+                            setFormData({ ...formData, categories: next.length ? next : [cat] });
+                          }}
+                          style={{
+                            padding: '0.4rem 0.85rem',
+                            borderRadius: '999px',
+                            border: active ? '1px solid #4f46e5' : '1px solid var(--border-color)',
+                            background: active ? '#4f46e5' : 'var(--bg-secondary)',
+                            color: active ? '#ffffff' : 'var(--text-primary)',
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            textTransform: 'capitalize',
+                          }}
+                        >
+                          {active ? '✓ ' : ''}{cat}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, categories: ['labour', 'materials', 'discipline'] })}
+                      style={{
+                        padding: '0.4rem 0.85rem',
+                        borderRadius: '999px',
+                        border: formData.categories.length === 3 ? '1px solid #10b981' : '1px solid var(--border-color)',
+                        background: formData.categories.length === 3 ? '#10b981' : 'var(--bg-secondary)',
+                        color: formData.categories.length === 3 ? '#ffffff' : 'var(--text-primary)',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {formData.categories.length === 3 ? '✓ ' : ''}All Modules
+                    </button>
+                  </div>
+                </div>
                 <FormSelect
                   label="Account Status"
                   value={formData.status}

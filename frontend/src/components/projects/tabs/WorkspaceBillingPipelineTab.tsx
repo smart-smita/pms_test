@@ -22,14 +22,18 @@ import { InvoiceLivePreviewModal } from '../../invoices/InvoiceLivePreviewModal'
 
 interface WorkspaceBillingPipelineTabProps {
   projectId: number;
+  quotationId?: number;
   currencySymbol?: string;
+  customerManagementType?: 'single_customer' | 'multiple_customers';
   onRefreshParent: () => void;
   onSelectTab: (tab: string) => void;
 }
 
 export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabProps> = ({
   projectId,
+  quotationId: propQuotationId,
   currencySymbol = 'AED',
+  customerManagementType,
   onRefreshParent,
   onSelectTab,
 }) => {
@@ -37,6 +41,7 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
   const [invoices, setInvoices] = useState<any[]>([]);
   const [surveys, setSurveys] = useState<any[]>([]);
   const [invoiceTemplates, setInvoiceTemplates] = useState<any[]>([]);
+  const [receiptTemplates, setReceiptTemplates] = useState<any[]>([]);
   const [surveyTemplates, setSurveyTemplates] = useState<any[]>([]);
   const [quotationsSummary, setQuotationsSummary] = useState<any>(null);
   const [quotations, setQuotations] = useState<any[]>([]);
@@ -148,23 +153,33 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
       const projCountryId = custSlabsPre.data?.project_country_id;
       const countryQs = projCountryId ? `&country_id=${projCountryId}` : '';
 
-      const [dRes, invRes, sRes, itRes, stRes, qRes, aRes] = await Promise.all([
+      const [dRes, invRes, sRes, itRes, rtRes, stRes, qRes, aRes] = await Promise.all([
         apiRequest<any[]>(`/demands?project_id=${projectId}`),
         apiRequest<any[]>(`/invoices?project_id=${projectId}`).catch(() => ({ success: false, data: [] })),
         apiRequest<any[]>(`/site-surveys?project_id=${projectId}`),
         apiRequest<any[]>(`/invoice-templates?is_active=true&document_type=invoice${countryQs}`),
+        apiRequest<any[]>(`/receipt-templates?is_active=true&receipt_type=customer_receipt${countryQs}`).catch(() => ({ success: false, data: [] })),
         apiRequest<any[]>(`/site-survey-templates?is_active=true${countryQs}`),
         apiRequest<any>(`/projects/${projectId}/quotations/summary`),
         apiRequest<any[]>(`/projects/${projectId}/customer-slabs/customers`).catch(() => ({ success: false, data: [] })),
       ]);
 
-      if (dRes.success && Array.isArray(dRes.data)) setDemands(dRes.data);
-      if (invRes.success && Array.isArray(invRes.data)) setInvoices(invRes.data);
-      if (sRes.success && Array.isArray(sRes.data)) setSurveys(sRes.data);
+      if (dRes.success && Array.isArray(dRes.data)) {
+        setDemands(propQuotationId ? dRes.data.filter((d: any) => !d.quotation_id || Number(d.quotation_id) === Number(propQuotationId)) : dRes.data);
+      }
+      if (invRes.success && Array.isArray(invRes.data)) {
+        setInvoices(propQuotationId ? invRes.data.filter((i: any) => !i.quotation_id || Number(i.quotation_id) === Number(propQuotationId)) : invRes.data);
+      }
+      if (sRes.success && Array.isArray(sRes.data)) {
+        setSurveys(propQuotationId ? sRes.data.filter((s: any) => !s.quotation_id || Number(s.quotation_id) === Number(propQuotationId)) : sRes.data);
+      }
 
       if (itRes.success && Array.isArray(itRes.data)) {
         setInvoiceTemplates(itRes.data);
         if (itRes.data[0] && !selectedInvTplId) setSelectedInvTplId(String(itRes.data[0].template_id));
+      }
+      if (rtRes.success && Array.isArray(rtRes.data)) {
+        setReceiptTemplates(rtRes.data);
       }
       if (stRes.success && Array.isArray(stRes.data)) {
         setSurveyTemplates(stRes.data);
@@ -180,10 +195,11 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
         if (approvedList[0] && !extraQuoteForm.parent_quotation_id) {
           setExtraQuoteForm((f) => ({ ...f, parent_quotation_id: String(approvedList[0].quotation_id) }));
         }
-        const activeQ =
-          selectedQuotationId === 'customer_project' || selectedQuotationId === 'all' || approvedList.some((q: any) => String(q.quotation_id) === selectedQuotationId)
+        const activeQ = propQuotationId
+          ? String(propQuotationId)
+          : (selectedQuotationId === 'customer_project' || selectedQuotationId === 'all' || approvedList.some((q: any) => String(q.quotation_id) === selectedQuotationId)
             ? selectedQuotationId
-            : 'customer_project';
+            : 'customer_project');
         if (activeQ !== selectedQuotationId) setSelectedQuotationId(activeQ);
         await loadSlabs(activeQ, selectedCustomerId, approvedList);
       }
@@ -194,6 +210,16 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
       setLoading(false);
     }
   };
+
+  const isSingleCustomer =
+    customerManagementType === 'single_customer' ||
+    (customerManagementType !== 'multiple_customers' && customers.some((c: any) => c.is_single_project_customer));
+
+  useEffect(() => {
+    if (isSingleCustomer && billingFrequency !== 'milestone') {
+      setBillingFrequency('milestone');
+    }
+  }, [isSingleCustomer, billingFrequency]);
 
   useEffect(() => {
     loadAll();
@@ -385,6 +411,9 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
 
   const handleCreateExtraInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invoiceTemplates.length > 0 && !extraInvForm.invoice_template_id) {
+      return showError('Please select a compulsory Master Invoice Template');
+    }
     const res = await apiRequest('/invoices/extra', {
       method: 'POST',
       body: JSON.stringify({
@@ -530,16 +559,17 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
         <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <select
             className="form-input"
-            value={billingFrequency}
+            value={isSingleCustomer ? 'milestone' : billingFrequency}
             onChange={(e) => setBillingFrequency(e.target.value as any)}
-            style={{ width: '215px' }}
-            title="Select Customer Billing Mode"
+            disabled={isSingleCustomer}
+            style={{ width: '235px' }}
+            title={isSingleCustomer ? 'Single Customer projects use Slab-Wise Payment Only' : 'Select Customer Billing Mode'}
           >
             <option value="milestone">Milestone / Slab-Wise (100%)</option>
-            <option value="monthly">Monthly Billing (Optional)</option>
-            <option value="yearly">Yearly / One-Time Billing</option>
+            {!isSingleCustomer && <option value="monthly">Monthly Billing (Optional)</option>}
+            {!isSingleCustomer && <option value="yearly">Yearly / One-Time Billing</option>}
           </select>
-          {billingFrequency !== 'milestone' && (
+          {!isSingleCustomer && billingFrequency !== 'milestone' && (
             <input
               className="form-input"
               type={billingFrequency === 'monthly' ? 'month' : 'number'}
@@ -550,19 +580,26 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
             />
           )}
           {customers.length > 0 && (
-            <select
-              className="form-input"
-              value={selectedCustomerId}
-              onChange={(e) => setSelectedCustomerId(e.target.value)}
-              style={{ width: '240px' }}
-            >
-              <option value="">All / Project Level (Single)</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.customer_id}>
-                  {c.customer_name} {c.unit_number ? `(${c.unit_number})` : ''} — {fmt(c.agreement_value)}
-                </option>
-              ))}
-            </select>
+            isSingleCustomer && customers[0]?.is_single_project_customer ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.4rem 0.75rem', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', fontSize: '0.82rem', fontWeight: 600 }}>
+                <span>Customer: {customers[0].customer_name}</span>
+                <Badge variant="success">Slab-Wise Only</Badge>
+              </div>
+            ) : (
+              <select
+                className="form-input"
+                value={selectedCustomerId}
+                onChange={(e) => setSelectedCustomerId(e.target.value)}
+                style={{ width: '240px' }}
+              >
+                <option value="">All / Project Level (Single)</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.customer_id}>
+                    {c.customer_name} {c.unit_number ? `(${c.unit_number})` : ''} — {fmt(c.agreement_value)}
+                  </option>
+                ))}
+              </select>
+            )
           )}
         </div>
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1008,10 +1045,10 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
             <input type="date" required className="form-input" value={receiptForm.payment_date} onChange={(e) => setReceiptForm({ ...receiptForm, payment_date: e.target.value })} />
           </div>
           <div>
-            <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Receipt Design Template (From Invoice Templates)</label>
-            <select className="form-input" value={receiptForm.template_id} onChange={(e) => setReceiptForm({ ...receiptForm, template_id: e.target.value })}>
-              <option value="">Default Country Template</option>
-              {invoiceTemplates.map((t) => (
+            <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Receipt Design Template (Country-Wise Master) *</label>
+            <select className="form-input" required value={receiptForm.template_id} onChange={(e) => setReceiptForm({ ...receiptForm, template_id: e.target.value })}>
+              <option value="">-- Select Receipt Template (Compulsory) --</option>
+              {(receiptTemplates.length > 0 ? receiptTemplates : invoiceTemplates).map((t) => (
                 <option key={t.template_id} value={t.template_id}>{t.template_name} ({t.design_style})</option>
               ))}
             </select>
@@ -1058,8 +1095,9 @@ export const WorkspaceBillingPipelineTab: React.FC<WorkspaceBillingPipelineTabPr
               <input type="number" step="0.01" min="0.01" required className="form-input" value={extraInvForm.amount} onChange={(e) => setExtraInvForm({ ...extraInvForm, amount: e.target.value })} />
             </div>
             <div>
-              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Invoice Template</label>
-              <select className="form-input" value={extraInvForm.invoice_template_id} onChange={(e) => setExtraInvForm({ ...extraInvForm, invoice_template_id: e.target.value })}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600 }}>Master Invoice Template *</label>
+              <select className="form-input" required value={extraInvForm.invoice_template_id} onChange={(e) => setExtraInvForm({ ...extraInvForm, invoice_template_id: e.target.value })}>
+                <option value="">-- Select Master Template (Compulsory) --</option>
                 {invoiceTemplates.map((t) => (
                   <option key={t.template_id} value={t.template_id}>{t.template_name}</option>
                 ))}

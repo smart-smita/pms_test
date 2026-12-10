@@ -220,6 +220,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         icon: Camera,
       },
       {
+        id: 'invoice-templates',
+        tabSlug: 'invoice-templates',
+        label: 'Invoice Templates',
+        icon: FileText,
+      },
+      {
+        id: 'receipt-templates',
+        tabSlug: 'receipt-templates',
+        label: 'Receipt Templates',
+        icon: Receipt,
+      },
+      {
         id: 'masters?tab=wbs-templates',
         tabSlug: 'wbs-templates',
         label: 'Discipline Templates',

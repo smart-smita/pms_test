@@ -209,6 +209,8 @@ export interface ProjectWBSRow {
   wbs_id: number;
   wbs_code?: string;
   wbs_name?: string;
+  scope?: string;
+  description?: string;
   wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
   unit?: string;
   planned_quantity?: number;

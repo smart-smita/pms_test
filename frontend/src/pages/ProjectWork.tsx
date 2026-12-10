@@ -174,7 +174,7 @@ export const ProjectWork: React.FC = () => {
 
       if (wbsForm.wbs_id === '__custom__') {
         if (!wbsForm.custom_wbs_name.trim()) {
-          showError('Please enter a custom WBS name');
+          showError('Please enter a custom Discipline name');
           return;
         }
         finalWbsName = wbsForm.custom_wbs_name.trim();
@@ -183,7 +183,7 @@ export const ProjectWork: React.FC = () => {
       }
 
       if (!finalWbsName) {
-        showError('Please select or enter a WBS Name');
+        showError('Please select or enter a Discipline Name');
         return;
       }
 
@@ -205,14 +205,14 @@ export const ProjectWork: React.FC = () => {
       });
 
       if (res.success) {
-        showSuccess(`WBS '${finalWbsName}' added to project successfully`);
+        showSuccess(`Discipline '${finalWbsName}' added to project successfully`);
         setIsAddWbsOpen(false);
         fetchProjectData(Number(selectedProjectId));
       } else {
-        showError(res.message || 'Failed to add WBS');
+        showError(res.message || 'Failed to add Discipline');
       }
     } catch (err: any) {
-      showError(err.message || 'Error adding WBS');
+      showError(err.message || 'Error adding Discipline');
     }
   };
 
@@ -225,7 +225,7 @@ export const ProjectWork: React.FC = () => {
     setSelectedWbsForLog(wbs.id);
     setLogForm({
       wbs_id: wbs.id,
-      wbs_name: wbs.wbs_name || 'Selected WBS',
+      wbs_name: wbs.wbs_name || 'Selected Discipline',
       start_date: rawStart ? rawStart.substring(0, 10) : '',
       end_date: rawEnd ? rawEnd.substring(0, 10) : '',
       total_hours: Number(wbs.total_hours) || 0,
@@ -274,10 +274,10 @@ export const ProjectWork: React.FC = () => {
           fetchProjectData(Number(selectedProjectId));
         }
       } else {
-        showError(res.message || 'Failed to update WBS schedule');
+        showError(res.message || 'Failed to update Discipline schedule');
       }
     } catch (err: any) {
-      showError(err.message || 'Error updating WBS schedule');
+      showError(err.message || 'Error updating Discipline schedule');
     } finally {
       setIsSavingLog(false);
     }
@@ -300,13 +300,13 @@ export const ProjectWork: React.FC = () => {
         }
       );
       if (res.success) {
-        showSuccess(res.message || 'Sequential WBS schedule successfully auto-aligned!');
+        showSuccess(res.message || 'Sequential Discipline schedule successfully auto-aligned!');
         fetchProjectData(Number(selectedProjectId));
       } else {
-        showError(res.message || 'Failed to auto-align WBS schedule');
+        showError(res.message || 'Failed to auto-align Discipline schedule');
       }
     } catch (err: any) {
-      showError(err.message || 'Error auto-aligning WBS schedule');
+      showError(err.message || 'Error auto-aligning Discipline schedule');
     } finally {
       setIsCascading(false);
     }
@@ -375,7 +375,7 @@ export const ProjectWork: React.FC = () => {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginTop: '1.5rem' }}>
             <div style={{ background: 'var(--bg-card)', padding: '1.1rem 1.25rem', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid var(--border-color)' }}>
               <div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>Total WBS</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>Total Disciplines</div>
                 <div style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--text-primary)' }}>{totalWbsCount}</div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>{totalTasksCount} child tasks</div>
               </div>
@@ -454,7 +454,7 @@ export const ProjectWork: React.FC = () => {
                 <Layers size={18} style={{ color: '#6366f1' }} /> Project Work Details
               </h2>
               <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                WBS allocations for {selectedProject?.project_name || 'selected project'}
+                Discipline allocations for {selectedProject?.project_name || 'selected project'}
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -463,12 +463,12 @@ export const ProjectWork: React.FC = () => {
                 onClick={() => handleCascadeSchedule()}
                 disabled={isCascading}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', border: '1px solid var(--border-color)', background: 'var(--bg-card)' }}
-                title="Automatically align and sequence downstream WBS start and end dates"
+                title="Automatically align and sequence downstream Discipline start and end dates"
               >
-                <Zap size={15} style={{ color: '#f59e0b' }} /> {isCascading ? 'Auto-Aligning...' : '⚡ Auto-Align Next WBS Dates'}
+                <Zap size={15} style={{ color: '#f59e0b' }} /> {isCascading ? 'Auto-Aligning...' : '⚡ Auto-Align Next Discipline Dates'}
               </button>
               <button className="btn btn-primary" onClick={openAddWbsModal} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Plus size={16} /> Add New WBS
+                <Plus size={16} /> Add New Discipline
               </button>
             </div>
           </div>

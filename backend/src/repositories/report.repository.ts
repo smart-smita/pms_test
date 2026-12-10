@@ -617,9 +617,7 @@ export class ReportRepository {
         t.task_name,
         t.status AS task_status,
         t.estimated_hours AS planned_hours,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
-        COALESCE((SELECT SUM(working_hours * COALESCE(rate_snapshot, 25.00)) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         t.required_worker_count,
         GROUP_CONCAT(DISTINCT e.name SEPARATOR ', ') AS assigned_employee_name,
@@ -778,7 +776,6 @@ export class ReportRepository {
         COUNT(DISTINCT t.task_id) AS total_tasks,
         COUNT(DISTINCT CASE WHEN t.status = 'completed' THEN t.task_id END) AS completed_tasks,
         COALESCE(SUM(t.estimated_hours), 0) AS total_planned_hours,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = p.project_id), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_actual_hours,
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         COALESCE((SELECT SUM(total_amount) FROM labour_payments WHERE project_id = p.project_id AND status = 'paid'), 0) AS paid_amount
@@ -1087,8 +1084,8 @@ export class ReportRepository {
          t.task_name,
          t.status,
          t.estimated_hours AS planned_hours,
-         COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
-         COALESCE((SELECT SUM(working_hours * COALESCE(NULLIF(rate_snapshot, 0), 25.00)) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
+         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
+         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
          ss.survey_id,
          ss.survey_code AS survey_number,
          ss.status AS survey_status,
@@ -1187,7 +1184,6 @@ export class ReportRepository {
         COALESCE(w.wbs_name, w_direct.wbs_name, 'General') AS wbs_name,
         t.task_name,
         COALESCE(t.estimated_hours, 0) AS planned_labour_hours,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_labour_hours,
         COALESCE(t.budget_amount, 0) AS planned_labour_cost,
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_labour_cost,
@@ -1422,8 +1418,7 @@ export class ReportRepository {
               COALESCE((SELECT SUM(q.total_amount) FROM quotations q WHERE q.project_id = p.project_id AND q.is_deleted = 0 AND q.status = 'approved'), 0) AS approved_quotation_value,
               COALESCE((SELECT SUM(pwl.amount) FROM planning_wbs_labour pwl JOIN planning pl ON pwl.planning_id = pl.id WHERE pl.project_id = p.project_id AND pwl.costing_category != 'contractor' AND COALESCE(pwl.labour_type, '') != 'contractor'), 0) AS planned_labour_cost,
               COALESCE((SELECT SUM(pwl.amount) FROM planning_wbs_labour pwl JOIN planning pl ON pwl.planning_id = pl.id WHERE pl.project_id = p.project_id AND (pwl.costing_category = 'contractor' OR pwl.labour_type = 'contractor')), 0) AS planned_contractor_cost,
-              COALESCE((SELECT SUM(ts.cost) FROM timesheets ts WHERE ts.project_id = p.project_id AND (ts.is_deleted = 0 OR ts.is_deleted IS NULL)), 0)
-                + COALESCE((SELECT SUM(wl.amount) FROM labour_work_logs wl JOIN labours l ON wl.labour_id = l.labour_id WHERE wl.project_id = p.project_id AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL) AND l.labour_type != 'contractor'), 0) AS actual_labour_cost,
+              COALESCE((SELECT SUM(wl.amount) FROM labour_work_logs wl JOIN labours l ON wl.labour_id = l.labour_id WHERE wl.project_id = p.project_id AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL) AND l.labour_type != 'contractor'), 0) AS actual_labour_cost,
               COALESCE((SELECT SUM(wl.amount) FROM labour_work_logs wl JOIN labours l ON wl.labour_id = l.labour_id WHERE wl.project_id = p.project_id AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL) AND l.labour_type = 'contractor'), 0)
                 + COALESCE((SELECT SUM(lp.gross_amount) FROM labour_payments lp WHERE lp.project_id = p.project_id AND lp.payment_category = 'contractor_bill' AND lp.status != 'cancelled' AND lp.payment_id NOT IN (SELECT payment_id FROM labour_payment_items)), 0) AS actual_contractor_cost,
               COALESCE((SELECT SUM(lp.total_amount) FROM labour_payments lp JOIN labours l ON lp.labour_id = l.labour_id WHERE lp.project_id = p.project_id AND lp.status = 'paid' AND l.labour_type != 'contractor' AND lp.payment_category != 'contractor_bill'), 0) AS labour_paid,

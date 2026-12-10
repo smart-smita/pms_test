@@ -87,7 +87,7 @@ export class SiteSurveyService {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             surveyId,
-            it.quotation_id || data.quotation_id || null,
+            it.quotation_id || (data as any).quotation_id || null,
             it.material_id || null,
             it.material_name || 'Material Item',
             it.unit || 'NOS',

@@ -40,9 +40,7 @@ export class TaskRepository {
         COALESCE(t.discipline_id, pw.quotation_discipline_id, pw.wbs_id, pw.id) AS discipline_id,
         pw.wbs_code,
         COALESCE(w.wbs_name, w_direct.wbs_name) AS wbs_name,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_hours,
-        COALESCE((SELECT SUM(cost) FROM timesheets WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE task_id = t.task_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         (
           SELECT MIN(work_date) FROM (
@@ -228,7 +226,7 @@ export class TaskRepository {
 
   async getTaskAllocations(taskId: number): Promise<any[]> {
     const [rows] = await dbPool.execute<RowDataPacket[]>(
-      `SELECT wl.work_log_id, wl.labour_id, wl.work_date, wl.amount, wl.work_description, wl.payment_status, l.name as labour_name, l.labour_type
+      `SELECT wl.work_log_id, wl.labour_id, wl.work_date, wl.total_working_hours AS hours, wl.rate, wl.amount, wl.work_description, wl.payment_status, l.name as labour_name, l.labour_type
        FROM labour_work_logs wl
        JOIN labours l ON wl.labour_id = l.labour_id
        WHERE wl.task_id = ? AND (wl.is_deleted = 0 OR wl.is_deleted IS NULL)
@@ -241,38 +239,69 @@ export class TaskRepository {
   async create(data: {
     project_id: number;
     wbs_id?: number;
+    module_type?: string;
+    ownership_type?: string;
+    vendor_id?: number | null;
+    vendor_quotation_id?: number | null;
+    discipline_allocation_id?: number | null;
+    discipline_plan_id?: number | null;
     task_code?: string;
     task_name: string;
     description?: string;
     required_worker_count: number;
     estimated_hours: number;
+    estimated_quantity?: number;
+    completed_quantity?: number;
+    unit?: string | null;
+    budget_amount?: number;
+    assigned_manager_id?: number | null;
+    attachments_json?: any;
     start_date?: string;
     start_time?: string;
     target_date?: string;
     target_time?: string;
     status: string;
     priority?: string;
+    progress_percentage?: number;
     task_address?: string;
     latitude?: number;
     longitude?: number;
   }): Promise<number> {
     const [result] = await dbPool.execute<ResultSetHeader>(
-      `INSERT INTO tasks (project_id, wbs_id, task_code, task_name, description, required_worker_count, estimated_hours, start_date, start_time, target_date, target_time, status, priority, task_address, latitude, longitude)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks (
+         project_id, wbs_id, module_type, ownership_type, vendor_id, vendor_quotation_id,
+         discipline_allocation_id, discipline_plan_id, task_code, task_name, description,
+         required_worker_count, estimated_hours, estimated_quantity, completed_quantity, unit,
+         budget_amount, assigned_manager_id, attachments_json,
+         start_date, start_time, target_date, target_time, status, priority, progress_percentage, task_address, latitude, longitude
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.project_id,
         data.wbs_id || null,
+        data.module_type || 'discipline',
+        data.ownership_type || 'self',
+        data.vendor_id || null,
+        data.vendor_quotation_id || null,
+        data.discipline_allocation_id || null,
+        data.discipline_plan_id || null,
         data.task_code && data.task_code.trim() ? data.task_code.trim() : null,
         data.task_name,
         data.description || null,
         data.required_worker_count ?? 1,
         data.estimated_hours ?? 0,
+        data.estimated_quantity ?? 0,
+        data.completed_quantity ?? 0,
+        data.unit || null,
+        data.budget_amount ?? 0,
+        data.assigned_manager_id || null,
+        data.attachments_json ? JSON.stringify(data.attachments_json) : null,
         data.start_date || null,
         data.start_time || null,
         data.target_date || null,
         data.target_time || null,
         data.status,
         data.priority || 'medium',
+        Number(data.progress_percentage ?? (data.status === 'completed' ? 100 : 0)),
         data.task_address || null,
         data.latitude || null,
         data.longitude || null,
@@ -302,6 +331,14 @@ export class TaskRepository {
     if (data.status !== undefined) { fields.push('status = ?'); params.push(data.status); }
     if (data.priority !== undefined) { fields.push('priority = ?'); params.push(data.priority); }
     if (data.progress_percentage !== undefined) { fields.push('progress_percentage = ?'); params.push(data.progress_percentage); }
+    if ((data as any).module_type !== undefined) { fields.push('module_type = ?'); params.push((data as any).module_type); }
+    if ((data as any).ownership_type !== undefined) { fields.push('ownership_type = ?'); params.push((data as any).ownership_type); }
+    if ((data as any).vendor_id !== undefined) { fields.push('vendor_id = ?'); params.push((data as any).vendor_id || null); }
+    if ((data as any).estimated_quantity !== undefined) { fields.push('estimated_quantity = ?'); params.push((data as any).estimated_quantity); }
+    if ((data as any).completed_quantity !== undefined) { fields.push('completed_quantity = ?'); params.push((data as any).completed_quantity); }
+    if ((data as any).unit !== undefined) { fields.push('unit = ?'); params.push((data as any).unit || null); }
+    if ((data as any).budget_amount !== undefined) { fields.push('budget_amount = ?'); params.push((data as any).budget_amount); }
+    if ((data as any).assigned_manager_id !== undefined) { fields.push('assigned_manager_id = ?'); params.push((data as any).assigned_manager_id || null); }
     if (data.task_address !== undefined) { fields.push('task_address = ?'); params.push(data.task_address || null); }
     if (data.latitude !== undefined) { fields.push('latitude = ?'); params.push(data.latitude || null); }
     if (data.longitude !== undefined) { fields.push('longitude = ?'); params.push(data.longitude || null); }
@@ -432,9 +469,9 @@ export class TaskRepository {
       const rate = Number(m.rate || m.cost_per_unit || 0);
       const amount = Number(m.amount || (qty * rate));
       await dbPool.execute(
-        `INSERT INTO task_used_materials (task_id, project_id, wbs_id, material_id, material_name, quantity, unit, rate, amount, used_date, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [taskId, projectId, wbsId || null, m.material_id || null, name, qty, m.unit || 'Nos', rate, amount, m.used_date || null, m.notes || null]
+        `INSERT INTO task_used_materials (task_id, project_id, wbs_id, material_id, store_id, material_name, quantity, unit, rate, amount, used_date, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [taskId, projectId, wbsId || null, m.material_id || null, m.store_id || null, name, qty, m.unit || 'Nos', rate, amount, m.used_date || null, m.notes || null]
       );
     }
     // Sync task used materials to project_materials
@@ -444,6 +481,55 @@ export class TaskRepository {
       await matRepo.syncTaskUsedMaterialsToProject(projectId, wbsId || undefined);
     } catch (e) {
       console.error('Failed to sync task used materials to project_materials:', e);
+    }
+  }
+
+  async getTaskVendorAllocations(taskId: number): Promise<any[]> {
+    const [rows] = await dbPool.execute<RowDataPacket[]>(
+      `SELECT tva.*, v.vendor_name, v.vendor_code
+       FROM task_vendor_allocations tva
+       LEFT JOIN vendors v ON tva.vendor_id = v.vendor_id
+       WHERE tva.task_id = ? AND tva.is_deleted = 0
+       ORDER BY tva.id ASC`,
+      [taskId]
+    );
+    return rows;
+  }
+
+  async saveTaskVendorAllocations(taskId: number, projectId: number, wbsId: number | null, allocations: any[]): Promise<void> {
+    await dbPool.execute(
+      `UPDATE task_vendor_allocations SET is_deleted = 1, deleted_at = NOW() WHERE task_id = ? AND is_deleted = 0`,
+      [taskId]
+    );
+    for (const a of allocations) {
+      await dbPool.execute(
+        `INSERT INTO task_vendor_allocations (
+           task_id, project_id, project_wbs_id, ownership_type, vendor_id,
+           vendor_quotation_id, discipline_allocation_id, scope_name,
+           planned_hours, actual_hours, estimated_quantity, completed_quantity, unit,
+           allocated_cost, actual_cost, progress_percentage, status, notes
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          taskId,
+          projectId,
+          wbsId || null,
+          a.ownership_type === 'self' ? 'self' : 'vendor',
+          a.ownership_type === 'self' ? null : (a.vendor_id ? Number(a.vendor_id) : null),
+          a.vendor_quotation_id ? Number(a.vendor_quotation_id) : null,
+          a.discipline_allocation_id ? Number(a.discipline_allocation_id) : null,
+          a.scope_name || null,
+          Number(a.planned_hours || 0),
+          Number(a.actual_hours || 0),
+          Number(a.estimated_quantity || 0),
+          Number(a.completed_quantity || 0),
+          a.unit || 'L.S',
+          Number(a.allocated_cost || 0),
+          Number(a.actual_cost || 0),
+          Number(a.progress_percentage || 0),
+          a.status || 'pending',
+          a.notes || null,
+        ]
+      );
     }
   }
 

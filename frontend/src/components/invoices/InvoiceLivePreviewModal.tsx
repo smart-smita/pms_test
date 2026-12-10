@@ -119,7 +119,20 @@ export const InvoiceLivePreviewModal: React.FC<InvoiceLivePreviewModalProps> = (
   }
 
   const handlePrint = () => {
-    window.print();
+    const el = document.querySelector('.invoice-print-sheet') || document.querySelector('[data-invoice-print]');
+    if (!el) {
+      window.print();
+      return;
+    }
+    const win = window.open('', '_blank', 'width=900,height=1100');
+    if (!win) {
+      window.print();
+      return;
+    }
+    win.document.write(`<!DOCTYPE html><html><head><title>Invoice Print</title><style>@page{size:A4;margin:10mm;}body{font-family:Inter,Arial,sans-serif;margin:0;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact;}.no-print{display:none!important;}</style></head><body>${el.outerHTML}</body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => { win.print(); win.close(); }, 300);
   };
 
   const handleDownloadPdf = async () => {

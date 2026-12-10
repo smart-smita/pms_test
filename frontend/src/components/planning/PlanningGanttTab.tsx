@@ -152,7 +152,7 @@ export const PlanningGanttTab: React.FC<PlanningGanttTabProps> = ({ planning }) 
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <div style={{ width: 14, height: 10, borderRadius: 2, background: '#10b981' }} />
-              <span>WBS Roll-up</span>
+              <span>Discipline Roll-up</span>
             </div>
           </div>
 
@@ -208,7 +208,7 @@ export const PlanningGanttTab: React.FC<PlanningGanttTabProps> = ({ planning }) 
               color: 'var(--text-primary)',
             }}
           >
-            WBS & Task Breakdown
+            Discipline & Task Breakdown
           </div>
 
           {/* Rows */}
@@ -248,7 +248,7 @@ export const PlanningGanttTab: React.FC<PlanningGanttTabProps> = ({ planning }) 
           })}
           {rows.length === 0 && (
             <div style={{ padding: '2rem 1rem', fontSize: '0.82rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-              No WBS items loaded.
+              No disciplines loaded.
             </div>
           )}
         </div>

@@ -47,6 +47,8 @@ import { QuotationForm } from './pages/QuotationForm';
 import { QuotationView } from './pages/QuotationView';
 import { SiteSurveys } from './pages/SiteSurveys';
 import { SiteSurveyTemplates } from './pages/SiteSurveyTemplates';
+import { InvoiceTemplates } from './pages/InvoiceTemplates';
+import { ReceiptTemplates } from './pages/ReceiptTemplates';
 import { Invoices } from './pages/Invoices';
 import { DisciplineInvoices } from './pages/DisciplineInvoices';
 import { InvoiceManagement } from './pages/InvoiceManagement';
@@ -93,6 +95,20 @@ const AppContent: React.FC = () => {
 
   const [currentPage, setCurrentPage] = useState<string>(getInitialPage);
   const [authView, setAuthView] = useState<'login' | 'forgot-password'>('login');
+
+  // Apply Company Theme Color globally (Super Admin only to avoid 403 on non-superadmin logins)
+  useEffect(() => {
+    if (!user || !isSuperAdmin) return;
+    import('./services/api').then(({ apiRequest }) => {
+      apiRequest<any>('/settings/company').then((res) => {
+        const brandColor = res?.data?.primary_color;
+        if (brandColor) {
+          document.documentElement.style.setProperty('--primary-color', brandColor);
+          document.documentElement.style.setProperty('--accent-primary', brandColor);
+        }
+      }).catch(() => {});
+    });
+  }, [user]);
 
   // Sync state to URL and sessionStorage
   useEffect(() => {
@@ -583,6 +599,10 @@ const AppContent: React.FC = () => {
 
       case 'site-survey-templates':
         return <RequirePermission module="site_surveys" action="view" fallback={fallback}><SiteSurveyTemplates onNavigate={nav} /></RequirePermission>;
+      case 'invoice-templates':
+        return <RequirePermission module="invoices" action="view" fallback={fallback}><InvoiceTemplates /></RequirePermission>;
+      case 'receipt-templates':
+        return <RequirePermission module="receipts" action="view" fallback={fallback}><ReceiptTemplates /></RequirePermission>;
       case 'site-survey-templates/create':
         return <RequirePermission module="site_surveys" action="create" fallback={fallback}><SiteSurveyTemplates initialMode="create" onNavigate={nav} /></RequirePermission>;
       case 'materials':

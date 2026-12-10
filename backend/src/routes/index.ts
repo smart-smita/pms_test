@@ -37,12 +37,14 @@ import disciplineItemTemplateRoutes from './disciplineItemTemplate.routes';
 import demandRoutes from './demand.routes';
 import customerPortalRoutes from './customerPortal.routes';
 import invoiceTemplateRoutes from './invoiceTemplate.routes';
+import receiptTemplateRoutes from './receiptTemplate.routes';
 import labourDisciplineTemplateRoutes from './labourDisciplineTemplate.routes';
 import siteSurveyTemplateRoutes from './siteSurveyTemplate.routes';
 import companyProfileRoutes from './companyProfile.routes';
 import terminologyRoutes from './terminology.routes';
 import rolePermissionRoutes from './rolePermission.routes';
 import hrRoutes from './hr.routes';
+import projectFirstRoutes from './projectFirst.routes';
 
 const router = Router();
 router.use('/auth', authRoutes);
@@ -85,11 +87,13 @@ router.use('/discipline-item-templates', disciplineItemTemplateRoutes);
 router.use('/demands', demandRoutes);
 router.use('/portal', customerPortalRoutes);
 router.use('/invoice-templates', invoiceTemplateRoutes);
+router.use('/receipt-templates', receiptTemplateRoutes);
 router.use('/labour-discipline-templates', labourDisciplineTemplateRoutes);
 router.use('/site-survey-templates', siteSurveyTemplateRoutes);
 router.use('/company-profile', companyProfileRoutes);
 router.use('/terminology', terminologyRoutes);
 router.use('/roles', rolePermissionRoutes);
 router.use('/hr', hrRoutes);
+router.use('/project-first', projectFirstRoutes);
 
 export default router;

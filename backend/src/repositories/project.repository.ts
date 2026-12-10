@@ -47,9 +47,7 @@ export class ProjectRepository {
         COALESCE(wbs_stats.completed_wbs, 0) AS completed_task_count,
         COALESCE(wbs_stats.discipline_progress_sum, 0) AS discipline_progress_sum,
         COALESCE(wbs_stats.total_planned_hours, 0) AS total_planned_hours,
-        COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_actual_hours,
-        COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
         COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = p.project_id AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
         COALESCE((SELECT SUM(total_amount) FROM labour_payments WHERE project_id = p.project_id AND status = 'paid'), 0) AS paid_amount
       FROM projects p
@@ -81,10 +79,7 @@ export class ProjectRepository {
           SUM(CASE WHEN 
             GREATEST(
               COALESCE(pw.actual_hours, 0),
-              (
-                COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
-                COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0)
-              )
+              COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0)
             ) >= pw.total_hours AND pw.total_hours > 0
           THEN 1 ELSE 0 END) AS completed_wbs
         FROM project_wbs pw

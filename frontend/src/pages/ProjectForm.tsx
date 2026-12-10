@@ -73,9 +73,12 @@ interface WbsContractorRow {
 
 interface ProjectWbsAllocation {
   id: string | number;
+  template_id?: number | null;
   wbs_id?: number | null;
   wbs_code?: string;
   wbs_name: string;
+  scope?: string;
+  description?: string;
   wbs_type: 'labour' | 'material' | 'both' | 'discipline';
   unit: string;
   planned_quantity: number;
@@ -127,6 +130,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   const [projectCode, setProjectCode] = useState(`PRJ-${new Date().getFullYear()}-${Math.floor(10 + Math.random() * 90)}`);
   const [projectName, setProjectName] = useState('');
   const [customerManagementType, setCustomerManagementType] = useState<'single_customer' | 'multiple_customers'>('single_customer');
+  const [multiCustomers, setMultiCustomers] = useState<Array<{ customer_id: string; unit_number: string; agreement_value: string }>>([]);
   const [customerId, setCustomerId] = useState('');
   const [sourceQuotationId, setSourceQuotationId] = useState('');
   const [quotationReference, setQuotationReference] = useState('');
@@ -155,6 +159,80 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   const [laboursList, setLaboursList] = useState<any[]>([]);
   const [materialsList, setMaterialsList] = useState<any[]>([]);
   const [equipmentList, setEquipmentList] = useState<any[]>([]);
+  const [masterDisciplines, setMasterDisciplines] = useState<any[]>([]);
+  const [masterUnits, setMasterUnits] = useState<any[]>([]);
+  const [quickDiscWbsRowId, setQuickDiscWbsRowId] = useState<string | number | null>(null);
+  const [quickDiscName, setQuickDiscName] = useState('');
+  const [quickDiscCode, setQuickDiscCode] = useState('');
+  const [quickDiscDesc, setQuickDiscDesc] = useState('');
+  const [isSavingQuickDisc, setIsSavingQuickDisc] = useState(false);
+
+  const handleSaveQuickDiscipline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickDiscName.trim()) {
+      showError('Discipline name is required');
+      return;
+    }
+    setIsSavingQuickDisc(true);
+    try {
+      const res = await apiRequest<any[]>('/masters/disciplines', {
+        method: 'POST',
+        body: JSON.stringify({
+          discipline_name: quickDiscName.trim(),
+          discipline_code: quickDiscCode.trim() || undefined,
+          description: quickDiscDesc.trim() || undefined,
+        }),
+      });
+      if (res.success && Array.isArray(res.data)) {
+        setMasterDisciplines(res.data);
+        const created = res.data.find(
+          (d: any) => d.discipline_name?.trim().toLowerCase() === quickDiscName.trim().toLowerCase()
+        );
+        if (quickDiscWbsRowId && created) {
+          handleUpdateWbs(quickDiscWbsRowId, {
+            wbs_name: created.discipline_name,
+            wbs_code: created.discipline_code,
+          });
+        }
+        showSuccess(`Discipline "${quickDiscName.trim()}" added to Discipline Master`);
+        setQuickDiscWbsRowId(null);
+      } else {
+        showError(res.message || 'Failed to add discipline');
+      }
+    } catch (err: any) {
+      showError(err.message || 'Failed to add discipline');
+    } finally {
+      setIsSavingQuickDisc(false);
+    }
+  };
+
+  const unitOptions: SearchableOption[] = useMemo(
+    () =>
+      masterUnits
+        .filter((u) => u.is_active === undefined || u.is_active === 1 || u.status === 'active' || u.status === 1)
+        .map((u) => {
+          const sym = u.unit_symbol || u.unit_code || u.unit_name;
+          return {
+            value: sym,
+            label: `${u.unit_name} (${sym})`,
+            code: u.unit_code || sym,
+          };
+        }),
+    [masterUnits]
+  );
+
+  const disciplineOptions: SearchableOption[] = useMemo(
+    () =>
+      masterDisciplines
+        .filter((d) => String(d.status || 'active').toLowerCase() !== 'inactive')
+        .map((d) => ({
+          value: d.discipline_name,
+          label: d.discipline_name,
+          code: d.discipline_code,
+          subLabel: d.description || undefined,
+        })),
+    [masterDisciplines]
+  );
 
   // Searchable Select Options for Workforce & Material
   const labourOptions: SearchableOption[] = useMemo(
@@ -185,6 +263,14 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
   // Project Documents State
   const [documents, setDocuments] = useState<EntityDocument[]>([]);
+  const [pendingDocuments, setPendingDocuments] = useState<Array<{
+    id: string;
+    document_name: string;
+    doc_type_id: number;
+    file_base64: string;
+    file_name: string;
+    created_at: string;
+  }>>([]);
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [isDocUploadModalOpen, setIsDocUploadModalOpen] = useState(false);
   const [uploadDocName, setUploadDocName] = useState('');
@@ -277,19 +363,15 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     let totalDisciplineHours = 0;
 
     wbsAllocations.forEach((w) => {
-      if (w.wbs_type === 'discipline' || isDisciplineOnly) {
-        totalDisciplineBudget += Number(w.budget_amount || (Number(w.planned_quantity || 0) * Number(w.rate || 0)) || 0);
-        totalDisciplineHours += Number(w.total_hours || 0);
-      } else {
-        totalLabourHours += Number(w.total_hours || 0);
-        totalLabourCost += Number(w.planned_labour_cost || 0);
-        totalMaterialCost += Number(w.planned_material_cost || 0);
-      }
+      const rowAmt = Number(w.budget_amount || (Number(w.planned_quantity || 0) * Number(w.rate || 0)) || 0);
+      totalDisciplineBudget += rowAmt;
+      totalDisciplineHours += Number(w.total_hours || 0);
+      totalLabourHours += Number(w.total_hours || 0);
+      totalLabourCost += Number(w.planned_labour_cost || 0);
+      totalMaterialCost += Number(w.planned_material_cost || 0);
     });
 
-    const subtotalDirectBudget = (isDisciplineOnly || (!hasLabour && !hasMaterials))
-      ? totalDisciplineBudget
-      : (totalLabourCost + totalMaterialCost + totalDisciplineBudget);
+    const subtotalDirectBudget = totalDisciplineBudget;
     let totalTaxAmount = 0;
     const taxesCalculated = selectedTaxes.map((tax) => {
       const taxPct = Number(tax.tax_percentage || 0);
@@ -315,6 +397,13 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       grandTotalBudget,
     };
   }, [wbsAllocations, selectedTaxes, isDisciplineOnly, hasLabour, hasMaterials]);
+
+  // Keep Tab 1 Budget / Contract Value synced with Discipline Grand Total Project Budget
+  useEffect(() => {
+    if (wbsAllocations.length > 0 && financialSummary.grandTotalBudget > 0) {
+      setBudgetAmount(financialSummary.grandTotalBudget.toFixed(2));
+    }
+  }, [wbsAllocations.length, financialSummary.grandTotalBudget]);
 
   // Available WBS Templates for selected Project Type
   const availableWbsTemplates = useMemo(() => {
@@ -342,7 +431,9 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       apiRequest<any[]>('/equipment'),
       apiRequest<any[]>('/employees'),
       apiRequest<any[]>('/company-profile/locations?active=true'),
-    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes, empRes, locRes]) => {
+      apiRequest<any[]>('/masters/disciplines'),
+      apiRequest<any[]>('/masters/units'),
+    ]).then(([cRes, qRes, ptRes, curRes, wtRes, taxRes, labRes, matRes, eqRes, empRes, locRes, discRes, unitRes]) => {
       if (cRes.success && cRes.data) setCustomers(cRes.data);
       if (qRes.success && qRes.data) setQuotations(qRes.data);
       if (ptRes.success && ptRes.data) setProjectTypes(ptRes.data);
@@ -354,6 +445,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       if (eqRes.success && eqRes.data) setEquipmentList(eqRes.data);
       if (empRes.success && empRes.data) setManagersList(empRes.data);
       if (locRes.success && locRes.data) setCompanyLocations(locRes.data);
+      if (discRes.success && discRes.data) setMasterDisciplines(discRes.data);
+      if (unitRes.success && unitRes.data) setMasterUnits(unitRes.data);
     });
 
     if (projectId) {
@@ -463,8 +556,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               return {
                 id: w.id,
                 wbs_id: w.wbs_id,
+                template_id: w.wbs_template_id ? Number(w.wbs_template_id) : undefined,
                 wbs_code: w.wbs_code,
-                wbs_name: w.wbs_name || 'WBS Task',
+                wbs_name: w.wbs_name || 'Discipline',
+                scope: w.scope || '',
+                description: w.description || '',
                 wbs_type: w.wbs_type || 'both',
                 unit: w.unit || 'hours',
                 planned_quantity: Number(w.planned_quantity || 1),
@@ -483,6 +579,16 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               };
             })
           );
+          const restoredTplIds = Array.from(
+            new Set(
+              wbsRes.data
+                .map((w: any) => Number(w.wbs_template_id))
+                .filter((id: number) => !isNaN(id) && id > 0)
+            )
+          ) as number[];
+          if (restoredTplIds.length > 0) {
+            setSelectedWbsTemplateIds(restoredTplIds);
+          }
         }
         setIsLoadingProject(false);
       });
@@ -639,116 +745,105 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     }
   };
 
-  // Multi-WBS Template Import into Project
-  const handleToggleWbsTemplate = async (templateId: number) => {
-    const isSelected = selectedWbsTemplateIds.includes(templateId);
-    const newSelected = isSelected
-      ? selectedWbsTemplateIds.filter((id) => id !== templateId)
-      : [...selectedWbsTemplateIds, templateId];
+  // Import Discipline Template into Project (clean Discipline Costing rows, no duplicate disciplines)
+  const handleImportDisciplineTemplate = async (templateId: number) => {
+    if (!templateId) return;
+    try {
+      const ptId = projectTypeId ? Number(projectTypeId) : 0;
+      const endpoint = ptId
+        ? `/wbs-templates/${templateId}/project-types/${ptId}/wbs`
+        : `/wbs-templates/${templateId}`;
 
-    setSelectedWbsTemplateIds(newSelected);
+      let res = await apiRequest<any>(endpoint);
+      let detailsList = res.success && res.data ? (Array.isArray(res.data) ? res.data : res.data.details || []) : [];
 
-    if (!isSelected) {
-      try {
-        const ptId = projectTypeId ? Number(projectTypeId) : 0;
-        const endpoint = ptId
-          ? `/wbs-templates/${templateId}/project-types/${ptId}/wbs`
-          : `/wbs-templates/${templateId}`;
-
-        const res = await apiRequest<any>(endpoint);
-        if (res.success && res.data) {
-          const tmpl = wbsTemplates.find((t) => t.id === templateId);
-          const detailsList = Array.isArray(res.data) ? res.data : res.data.details || [];
-
-          const newItems: ProjectWbsAllocation[] = detailsList.map((d: any, idx: number) => {
-            const taskName = d.wbs_name || d.task_name || d.name || `Task ${idx + 1}`;
-            const isMatOnly = d.wbs_type === 'material';
-            const isLabOnly = d.wbs_type === 'labour';
-
-            // Find matching standard labour if any, or default to skilled
-            const stdLabour = laboursList.length > 0 ? laboursList[idx % laboursList.length] : null;
-            const defaultLabourRate = stdLabour ? Number(stdLabour.standard_hourly_rate || 500) : 500;
-            const defaultLabourHours = 8;
-            const defaultLabourCost = defaultLabourHours * defaultLabourRate;
-
-            // Find matching material if any
-            const stdMat = materialsList.length > 0 ? materialsList[idx % materialsList.length] : null;
-            const defaultMatQty = 10;
-            const defaultMatRate = stdMat ? Number(stdMat.billing_rate || stdMat.rate || 100) : 100;
-            const defaultMatCost = defaultMatQty * defaultMatRate;
-
-            const defaultLabours: WbsLabourRow[] = (isMatOnly || isDisciplineOnly || !hasLabour) ? [] : [
-              {
-                id: `l_${Date.now()}_${idx}`,
-                labour_id: stdLabour ? stdLabour.labour_id : null,
-                labour_name: stdLabour ? stdLabour.name : 'Skilled Civil / Site Worker',
-                labour_type: stdLabour ? (stdLabour.labour_type || 'Skilled') : 'Skilled',
-                start_date: startDate || '',
-                end_date: endDate || '',
-                hours: defaultLabourHours,
-                rate: defaultLabourRate,
-                amount: defaultLabourCost,
-              }
-            ];
-
-            const defaultMaterials: WbsMaterialRow[] = (isLabOnly || isDisciplineOnly || !hasMaterials) ? [] : [
-              {
-                id: `m_${Date.now()}_${idx}`,
-                material_id: stdMat ? (stdMat.material_id || stdMat.id) : null,
-                material_name: stdMat ? stdMat.material_name : 'Standard Construction Consumables & Materials',
-                unit: stdMat?.unit || 'Nos',
-                start_date: startDate || '',
-                end_date: endDate || '',
-                quantity: defaultMatQty,
-                rate: defaultMatRate,
-                amount: defaultMatCost,
-                is_equipment: false,
-              }
-            ];
-
-            const totalLabCost = defaultLabours.reduce((s, l) => s + l.amount, 0);
-            const totalMatCost = defaultMaterials.reduce((s, m) => s + m.amount, 0);
-            const totalHrs = defaultLabours.reduce((s, l) => s + l.hours, 0);
-
-            return {
-              id: `tmpl-${templateId}-${idx}-${Date.now()}`,
-              wbs_id: d.wbs_id || null,
-              wbs_code: d.wbs_code || `WBS-${idx + 1}`,
-              wbs_name: taskName,
-              wbs_type: isDisciplineOnly ? 'discipline' : (isMatOnly ? 'material' : (isLabOnly ? 'labour' : 'both')),
-              unit: isDisciplineOnly ? 'L.S' : (isMatOnly ? 'Nos' : 'hours'),
-              planned_quantity: isDisciplineOnly ? 1 : (isMatOnly ? defaultMatQty : totalHrs),
-              rate: isDisciplineOnly ? 0 : (isMatOnly ? defaultMatRate : defaultLabourRate),
-              budget_amount: totalLabCost + totalMatCost,
-              total_hours: totalHrs,
-              planned_labour_cost: totalLabCost,
-              planned_material_cost: totalMatCost,
-              start_date: startDate || '',
-              end_date: endDate || '',
-              is_custom: false,
-              labours: defaultLabours,
-              materials: defaultMaterials,
-            };
-          });
-
-          setWbsAllocations((prev) => [...prev, ...newItems]);
-          showSuccess(`Imported ${newItems.length} WBS tasks with workforce & costing from "${tmpl?.template_name || 'Template'}"`);
-        }
-      } catch (err: any) {
-        showError('Could not import template: ' + err.message);
+      if (ptId && detailsList.length === 0) {
+        res = await apiRequest<any>(`/wbs-templates/${templateId}`);
+        detailsList = res.success && res.data ? (Array.isArray(res.data) ? res.data : res.data.details || []) : [];
       }
+
+      if (!detailsList.length) {
+        showWarning('Selected discipline template has no items.');
+        return;
+      }
+
+      const existingNames = new Set(wbsAllocations.map((w) => (w.wbs_name || '').trim().toLowerCase()));
+      const newItems: ProjectWbsAllocation[] = [];
+
+      detailsList.forEach((d: any, idx: number) => {
+        const discName = (d.wbs_name || d.task_name || d.name || `Discipline ${idx + 1}`).trim();
+        if (existingNames.has(discName.toLowerCase())) return;
+        existingNames.add(discName.toLowerCase());
+
+        const qty = Number(d.quantity ?? 1);
+        const rate = Number(d.rate ?? 0);
+        const amt = d.amount !== undefined && Number(d.amount) > 0 ? Number(d.amount) : Math.round(qty * rate * 100) / 100;
+
+        newItems.push({
+          id: `tmpl-${templateId}-${idx}-${Date.now()}`,
+          template_id: templateId,
+          wbs_id: d.wbs_id || null,
+          wbs_code: d.wbs_code || `DISC-${idx + 1}`,
+          wbs_name: discName,
+          scope: d.scope || '',
+          description: d.description || '',
+          wbs_type: isDisciplineOnly ? 'discipline' : (hasLabour && hasMaterials ? 'both' : (hasMaterials ? 'material' : 'labour')),
+          unit: d.unit || 'L.S',
+          planned_quantity: qty,
+          rate,
+          budget_amount: amt,
+          total_hours: 0,
+          planned_labour_cost: 0,
+          planned_material_cost: 0,
+          start_date: startDate || '',
+          end_date: endDate || '',
+          is_custom: false,
+          labours: [],
+          materials: [],
+          contractors: [],
+        });
+      });
+
+      if (newItems.length === 0) {
+        showWarning('All disciplines from this template are already added to the project.');
+        return;
+      }
+
+      const tmpl = wbsTemplates.find((t) => t.id === templateId);
+      setWbsAllocations((prev) => [...prev, ...newItems]);
+      showSuccess(`Imported ${newItems.length} discipline(s) from "${tmpl?.template_name || 'Template'}"`);
+    } catch (err: any) {
+      showError('Could not import template: ' + err.message);
     }
   };
 
-  // Add Custom Project WBS
+  const handleTemplatesSelectionChange = async (nextSelectedValues: (string | number)[]) => {
+    const nextIds = nextSelectedValues.map(Number).filter((n) => !isNaN(n) && n > 0);
+    const removedIds = selectedWbsTemplateIds.filter((id) => !nextIds.includes(id));
+    const addedIds = nextIds.filter((id) => !selectedWbsTemplateIds.includes(id));
+
+    setSelectedWbsTemplateIds(nextIds);
+
+    if (removedIds.length > 0) {
+      setWbsAllocations((prev) => prev.filter((w) => !w.template_id || !removedIds.includes(w.template_id)));
+    }
+
+    for (const tid of addedIds) {
+      await handleImportDisciplineTemplate(tid);
+    }
+  };
+
+  // Add Custom Project Discipline
   const handleAddCustomWbs = () => {
     const isDisc = isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline);
     const newItem: ProjectWbsAllocation = {
       id: `custom-proj-wbs-${Date.now()}`,
       wbs_name: '',
+      scope: '',
+      description: '',
       wbs_type: isDisc ? 'discipline' : (hasLabour && hasMaterials ? 'both' : (hasMaterials ? 'material' : 'labour')),
-      unit: isDisc ? 'Sq.Ft' : (hasMaterials && !hasLabour ? 'Nos' : 'hours'),
-      planned_quantity: isDisc ? 1 : (hasMaterials && !hasLabour ? 1 : 8),
+      unit: 'L.S',
+      planned_quantity: 1,
       rate: 0,
       budget_amount: 0,
       total_hours: 0,
@@ -757,31 +852,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       start_date: startDate || '',
       end_date: endDate || '',
       is_custom: true,
-      labours: isDisc || !hasLabour ? [] : [
-        {
-          id: `l_${Date.now()}_1`,
-          labour_name: '',
-          labour_type: 'Skilled',
-          start_date: startDate || '',
-          end_date: endDate || '',
-          hours: 0,
-          rate: 0,
-          amount: 0,
-        }
-      ],
-      materials: isDisc || !hasMaterials ? [] : [
-        {
-          id: `m_${Date.now()}_1`,
-          material_name: '',
-          unit: 'Nos',
-          start_date: startDate || '',
-          end_date: endDate || '',
-          quantity: 0,
-          rate: 0,
-          amount: 0,
-          is_equipment: false,
-        }
-      ],
+      labours: [],
+      materials: [],
       contractors: [],
     };
     setWbsAllocations((prev) => [...prev, newItem]);
@@ -796,37 +868,13 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       prev.map((w) => {
         if (w.id !== id) return w;
         const updated = { ...w, ...updates };
-
-        if (updated.wbs_type === 'discipline' || isDisciplineOnly) {
-          const qty = Number(updated.planned_quantity !== undefined ? updated.planned_quantity : w.planned_quantity || 0);
-          const r = Number(updated.rate !== undefined ? updated.rate : w.rate || 0);
-          if (updates.budget_amount !== undefined) {
-            updated.budget_amount = Number(updates.budget_amount);
-          } else {
-            updated.budget_amount = qty * r;
-          }
-          updated.planned_labour_cost = 0;
-          updated.planned_material_cost = 0;
-          updated.total_hours = 0;
-          return updated;
-        }
-
-        const lab = Number(updated.planned_labour_cost !== undefined ? updated.planned_labour_cost : 0);
-        const mat = Number(updated.planned_material_cost !== undefined ? updated.planned_material_cost : 0);
-
-        // Auto-calculate budget amount from labour + material costs
-        if (updates.planned_labour_cost !== undefined || updates.planned_material_cost !== undefined) {
-          updated.budget_amount = lab + mat;
+        const qty = Number(updated.planned_quantity !== undefined ? updated.planned_quantity : w.planned_quantity || 0);
+        const r = Number(updated.rate !== undefined ? updated.rate : w.rate || 0);
+        if (updates.budget_amount !== undefined) {
+          updated.budget_amount = Math.max(0, Number(updates.budget_amount) || 0);
         } else if (updates.planned_quantity !== undefined || updates.rate !== undefined) {
-          const qty = Number(updated.planned_quantity || 0);
-          const r = Number(updated.rate || 0);
-          if (qty > 0 && r > 0 && lab === 0 && mat === 0) {
-            updated.budget_amount = qty * r;
-          } else {
-            updated.budget_amount = lab + mat;
-          }
+          updated.budget_amount = Math.round(qty * r * 100) / 100;
         }
-
         return updated;
       })
     );
@@ -1095,13 +1143,9 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     );
   };
 
-  // Document Upload
+  // Document Upload (queues in memory when creating a new project; uploads immediately when editing)
   const handleUploadDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!projectId) {
-      showWarning('Please save the project first before uploading documents.');
-      return;
-    }
     if (!uploadDocName.trim() || !uploadFile) {
       showError('Document name and file are required');
       return;
@@ -1111,6 +1155,26 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     const reader = new FileReader();
     reader.onload = async () => {
       const base64 = reader.result as string;
+      if (!projectId) {
+        setPendingDocuments((prev) => [
+          ...prev,
+          {
+            id: `pending-doc-${Date.now()}`,
+            document_name: uploadDocName.trim(),
+            doc_type_id: Number(uploadDocType),
+            file_base64: base64,
+            file_name: uploadFile.name,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        setIsUploadingDoc(false);
+        setIsDocUploadModalOpen(false);
+        setUploadDocName('');
+        setUploadFile(null);
+        showSuccess('Document attached (will upload when project is saved)');
+        return;
+      }
+
       const res = await apiRequest<EntityDocument>('/documents', {
         method: 'POST',
         body: JSON.stringify({
@@ -1176,12 +1240,12 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     for (let i = 0; i < wbsAllocations.length; i++) {
       const w = wbsAllocations[i];
       if (!w.wbs_name || !w.wbs_name.trim()) {
-        showError(`Please enter a valid name for WBS item #${i + 1}`);
+        showError(`Please enter a valid name for Discipline item #${i + 1}`);
         setActiveTab('wbs');
         return;
       }
       if (w.start_date && w.end_date && new Date(w.start_date) > new Date(w.end_date)) {
-        showError(`WBS #${i + 1} (${w.wbs_name}): End date must be on or after start date`);
+        showError(`Discipline #${i + 1} (${w.wbs_name}): End date must be on or after start date`);
         setActiveTab('wbs');
         return;
       }
@@ -1191,7 +1255,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
         Number(w.planned_material_cost) < 0 ||
         Number(w.budget_amount) < 0
       ) {
-        showError(`WBS #${i + 1} (${w.wbs_name}): Hours, costs, and amounts cannot be negative`);
+        showError(`Discipline #${i + 1} (${w.wbs_name}): Hours, costs, and amounts cannot be negative`);
         setActiveTab('wbs');
         return;
       }
@@ -1260,8 +1324,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
         return {
           id: validId,
           wbs_id: w.wbs_id ? Number(w.wbs_id) : null,
+          wbs_template_id: w.template_id ? Number(w.template_id) : null,
           wbs_code: w.wbs_code || null,
           wbs_name: w.wbs_name.trim(),
+          scope: w.scope?.trim() || null,
+          description: w.description?.trim() || null,
           wbs_type: calculatedType,
           unit: w.unit || (isDisciplineOnly ? 'L.S' : hasMaterials ? 'Nos' : 'hours'),
           planned_quantity: Number(w.planned_quantity || 1),
@@ -1296,6 +1363,38 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       }
 
       if (res.success) {
+        const newProjId = projectId || (res.data as any)?.project_id;
+        if (customerManagementType === 'multiple_customers' && newProjId && multiCustomers.length > 0) {
+          for (const mc of multiCustomers) {
+            if (mc.customer_id && Number(mc.agreement_value) > 0) {
+              await apiRequest(`/projects/${newProjId}/customer-slabs/customers`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  customer_id: Number(mc.customer_id),
+                  unit_number: mc.unit_number?.trim() || undefined,
+                  agreement_value: Number(mc.agreement_value),
+                  catchup_mode: 'immediate_lump_sum',
+                  generate_catchup_demand: false,
+                }),
+              }).catch(() => null);
+            }
+          }
+        }
+        if (!projectId && newProjId && pendingDocuments.length > 0) {
+          for (const doc of pendingDocuments) {
+            await apiRequest('/documents', {
+              method: 'POST',
+              body: JSON.stringify({
+                entity_type: 'project',
+                entity_id: newProjId,
+                doc_type_id: doc.doc_type_id,
+                document_name: doc.document_name,
+                file_base64: doc.file_base64,
+                file_name: doc.file_name,
+              }),
+            }).catch(() => {});
+          }
+        }
         showSuccess(`Project ${projectId ? 'updated' : 'created'} successfully!`);
         if (onBack) onBack();
       } else {
@@ -1327,7 +1426,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
   return (
     <FormPageLayout
       title={projectId ? `Project: ${projectName || projectCode}` : 'New Project'}
-      subtitle="Manage project execution, WBS hierarchy, optional labour & materials, and project documents"
+      subtitle="Manage project execution, discipline costing, optional labour & materials, and project documents"
       onBack={onBack}
       onSave={handleSubmitProject}
       isSaving={isSubmitting}
@@ -1355,7 +1454,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             </span>
           </div>
           <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Quotation details, WBS trees, and documents have been imported automatically.
+            Quotation details, disciplines, and documents have been imported automatically.
           </span>
         </div>
       )}
@@ -1364,8 +1463,8 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.25rem' }}>
         {[
           { key: 'details', label: '1. Project Details', icon: FolderKanban },
-          { key: 'wbs', label: `2. ${terminology.wbsAndTasksLabel} (${wbsAllocations.length})`, icon: Layers },
-          { key: 'documents', label: `3. Project Documents (${documents.length})`, icon: Paperclip },
+          { key: 'wbs', label: `2. Disciplines & Tasks (${wbsAllocations.length})`, icon: Layers },
+          { key: 'documents', label: `3. Project Documents (${documents.length + pendingDocuments.length})`, icon: Paperclip },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.key;
@@ -1560,89 +1659,167 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                   required
                 />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Customer Allocation Mode
-                  </label>
-                  <div
-                    style={{
-                      padding: '0.6rem 0.85rem',
-                      borderRadius: '8px',
-                      border: '1px dashed rgba(99, 102, 241, 0.45)',
-                      background: 'rgba(99, 102, 241, 0.08)',
-                      color: 'var(--text-secondary)',
-                      fontSize: '0.8rem',
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    Customers, deliverable units/lots, individual quotations, and milestones are managed inside <strong>Project Workspace → Allocations & Customers</strong>.
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', gridColumn: '1 / -1' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                      Multiple Project Customers (Dynamic Amount &amp; Details)
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+                      onClick={() => setMultiCustomers((prev) => [...prev, { customer_id: '', unit_number: '', agreement_value: '' }])}
+                    >
+                      + Add Customer
+                    </button>
                   </div>
+                  {multiCustomers.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      {multiCustomers.map((mc, idx) => (
+                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 1.5fr 1.2fr auto', gap: '0.5rem', alignItems: 'center' }}>
+                          <select
+                            className="form-input"
+                            value={mc.customer_id}
+                            onChange={(e) => {
+                              const next = [...multiCustomers];
+                              next[idx] = { ...next[idx], customer_id: e.target.value };
+                              setMultiCustomers(next);
+                            }}
+                          >
+                            <option value="">-- Select Customer --</option>
+                            {customers.map((c) => (
+                              <option key={c.customer_id} value={c.customer_id}>{c.customer_name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="Unit / Scope Details"
+                            value={mc.unit_number}
+                            onChange={(e) => {
+                              const next = [...multiCustomers];
+                              next[idx] = { ...next[idx], unit_number: e.target.value };
+                              setMultiCustomers(next);
+                            }}
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="form-input"
+                            placeholder="Dynamic Amount"
+                            value={mc.agreement_value}
+                            onChange={(e) => {
+                              const next = [...multiCustomers];
+                              next[idx] = { ...next[idx], agreement_value: e.target.value };
+                              setMultiCustomers(next);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.4rem 0.6rem', color: '#ef4444' }}
+                            onClick={() => setMultiCustomers((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: '0.6rem 0.85rem',
+                        borderRadius: '8px',
+                        border: '1px dashed rgba(99, 102, 241, 0.45)',
+                        background: 'rgba(99, 102, 241, 0.08)',
+                        color: 'var(--text-secondary)',
+                        fontSize: '0.8rem',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      Click <strong>+ Add Customer</strong> above to assign multiple customers with dynamic amounts, or manage all customers &amp; details inside <strong>Project Workspace → 3. Customer Demands, Survey, Invoices &amp; Receipts → 2. Project Customers</strong>.
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Project Type */}
-              <FormSelect
+              <SearchableSelect
                 label="Project Type"
-                value={projectTypeId}
-                onChange={(e) => setProjectTypeId(e.target.value)}
-                options={[
-                  { value: '', label: 'Select Project Type...' },
-                  ...projectTypes.map((pt) => ({
-                    value: String(pt.type_id),
-                    label: `${pt.type_name} (${pt.type_code})`,
-                  })),
-                ]}
                 required
+                placeholder="Select Project Type..."
+                value={projectTypeId}
+                onChange={(val) => setProjectTypeId(String(val))}
+                options={projectTypes.map((pt) => ({
+                  value: String(pt.type_id),
+                  label: `${pt.type_name} (${pt.type_code})`,
+                  code: pt.type_code,
+                }))}
               />
 
               {/* Company Branch / Location */}
-              <FormSelect
+              <SearchableSelect
                 label="Company Branch / Location (for Document Branding)"
+                placeholder="Default Company Head Office"
                 value={companyLocationId}
-                onChange={(e) => setCompanyLocationId(e.target.value)}
+                onChange={(val) => setCompanyLocationId(String(val))}
                 options={[
                   { value: '', label: 'Default Company Head Office' },
                   ...companyLocations.map((loc) => ({
                     value: String(loc.location_id),
                     label: `${loc.location_name} (${loc.location_code})${loc.is_default ? ' — Default' : ''}`,
+                    code: loc.location_code,
                   })),
                 ]}
               />
 
               {/* Assigned Project Manager */}
-              <FormSelect
+              <SearchableSelect
                 label="Assign Project Manager"
+                placeholder="Select Project Manager (Optional)..."
                 value={projectManagerId}
-                onChange={(e) => setProjectManagerId(e.target.value)}
+                onChange={(val) => setProjectManagerId(String(val))}
                 options={[
                   { value: '', label: 'Select Project Manager (Optional)...' },
                   ...managersList.map((m) => ({
                     value: String(m.employee_id),
                     label: `${m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim()} (${m.employee_code}) - ${m.role_name || 'Staff'}`,
+                    code: m.employee_code,
                   })),
                 ]}
               />
 
               {/* Currency */}
-              <FormSelect
+              <SearchableSelect
                 label="Currency"
+                required
+                placeholder="Select Currency..."
                 value={currencyId}
-                onChange={(e) => setCurrencyId(e.target.value)}
+                onChange={(val) => setCurrencyId(String(val))}
                 options={currencies.map((c) => ({
                   value: String(c.currency_id),
                   label: `${c.currency_code} (${c.symbol}) — ${c.currency_name}`,
+                  code: c.currency_code,
                 }))}
-                required
               />
 
               {/* Budget Amount */}
-              <FormInput
-                label={`Budget / Contract Value (${selectedCurrency.symbol})`}
-                type="number"
-                step="0.01"
-                value={budgetAmount}
-                onChange={(e) => setBudgetAmount(e.target.value)}
-              />
+              <div>
+                <FormInput
+                  label={`Budget / Contract Value (${selectedCurrency.symbol})`}
+                  type="number"
+                  step="0.01"
+                  value={wbsAllocations.length > 0 && financialSummary.grandTotalBudget > 0 ? financialSummary.grandTotalBudget.toFixed(2) : budgetAmount}
+                  onChange={(e) => setBudgetAmount(e.target.value)}
+                  disabled={wbsAllocations.length > 0 && financialSummary.grandTotalBudget > 0}
+                />
+                {wbsAllocations.length > 0 && financialSummary.grandTotalBudget > 0 && (
+                  <div style={{ fontSize: '0.72rem', color: '#10b981', marginTop: '0.25rem', fontWeight: 600 }}>
+                    ✓ Synced with Discipline Grand Total Project Budget
+                  </div>
+                )}
+              </div>
 
               {/* Start & End Dates */}
               <FormInput
@@ -1686,10 +1863,12 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               />
 
               {/* Status */}
-              <FormSelect
+              <SearchableSelect
                 label="Status"
+                required
+                placeholder="Select Status..."
                 value={status}
-                onChange={(e) => setStatus(e.target.value)}
+                onChange={(val) => setStatus(String(val))}
                 options={[
                   { value: 'active', label: 'Active / In Progress' },
                   { value: 'draft', label: 'Draft' },
@@ -1697,26 +1876,27 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                   { value: 'on_hold', label: 'On Hold' },
                   { value: 'cancelled', label: 'Cancelled' },
                 ]}
-                required
               />
 
               {/* Source Quotation Dropdown (optional) */}
               {!projectId && (
                 <div>
-                  <FormSelect
+                  <SearchableSelect
                     label="Import from Quotation (Optional)"
+                    placeholder="None (Start from scratch)"
                     value={sourceQuotationId}
-                    onChange={(e) => handleSelectQuotation(e.target.value)}
+                    onChange={(val) => handleSelectQuotation(String(val))}
                     options={[
                       { value: '', label: 'None (Start from scratch)' },
                       ...quotations.map((q) => ({
                         value: String(q.quotation_id),
                         label: `${q.quotation_code} — ${q.customer_name || 'Client'} (${q.status})`,
+                        code: q.quotation_code,
                       })),
                     ]}
                   />
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                    Selecting an approved quotation imports all WBS trees and pricing.
+                    Selecting an approved quotation imports all disciplines and pricing.
                   </span>
                 </div>
               )}
@@ -1751,18 +1931,44 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Layers size={18} color={(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? '#4f46e5' : '#a855f7'} /> {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline)) ? 'Project Disciplines & Turnkey Scope' : 'Discipline'}
+                  <Layers size={18} color="#4f46e5" /> Project Disciplines & Costing
                 </h3>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.2rem 0 0 0' }}>
-                  {(isDisciplineOnly || (!hasLabour && !hasMaterials && hasDiscipline))
-                    ? 'Define turnkey discipline scopes, units, planned quantities, unit rates, planned hours, and budget milestones without labour/materials mixing.'
-                    : 'Single combined WBS tree imported from quotation or template. Add extra project-specific tasks anytime.'}
+                  Add project disciplines and manage costing (Discipline Name, Scope / Item Name, Specifications / Description, Unit, Qty, Rate, Amount).
                 </p>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <Button type="button" variant="secondary" onClick={handleAddCustomWbs}>
-                  <Sparkles size={14} /> + {terminology.addWbsLabel}
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                {availableWbsTemplates.length > 0 && (
+                  <div style={{ minWidth: '280px' }}>
+                    <MultiSelectDropdown
+                      label="Load from Discipline Template"
+                      placeholder="Select Discipline Templates..."
+                      selectedValues={selectedWbsTemplateIds}
+                      options={availableWbsTemplates.map((t) => ({
+                        value: t.id,
+                        label: `${t.template_name}${t.template_code ? ` (${t.template_code})` : ''}`,
+                      }))}
+                      onChange={handleTemplatesSelectionChange}
+                    />
+                  </div>
+                )}
+                {selectedWbsTemplateIds.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={async () => {
+                      for (const tid of selectedWbsTemplateIds) {
+                        await handleImportDisciplineTemplate(tid);
+                      }
+                    }}
+                    title="Import any newly added rows from the selected templates without overwriting existing project edits"
+                  >
+                    Refresh from Template
+                  </Button>
+                )}
+                <Button type="button" variant="primary" onClick={handleAddCustomWbs}>
+                  <Sparkles size={14} /> + Add Discipline
                 </Button>
               </div>
             </div>
@@ -1773,64 +1979,34 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <DollarSign size={18} color="#10b981" />
                   <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                    Project Budget & Tax Calculation ({selectedCurrency.currency_code} - {selectedCurrency.symbol})
+                    Discipline Budget & Tax Calculation ({selectedCurrency.currency_code} - {selectedCurrency.symbol})
                   </span>
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Total {wbsAllocations.length} {terminology.wbsLabelPlural}
+                  Total {wbsAllocations.length} Discipline(s)
                 </div>
               </div>
 
               {/* Stat Cards */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
-                {hasLabour && (
-                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Hours</div>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#3b82f6', marginTop: '0.2rem' }}>
-                      {financialSummary.totalLabourHours.toFixed(1)} hrs
-                    </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
+                <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Total Disciplines</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#4f46e5', marginTop: '0.2rem' }}>
+                    {wbsAllocations.length} Items
                   </div>
-                )}
-
-                {hasLabour && (
-                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Labour Cost</div>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6366f1', marginTop: '0.2rem' }}>
-                      {selectedCurrency.symbol} {financialSummary.totalLabourCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </div>
-                  </div>
-                )}
-
-                {hasMaterials && (
-                  <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Planned Material Cost</div>
-                    <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>
-                      {selectedCurrency.symbol} {financialSummary.totalMaterialCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </div>
-                  </div>
-                )}
-
-                {(isDisciplineOnly || hasDiscipline) && (
-                  <>
-                    <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Discipline Planned Hours</div>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#3b82f6', marginTop: '0.2rem' }}>
-                        {financialSummary.totalDisciplineHours.toFixed(1)} hrs
-                      </div>
-                    </div>
-                    <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Total Disciplines</div>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#4f46e5', marginTop: '0.2rem' }}>
-                        {wbsAllocations.length} Items
-                      </div>
-                    </div>
-                  </>
-                )}
+                </div>
 
                 <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Direct Budget Subtotal</div>
                   <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem' }}>
                     {selectedCurrency.symbol} {financialSummary.subtotalDirectBudget.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+
+                <div style={{ background: 'var(--bg-card)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Total Tax</div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>
+                    {selectedCurrency.symbol} {financialSummary.totalTaxAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                 </div>
               </div>
@@ -1865,880 +2041,239 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               </div>
             </div>
 
-            {/* Available WBS Templates */}
-            {availableWbsTemplates.length > 0 && (
-              <div style={{ background: 'var(--border-color)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '1.25rem' }}>
-                <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
-                  Import WBS from Master Templates:
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  {availableWbsTemplates.map((t) => {
-                    const isSelected = selectedWbsTemplateIds.includes(t.id);
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => handleToggleWbsTemplate(t.id)}
-                        style={{
-                          padding: '0.4rem 0.75rem',
-                          borderRadius: '20px',
-                          border: isSelected ? '1px solid #a855f7' : '1px solid var(--border-color)',
-                          background: isSelected ? 'rgba(168,85,247,0.15)' : 'transparent',
-                          color: isSelected ? '#d8b4fe' : 'var(--text-secondary)',
-                          fontSize: '0.82rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.35rem',
-                        }}
-                      >
-                        {isSelected && <Check size={13} color="#a855f7" />}
-                        {t.template_name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* WBS Allocations List */}
+            {/* Discipline & Costing List (Applies across Discipline, Labour & Materials without mixing sub-forms) */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {wbsAllocations.map((wbs, idx) => {
                 const isDateInvalid = wbs.start_date && wbs.end_date && new Date(wbs.start_date) > new Date(wbs.end_date);
                 const isNameInvalid = !wbs.wbs_name || !wbs.wbs_name.trim();
-
-                const labourCount = (wbs.labours || []).length;
-                const matCount = (wbs.materials || []).filter(m => !m.is_equipment && !m.material_name?.toLowerCase().includes('equipment')).length;
-                const eqCount = (wbs.materials || []).filter(m => m.is_equipment || m.material_name?.toLowerCase().includes('equipment')).length;
-                const contCount = (wbs.contractors || []).length;
+                const isDuplicateName = !!wbs.wbs_name?.trim() && wbsAllocations.filter(
+                  (other) => other.wbs_name?.trim().toLowerCase() === wbs.wbs_name?.trim().toLowerCase()
+                ).length > 1;
+                const qty = Number(wbs.planned_quantity ?? 1);
+                const rate = Number(wbs.rate ?? 0);
+                const amount = Number(wbs.budget_amount || (qty * rate) || 0);
 
                 return (
                   <div
                     key={wbs.id}
                     style={{
                       padding: '1.25rem',
-                      borderRadius: '10px',
-                      background: 'var(--border-color)',
-                      border: isDateInvalid || isNameInvalid
+                      borderRadius: '12px',
+                      background: 'var(--bg-card)',
+                      border: (isDateInvalid || isNameInvalid || isDuplicateName)
                         ? '1px solid #ef4444'
-                        : (wbs.is_custom ? '1px solid rgba(168,85,247,0.5)' : '1px solid var(--border-color)'),
+                        : '1px solid var(--border-color)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '1rem',
-                      boxShadow: '0 2px 10px rgba(0,0,0,0.06)',
+                      boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
                     }}
                   >
-                    {/* Header Row: Task Name, Status Badges & Delete Button */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: '280px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 700, color: '#a855f7' }}>#{idx + 1}</span>
-                        <input
-                          type="text"
-                          value={wbs.wbs_name}
-                          onChange={(e) => handleUpdateWbs(wbs.id, { wbs_name: e.target.value })}
-                          placeholder="WBS Task Name *"
-                          style={{
-                            flex: 1,
-                            minWidth: '200px',
-                            padding: '0.5rem 0.75rem',
-                            borderRadius: '6px',
-                            border: isNameInvalid ? '1px solid #ef4444' : '1px solid var(--border-color)',
-                            background: 'var(--bg-input)',
-                            color: 'var(--text-primary)',
-                            fontWeight: 600,
-                            fontSize: '0.95rem',
-                          }}
-                          required
-                        />
+                    {/* Row 1: Discipline Index, Discipline Name, Scope / Item Name, Dates, Delete */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(190px, 1.2fr) minmax(190px, 1.2fr) auto auto', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap' }}>
+                      <div style={{ paddingBottom: '0.45rem' }}>
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          minWidth: '30px',
+                          height: '30px',
+                          borderRadius: '8px',
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4f46e5',
+                          fontWeight: 700,
+                          fontSize: '0.85rem',
+                        }}>
+                          #{idx + 1}
+                        </span>
+                      </div>
 
-                        {/* Breakdown Badges */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          {wbs.is_custom && <Badge variant="warning">✨ Extra Project WBS</Badge>}
-                          {hasLabour && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              👷 Labour ({labourCount})
-                            </span>
-                          )}
-                          {hasMaterials && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#06b6d4', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              📦 Material ({matCount})
-                            </span>
-                          )}
-                          {eqCount > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.2)', color: '#b45309', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              🚜 Equipment ({eqCount})
-                            </span>
-                          )}
-                          {contCount > 0 && (
-                            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(139, 92, 246, 0.15)', color: '#8b5cf6', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              🤝 Contractor ({contCount})
-                            </span>
-                          )}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                        <SearchableSelect
+                          label='Discipline Name'
+                          required
+                          placeholder='Select Discipline from Master...'
+                          options={
+                            wbs.wbs_name && !disciplineOptions.some((o) => o.value === wbs.wbs_name)
+                              ? [{ value: wbs.wbs_name, label: wbs.wbs_name, code: wbs.wbs_code }, ...disciplineOptions]
+                              : disciplineOptions
+                          }
+                          value={wbs.wbs_name || ''}
+                          onChange={(val, opt) =>
+                            handleUpdateWbs(wbs.id, {
+                              wbs_name: String(val),
+                              wbs_code: opt?.code || wbs.wbs_code,
+                            })
+                          }
+                          onAddNew={() => {
+                            setQuickDiscWbsRowId(wbs.id);
+                            setQuickDiscName('');
+                            setQuickDiscCode('');
+                            setQuickDiscDesc('');
+                          }}
+                          addNewLabel='+ Add New Discipline'
+                          error={isDuplicateName ? 'Duplicate discipline in this project' : undefined}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Scope / Item Name
+                        </label>
+                        <input
+                          type='text'
+                          className='form-input'
+                          value={wbs.scope || ''}
+                          onChange={(e) => handleUpdateWbs(wbs.id, { scope: e.target.value })}
+                          placeholder='e.g., Main Panel & Cabling Works'
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Schedule (Start → End)
+                        </label>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <input
+                            type='date'
+                            className='form-input'
+                            value={wbs.start_date}
+                            onChange={(e) => handleUpdateWbs(wbs.id, { start_date: e.target.value })}
+                            style={{ width: '138px', borderColor: isDateInvalid ? '#ef4444' : 'var(--border-color)' }}
+                          />
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>to</span>
+                          <input
+                            type='date'
+                            className='form-input'
+                            value={wbs.end_date}
+                            onChange={(e) => handleUpdateWbs(wbs.id, { end_date: e.target.value })}
+                            style={{ width: '138px', borderColor: isDateInvalid ? '#ef4444' : 'var(--border-color)' }}
+                          />
                         </div>
                       </div>
 
-                      {/* Controls: Type, Dates, Remove */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        {hasLabour && hasMaterials ? (
-                          <select
-                            className="form-select"
-                            value={wbs.wbs_type || 'both'}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { wbs_type: e.target.value as any })}
-                            style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', borderRadius: '4px' }}
-                          >
-                            <option value="both">Labour & Material (Both)</option>
-                            <option value="labour">Labour Only</option>
-                            <option value="material">Material Only</option>
-                          </select>
-                        ) : isDisciplineOnly ? (
-                          <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '0.3rem 0.6rem', borderRadius: '4px', background: '#e0e7ff', color: '#3730a3' }}>
-                            📐 Discipline Scope
-                          </span>
-                        ) : null}
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <input
-                            type="date"
-                            value={wbs.start_date}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { start_date: e.target.value })}
-                            title="Start Date"
-                            style={{ padding: '0.4rem', borderRadius: '4px', border: isDateInvalid ? '1px solid #ef4444' : '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.8rem' }}
-                          />
-                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>to</span>
-                          <input
-                            type="date"
-                            value={wbs.end_date}
-                            onChange={(e) => handleUpdateWbs(wbs.id, { end_date: e.target.value })}
-                            title="End Date"
-                            style={{ padding: '0.4rem', borderRadius: '4px', border: isDateInvalid ? '1px solid #ef4444' : '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.8rem' }}
-                          />
-                        </div>
-
+                      <div style={{ paddingBottom: '0.1rem' }}>
                         <Button
-                          type="button"
-                          variant="secondary"
+                          type='button'
+                          variant='secondary'
                           onClick={() => handleRemoveWbs(wbs.id)}
-                          style={{ padding: '0.4rem 0.55rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
-                          title="Remove Task"
+                          style={{ padding: '0.45rem 0.6rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+                          title='Remove Discipline'
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={15} />
                         </Button>
                       </div>
                     </div>
 
-                    {isDateInvalid && (
-                      <div style={{ fontSize: '0.75rem', color: '#ef4444', marginTop: '-0.3rem' }}>
-                        * End Date must be greater than or equal to Start Date.
+                    {(isDateInvalid || isDuplicateName) && (
+                      <div style={{ fontSize: '0.75rem', color: '#ef4444', marginTop: '-0.35rem' }}>
+                        {isDuplicateName && <div>* Duplicate discipline name in this project. Each project discipline must be unique.</div>}
+                        {isDateInvalid && <div>* End Date must be greater than or equal to Start Date.</div>}
                       </div>
                     )}
 
-                    {/* Planned Quantities & Costs Summary Row */}
+                    {/* Row 2: Specifications / Description */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        Specifications / Description
+                      </label>
+                      <input
+                        type='text'
+                        className='form-input'
+                        value={wbs.description || ''}
+                        onChange={(e) => handleUpdateWbs(wbs.id, { description: e.target.value })}
+                        placeholder='Technical specifications, quality standards, or execution notes...'
+                      />
+                    </div>
+
+                    {/* Row 3: Responsive Costing Strip (Unit, Qty, Rate, Amount) */}
                     <div
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: (isDisciplineOnly || wbs.wbs_type === 'discipline')
-                          ? 'repeat(auto-fit, minmax(130px, 1fr))'
-                          : 'repeat(auto-fit, minmax(140px, 1fr))',
-                        gap: '0.75rem',
-                        background: 'rgba(0,0,0,0.15)',
-                        padding: '0.75rem 1rem',
-                        borderRadius: '6px',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                        gap: '0.85rem',
+                        background: 'var(--bg-secondary)',
+                        padding: '0.85rem 1rem',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-color)',
                         alignItems: 'center',
                       }}
                     >
-                      {(isDisciplineOnly || wbs.wbs_type === 'discipline') ? (
-                        <>
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Quantity</label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={wbs.planned_quantity ?? 1}
-                              onChange={(e) => {
-                                const q = Math.max(0, parseFloat(e.target.value) || 0);
-                                const r = Number(wbs.rate || 0);
-                                handleUpdateWbs(wbs.id, {
-                                  planned_quantity: q,
-                                  budget_amount: r > 0 ? Math.round(q * r * 100) / 100 : wbs.budget_amount,
-                                });
-                              }}
-                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                            />
-                          </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                        <SearchableSelect
+                          label='Unit'
+                          placeholder='Select Unit...'
+                          options={
+                            wbs.unit && !unitOptions.some((o) => o.value === wbs.unit)
+                              ? [{ value: wbs.unit, label: wbs.unit }, ...unitOptions]
+                              : unitOptions
+                          }
+                          value={wbs.unit || ''}
+                          onChange={(val) => handleUpdateWbs(wbs.id, { unit: String(val) })}
+                        />
+                      </div>
 
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Unit</label>
-                            <input
-                              type="text"
-                              value={wbs.unit || 'L.S'}
-                              onChange={(e) => handleUpdateWbs(wbs.id, { unit: e.target.value })}
-                              placeholder="L.S / Sq.Ft / Nos"
-                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                            />
-                          </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty</label>
+                        <input
+                          type='number'
+                          min='0'
+                          step='any'
+                          className='form-input'
+                          value={wbs.planned_quantity ?? 1}
+                          onChange={(e) => {
+                            const q = Math.max(0, parseFloat(e.target.value) || 0);
+                            handleUpdateWbs(wbs.id, {
+                              planned_quantity: q,
+                              budget_amount: Math.round(q * Number(wbs.rate || 0) * 100) / 100,
+                            });
+                          }}
+                        />
+                      </div>
 
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={wbs.rate ?? ''}
-                              onChange={(e) => {
-                                const r = Math.max(0, parseFloat(e.target.value) || 0);
-                                const q = Number(wbs.planned_quantity || 1);
-                                handleUpdateWbs(wbs.id, {
-                                  rate: r,
-                                  budget_amount: Math.round(q * r * 100) / 100,
-                                });
-                              }}
-                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                            />
-                          </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
+                        <input
+                          type='number'
+                          min='0'
+                          step='any'
+                          className='form-input'
+                          value={wbs.rate ?? 0}
+                          onChange={(e) => {
+                            const r = Math.max(0, parseFloat(e.target.value) || 0);
+                            handleUpdateWbs(wbs.id, {
+                              rate: r,
+                              budget_amount: Math.round(Number(wbs.planned_quantity || 0) * r * 100) / 100,
+                            });
+                          }}
+                        />
+                      </div>
 
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Discipline Planned Hours</label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.5"
-                              placeholder="e.g. 40"
-                              value={wbs.total_hours ?? ''}
-                              onChange={(e) => handleUpdateWbs(wbs.id, { total_hours: Math.max(0, parseFloat(e.target.value) || 0) })}
-                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                            />
-                          </div>
-
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Total Task Budget ({selectedCurrency.symbol})</label>
-                            <input
-                              type="number"
-                              min="0"
-                              step="any"
-                              value={wbs.budget_amount ?? ''}
-                              onChange={(e) => handleUpdateWbs(wbs.id, { budget_amount: Math.max(0, parseFloat(e.target.value) || 0) })}
-                              style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: '#10b981', fontWeight: 700, fontSize: '0.85rem' }}
-                            />
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          {hasLabour && (
-                            <div>
-                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Hours</label>
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.5"
-                                value={wbs.total_hours ?? ''}
-                                onChange={(e) => handleUpdateWbs(wbs.id, { total_hours: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                              />
-                            </div>
-                          )}
-
-                          {hasLabour && wbs.wbs_type !== 'material' && (
-                            <div>
-                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Labour Cost ({selectedCurrency.symbol})</label>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={wbs.planned_labour_cost ?? ''}
-                                onChange={(e) => handleUpdateWbs(wbs.id, { planned_labour_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                              />
-                            </div>
-                          )}
-
-                          {hasMaterials && wbs.wbs_type !== 'labour' && (
-                            <div>
-                              <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Planned Material Cost ({selectedCurrency.symbol})</label>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={wbs.planned_material_cost ?? ''}
-                                onChange={(e) => handleUpdateWbs(wbs.id, { planned_material_cost: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                style={{ width: '100%', padding: '0.35rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: '0.82rem' }}
-                              />
-                            </div>
-                          )}
-
-                          <div>
-                            <label style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>Total Task Budget ({selectedCurrency.symbol})</label>
-                            <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981', paddingTop: '0.2rem' }}>
-                              {selectedCurrency.symbol} {Number(wbs.budget_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </div>
-                          </div>
-                        </>
-                      )}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                        <label style={{ fontSize: '0.73rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Amount ({selectedCurrency.symbol})</label>
+                        <div
+                          style={{
+                            padding: '0.5rem 0.75rem',
+                            borderRadius: '6px',
+                            background: 'rgba(16, 185, 129, 0.1)',
+                            border: '1px solid rgba(16, 185, 129, 0.25)',
+                            color: '#10b981',
+                            fontWeight: 700,
+                            fontSize: '0.95rem',
+                            textAlign: 'right',
+                          }}
+                        >
+                          {selectedCurrency.symbol} {amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                      </div>
                     </div>
-
-                    {/* LABOUR DETAILS SECTION (Card Style matching Quotation) */}
-                    {hasLabour && wbs.wbs_type !== 'material' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--warning, #f59e0b)' }}>
-                            <HardHat size={16} /> LABOUR DETAILS
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAddLabourToWbs(wbs.id)}
-                            style={{
-                              fontSize: '0.75rem',
-                              color: 'var(--warning, #f59e0b)',
-                              background: 'rgba(245, 158, 11, 0.08)',
-                              border: '1px dashed rgba(245, 158, 11, 0.3)',
-                              padding: '0.25rem 0.6rem',
-                              borderRadius: 'var(--radius-sm, 4px)',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.2rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <Plus size={12} /> Add Labour
-                          </button>
-                        </div>
-
-                        {(wbs.labours || []).length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {wbs.labours!.map((l) => (
-                              <div
-                                key={l.id}
-                                style={{
-                                  background: 'var(--bg-secondary, rgba(255,255,255,0.03))',
-                                  border: '1px solid var(--border-color)',
-                                  borderRadius: '8px',
-                                  padding: '0.85rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.85rem',
-                                  position: 'relative',
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveLabourFromWbs(wbs.id, l.id)}
-                                  style={{
-                                    position: 'absolute',
-                                    top: '0.85rem',
-                                    right: '0.85rem',
-                                    color: 'var(--danger, #ef4444)',
-                                    background: 'rgba(239, 68, 68, 0.1)',
-                                    width: '28px',
-                                    height: '28px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: '4px',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                  }}
-                                  title="Remove Labour"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                    gap: '0.75rem',
-                                    paddingRight: '2.5rem',
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Labour / Role</label>
-                                    <SearchableSelect
-                                      options={labourOptions}
-                                      value={l.labour_id ? String(l.labour_id) : l.labour_name || ''}
-                                      onChange={(val) => {
-                                        const found = laboursList.find(x => String(x.labour_id) === val);
-                                        if (found) {
-                                          handleUpdateLabourItem(wbs.id, l.id, {
-                                            labour_id: found.labour_id,
-                                            labour_name: found.name,
-                                            labour_type: found.labour_type || 'Skilled',
-                                            rate: found.standard_hourly_rate ? Number(found.standard_hourly_rate) : l.rate,
-                                          });
-                                        } else {
-                                          handleUpdateLabourItem(wbs.id, l.id, {
-                                            labour_id: null,
-                                            labour_name: String(val || ''),
-                                          });
-                                        }
-                                      }}
-                                      placeholder="Select or type role..."
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '90px' }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Type</label>
-                                    <input
-                                      className="form-input"
-                                      placeholder="e.g. Skilled"
-                                      value={l.labour_type || ''}
-                                      onChange={e => handleUpdateLabourItem(wbs.id, l.id, { labour_type: e.target.value })}
-                                      style={{ width: '100%' }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={l.start_date || ''}
-                                      min={wbs.start_date || startDate || getTodayStr()}
-                                      onChange={e => {
-                                        const newStart = e.target.value;
-                                        handleUpdateLabourItem(wbs.id, l.id, {
-                                          start_date: newStart,
-                                          ...(l.end_date && l.end_date < newStart ? { end_date: newStart } : {})
-                                        });
-                                      }}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: 0 }}>
-                                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
-                                    <input
-                                      type="date"
-                                      className="form-input"
-                                      value={l.end_date || ''}
-                                      min={l.start_date || wbs.start_date || startDate || getTodayStr()}
-                                      onChange={e => handleUpdateLabourItem(wbs.id, l.id, { end_date: e.target.value })}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Hours</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.5"
-                                      className="form-input"
-                                      placeholder="0"
-                                      value={l.hours || ''}
-                                      onChange={e => handleUpdateLabourItem(wbs.id, l.id, { hours: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      className="form-input"
-                                      placeholder="0.00"
-                                      value={l.rate || ''}
-                                      onChange={e => handleUpdateLabourItem(wbs.id, l.id, { rate: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                    />
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
-                                  <span>
-                                    Calculation: {Number(l.hours || 0)} hrs × {selectedCurrency.symbol} {Number(l.rate || 0).toFixed(2)}
-                                  </span>
-                                  <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                    Subtotal: {selectedCurrency.symbol} {Number(l.amount || 0).toFixed(2)}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-                            No labour roles added yet. Click <strong>+ Add Labour</strong> to allocate workforce.
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* MATERIAL & EQUIPMENT DETAILS SECTION (Card Style matching Quotation) */}
-                    {hasMaterials && wbs.wbs_type !== 'labour' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
-                      <div style={{ paddingTop: '0.75rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: 'var(--info, #06b6d4)' }}>
-                            <Package size={16} /> MATERIAL & EQUIPMENT DETAILS
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleAddEquipmentToWbs(wbs.id)}
-                              style={{
-                                fontSize: '0.75rem',
-                                color: '#b45309',
-                                background: 'rgba(245, 158, 11, 0.1)',
-                                border: '1px dashed rgba(245, 158, 11, 0.4)',
-                                padding: '0.25rem 0.6rem',
-                                borderRadius: 'var(--radius-sm, 4px)',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                fontWeight: 600,
-                              }}
-                            >
-                              <Truck size={12} /> + Add Equipment on Rent
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAddMaterialToWbs(wbs.id)}
-                              style={{
-                                fontSize: '0.75rem',
-                                color: 'var(--info, #06b6d4)',
-                                background: 'rgba(6, 182, 212, 0.08)',
-                                border: '1px dashed rgba(6, 182, 212, 0.3)',
-                                padding: '0.25rem 0.6rem',
-                                borderRadius: 'var(--radius-sm, 4px)',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.2rem',
-                                fontWeight: 600,
-                              }}
-                            >
-                              <Plus size={12} /> Add Material
-                            </button>
-                          </div>
-                        </div>
-
-                        {(wbs.materials || []).length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {wbs.materials!.map((m, mIdx) => {
-                              const isEq = m.is_equipment || m.material_name?.toLowerCase().includes('equipment');
-                              return (
-                                <div
-                                  key={m.id}
-                                  style={{
-                                    background: 'var(--bg-card, var(--bg-secondary, rgba(255,255,255,0.03)))',
-                                    border: '1px solid var(--border-color)',
-                                    borderLeft: isEq ? '4px solid #f59e0b' : '4px solid #06b6d4',
-                                    borderRadius: '10px',
-                                    padding: '1rem',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: '0.85rem',
-                                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-                                  }}
-                                >
-                                  {/* Card Header with Item #, Cost badge, and Remove button */}
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', paddingBottom: '0.65rem', borderBottom: '1px solid var(--border-color)' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                      {isEq ? (
-                                        <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)', color: '#b45309', letterSpacing: '0.3px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                          <Truck size={11} /> EQUIPMENT #{mIdx + 1}
-                                        </span>
-                                      ) : (
-                                        <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', background: 'rgba(6, 182, 212, 0.15)', color: '#0891b2', letterSpacing: '0.3px' }}>
-                                          MATERIAL #{mIdx + 1}
-                                        </span>
-                                      )}
-                                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                                        {m.material_name || 'Select material or equipment'}
-                                      </span>
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', background: 'var(--bg-secondary)', padding: '0.25rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Cost:</span>
-                                        <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#16a34a' }}>
-                                          {selectedCurrency.symbol} {Number(m.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                        </span>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemoveMaterialFromWbs(wbs.id, m.id)}
-                                        style={{
-                                          color: 'var(--danger)',
-                                          background: 'rgba(239, 68, 68, 0.08)',
-                                          width: '28px',
-                                          height: '28px',
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          borderRadius: '6px',
-                                          border: '1px solid rgba(239, 68, 68, 0.2)',
-                                          cursor: 'pointer',
-                                        }}
-                                        title="Remove item"
-                                      >
-                                        <Trash2 size={14} />
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {/* Grid */}
-                                  <div
-                                    style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                      gap: '0.85rem',
-                                    }}
-                                  >
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                      <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Material / Equipment</label>
-                                      <SearchableSelect
-                                        options={materialOptions}
-                                        value={
-                                          m.material_id
-                                            ? `mat_${m.material_id}`
-                                            : (equipmentList.find(eq => m.material_name?.includes(eq.equipment_name)) ? `eq_${equipmentList.find(eq => m.material_name?.includes(eq.equipment_name))?.equipment_id}` : m.material_name || '')
-                                        }
-                                        onChange={(val) => {
-                                          const strVal = String(val || '');
-                                          if (strVal.startsWith('eq_')) {
-                                            const eqId = Number(strVal.replace('eq_', ''));
-                                            const eq = equipmentList.find(x => x.equipment_id === eqId);
-                                            if (eq) {
-                                              const rentalUnit = eq.rental_rate_unit ? (eq.rental_rate_unit.charAt(0).toUpperCase() + eq.rental_rate_unit.slice(1)) : 'Hours';
-                                              const rentalRate = Number(eq.rental_rate || eq.internal_hourly_rate || 0);
-                                              handleUpdateMaterialItem(wbs.id, m.id, {
-                                                material_id: null,
-                                                material_name: `[Equipment Rent] ${eq.equipment_name} (${eq.equipment_code})`,
-                                                unit: rentalUnit,
-                                                rate: rentalRate,
-                                                is_equipment: true,
-                                              });
-                                              return;
-                                            }
-                                          }
-
-                                          const rawId = strVal.startsWith('mat_') ? strVal.replace('mat_', '') : strVal;
-                                          const found = materialsList.find(x => String(x.material_id || x.id) === rawId);
-                                          if (found) {
-                                            const r = Number(found.billing_rate || found.rate || found.purchase_rate || 0);
-                                            handleUpdateMaterialItem(wbs.id, m.id, {
-                                              material_id: found.material_id || found.id,
-                                              material_name: found.material_name,
-                                              unit: found.unit || m.unit,
-                                              rate: r > 0 ? r : m.rate,
-                                              is_equipment: false,
-                                            });
-                                          } else {
-                                            handleUpdateMaterialItem(wbs.id, m.id, {
-                                              material_id: null,
-                                              material_name: strVal,
-                                              is_equipment: strVal.toLowerCase().includes('equipment'),
-                                            });
-                                          }
-                                        }}
-                                        placeholder="Select material or equipment on rent..."
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', minWidth: '80px' }}>
-                                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Unit</label>
-                                      <input
-                                        className="form-input"
-                                        placeholder="e.g. Kg, Pcs, Hours"
-                                        value={m.unit || ''}
-                                        onChange={e => handleUpdateMaterialItem(wbs.id, m.id, { unit: e.target.value })}
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Start Date</label>
-                                      <input
-                                        type="date"
-                                        className="form-input"
-                                        value={m.start_date || ''}
-                                        min={wbs.start_date || startDate || getTodayStr()}
-                                        onChange={e => handleUpdateMaterialItem(wbs.id, m.id, { start_date: e.target.value })}
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                      <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>End Date</label>
-                                      <input
-                                        type="date"
-                                        className="form-input"
-                                        value={m.end_date || ''}
-                                        min={m.start_date || wbs.start_date || startDate || getTodayStr()}
-                                        onChange={e => handleUpdateMaterialItem(wbs.id, m.id, { end_date: e.target.value })}
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                      <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Quantity</label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        className="form-input"
-                                        placeholder="0"
-                                        value={m.quantity || ''}
-                                        onChange={e => handleUpdateMaterialItem(wbs.id, m.id, { quantity: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                      />
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                      <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        step="0.01"
-                                        className="form-input"
-                                        placeholder="0.00"
-                                        value={m.rate || ''}
-                                        onChange={e => handleUpdateMaterialItem(wbs.id, m.id, { rate: Math.max(0, parseFloat(e.target.value) || 0) })}
-                                      />
-                                    </div>
-                                  </div>
-
-                                  {/* Calculation summary footer */}
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', paddingTop: '0.2rem' }}>
-                                    <span>
-                                      Calculation: {Number(m.quantity || 0)} {m.unit || 'units'} × {selectedCurrency.symbol} {Number(m.rate || 0).toFixed(2)}
-                                    </span>
-                                    <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
-                                      Subtotal: {selectedCurrency.symbol} {Number(m.amount || 0).toFixed(2)}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div style={{ padding: '0.85rem 1rem', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-                            No materials added yet. Click <strong>+ Add Material</strong> or <strong>🚜 + Add Equipment on Rent</strong> to specify items.
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* CONTRACTOR DETAILS SECTION (Only when Labour module is active for this project) */}
-                    {hasLabour && wbs.wbs_type !== 'material' && wbs.wbs_type !== 'discipline' && !isDisciplineOnly && (
-                      <div style={{ paddingTop: '0.75rem', borderTop: '1px dashed var(--border-color)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.6rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.9rem', fontWeight: 600, color: '#8b5cf6' }}>
-                            <span>🤝</span> CONTRACTOR DETAILS ({(wbs.contractors || []).length})
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleAddContractorToWbs(wbs.id)}
-                            style={{
-                              fontSize: '0.75rem',
-                              color: '#8b5cf6',
-                              background: 'rgba(139, 92, 246, 0.08)',
-                              border: '1px dashed rgba(139, 92, 246, 0.3)',
-                              padding: '0.25rem 0.6rem',
-                              borderRadius: 'var(--radius-sm, 4px)',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.2rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <Plus size={12} /> Add Contractor
-                          </button>
-                        </div>
-
-                        {(wbs.contractors || []).length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                            {wbs.contractors!.map((c) => (
-                              <div
-                                key={c.id}
-                                style={{
-                                  background: 'var(--bg-secondary, rgba(255,255,255,0.03))',
-                                  border: '1px solid var(--border-color)',
-                                  borderLeft: '4px solid #8b5cf6',
-                                  borderRadius: '8px',
-                                  padding: '0.85rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.75rem',
-                                  position: 'relative',
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveContractorFromWbs(wbs.id, c.id)}
-                                  style={{
-                                    position: 'absolute',
-                                    top: '0.75rem',
-                                    right: '0.75rem',
-                                    color: 'var(--danger, #ef4444)',
-                                    background: 'rgba(239, 68, 68, 0.1)',
-                                    width: '26px',
-                                    height: '26px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    borderRadius: '4px',
-                                    border: 'none',
-                                    cursor: 'pointer',
-                                  }}
-                                  title="Remove Contractor"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                                    gap: '0.75rem',
-                                    paddingRight: '2.5rem',
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Contractor / Subcontractor</label>
-                                    <input
-                                      className="form-input"
-                                      value={c.contractor_name}
-                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { contractor_name: e.target.value })}
-                                      placeholder="Contractor Firm Name"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Work Description</label>
-                                    <input
-                                      className="form-input"
-                                      value={c.work_description}
-                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { work_description: e.target.value })}
-                                      placeholder="Scope / Work Execution Details"
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty / Units</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.1"
-                                      className="form-input"
-                                      value={c.quantity || ''}
-                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { quantity: Number(e.target.value) })}
-                                    />
-                                  </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                                    <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Rate ({selectedCurrency.symbol})</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      className="form-input"
-                                      value={c.rate || ''}
-                                      onChange={(e) => handleUpdateContractorItem(wbs.id, c.id, { rate: Number(e.target.value) })}
-                                    />
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  <span>Calculation: {Number(c.quantity || 0)} × {selectedCurrency.symbol} {Number(c.rate || 0).toFixed(2)}</span>
-                                  <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Subtotal: {selectedCurrency.symbol} {Number(c.amount || 0).toFixed(2)}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
                   </div>
                 );
               })}
 
               {wbsAllocations.length === 0 && (
-                <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--border-color)', borderRadius: '8px', border: '1px dashed var(--border-color)' }}>
-                  No WBS tasks assigned. Import from WBS templates above or click "+ Add Extra Project WBS".
+                <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--bg-secondary)', borderRadius: '10px', border: '1px dashed var(--border-color)' }}>
+                  No disciplines added yet. Click <strong>+ Add Discipline</strong> above to define project disciplines and costing.
                 </div>
               )}
             </div>
@@ -2760,17 +2295,49 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                 </p>
               </div>
 
-              {projectId ? (
-                <Button variant="primary" onClick={() => setIsDocUploadModalOpen(true)}>
-                  <Upload size={14} /> Upload New Document
-                </Button>
-              ) : (
-                <Badge variant="warning">Save project to enable document uploads</Badge>
-              )}
+              <Button type="button" variant="primary" onClick={() => setIsDocUploadModalOpen(true)}>
+                <Upload size={14} /> Upload New Document
+              </Button>
             </div>
 
             {/* Document Grid */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+              {pendingDocuments.map((doc) => (
+                <div
+                  key={doc.id}
+                  style={{
+                    padding: '1rem',
+                    borderRadius: '8px',
+                    background: 'var(--bg-secondary)',
+                    border: '1px dashed #6366f1',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem' }}>
+                    <FileText size={22} color="#6366f1" style={{ flexShrink: 0, marginTop: '2px' }} />
+                    <div style={{ overflow: 'hidden' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {doc.document_name}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#6366f1' }}>
+                        Pending upload ({doc.file_name})
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-color)', paddingTop: '0.5rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDocuments((prev) => prev.filter((p) => p.id !== doc.id))}
+                      style={{ display: 'inline-flex', alignItems: 'center', padding: '0.25rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', color: '#ef4444', background: 'none', border: 'none', cursor: 'pointer' }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
               {documents.map((doc) => (
                 <div
                   key={doc.document_id}
@@ -2838,7 +2405,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
                 </div>
               ))}
 
-              {documents.length === 0 && (
+              {documents.length === 0 && pendingDocuments.length === 0 && (
                 <div style={{ gridColumn: '1 / -1', padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--border-color)', borderRadius: '8px', border: '1px dashed var(--border-color)' }}>
                   No documents uploaded for this project yet.
                 </div>
@@ -2847,6 +2414,44 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           </div>
         </div>
       )}
+
+      {/* ── QUICK ADD DISCIPLINE MASTER MODAL ────────────────────────────────── */}
+      <Modal
+        isOpen={!!quickDiscWbsRowId}
+        onClose={() => setQuickDiscWbsRowId(null)}
+        title="Add New Discipline to Master"
+      >
+        <form onSubmit={handleSaveQuickDiscipline} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <FormInput
+            label="Discipline Name"
+            type="text"
+            value={quickDiscName}
+            onChange={(e) => setQuickDiscName(e.target.value)}
+            placeholder="e.g., Acoustic Treatment, Solar PV"
+            required
+          />
+          <FormInput
+            label="Discipline Code (Optional)"
+            type="text"
+            value={quickDiscCode}
+            onChange={(e) => setQuickDiscCode(e.target.value)}
+            placeholder="Auto-generated if blank"
+          />
+          <FormInput
+            label="Description (Optional)"
+            type="text"
+            value={quickDiscDesc}
+            onChange={(e) => setQuickDiscDesc(e.target.value)}
+            placeholder="Short specification or scope note"
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+            <Button type="button" variant="secondary" onClick={() => setQuickDiscWbsRowId(null)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={isSavingQuickDisc}>
+              {isSavingQuickDisc ? 'Saving...' : 'Save & Select'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* ── QUICK CUSTOMER CREATION MODAL ────────────────────────────────────── */}
       <Modal isOpen={isCustomerModalOpen} onClose={() => setIsCustomerModalOpen(false)} title="Add New Customer">

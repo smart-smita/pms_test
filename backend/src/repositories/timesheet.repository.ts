@@ -86,8 +86,8 @@ export class TimesheetRepository {
     return rows as TimesheetRow[];
   }
 
-  async findByTaskId(taskId: number): Promise<TimesheetRow[]> {
-    return this.findAll(undefined, undefined, taskId);
+  async findByTaskId(taskId: number, employeeId?: number, managerId?: number): Promise<TimesheetRow[]> {
+    return this.findAll(undefined, undefined, taskId, employeeId, undefined, undefined, managerId);
   }
 
   async findById(id: number): Promise<TimesheetRow | null> {

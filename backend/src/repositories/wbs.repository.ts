@@ -43,9 +43,7 @@ export class WbsRepository {
              COALESCE(pw.wbs_name, w.wbs_name, 'WBS Item') AS wbs_name,
              COALESCE(pw.wbs_type, w.wbs_type, 'labour') AS wbs_type,
              COALESCE(NULLIF(pw.total_hours, 0), (SELECT SUM(t.estimated_hours) FROM tasks t WHERE t.project_id = pw.project_id AND (t.wbs_id = pw.id OR t.wbs_id = pw.wbs_id) AND (t.is_deleted = 0 OR t.is_deleted IS NULL)), 0) AS total_hours,
-             COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
              COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
-             COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
              COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
              COALESCE((SELECT SUM(actual_cost) FROM project_materials WHERE project_id = pw.project_id AND wbs_id = pw.id), 0) AS actual_material_cost,
              (
@@ -399,9 +397,7 @@ export class WbsRepository {
               COALESCE(pw.wbs_name, w.wbs_name, 'WBS Item') AS wbs_name,
               COALESCE(pw.wbs_type, w.wbs_type, 'labour') AS wbs_type,
               COALESCE(NULLIF(pw.total_hours, 0), (SELECT SUM(t.estimated_hours) FROM tasks t WHERE t.project_id = pw.project_id AND (t.wbs_id = pw.id OR t.wbs_id = pw.wbs_id) AND (t.is_deleted = 0 OR t.is_deleted IS NULL)), 0) AS total_hours,
-              COALESCE((SELECT SUM(working_hours) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
               COALESCE((SELECT SUM(total_working_hours) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS logged_actual_hours,
-              COALESCE((SELECT SUM(cost) FROM timesheets WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) +
               COALESCE((SELECT SUM(amount) FROM labour_work_logs WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id OR task_id IN (SELECT task_id FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id))) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS actual_cost,
               COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL)), 0) AS total_tasks,
               COALESCE((SELECT COUNT(*) FROM tasks WHERE project_id = pw.project_id AND (wbs_id = pw.id OR wbs_id = pw.wbs_id) AND (is_deleted = 0 OR is_deleted IS NULL) AND status = 'completed'), 0) AS completed_tasks,
@@ -512,6 +508,9 @@ export class WbsRepository {
     wbs_id: number;
     wbs_code?: string;
     wbs_name?: string;
+    discipline_name?: string;
+    scope?: string;
+    description?: string;
     wbs_type?: 'labour' | 'material' | 'both' | 'discipline';
     unit?: string;
     planned_quantity?: number;
@@ -526,6 +525,7 @@ export class WbsRepository {
     planned_labour_cost?: number;
     planned_material_cost?: number;
     quotation_discipline_id?: number | null;
+    wbs_template_id?: number | null;
     note?: string;
   }): Promise<number> {
     const db = connection || dbPool;
@@ -542,17 +542,22 @@ export class WbsRepository {
 
     const [result] = await db.execute(
       `INSERT INTO project_wbs (
-         project_id, wbs_id, wbs_code, wbs_name, wbs_type, unit, planned_quantity, rate,
+         project_id, wbs_template_id, wbs_id, wbs_code, wbs_name, discipline_name, scope, description,
+         wbs_type, unit, planned_quantity, rate,
          start_date, end_date, total_hours, actual_start_date, actual_end_date, actual_hours,
-         budget_amount, planned_labour_cost, planned_material_cost, quotation_discipline_id, note
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         budget_amount, original_budget_amount, planned_labour_cost, planned_material_cost, quotation_discipline_id, note
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.project_id,
+        data.wbs_template_id || null,
         data.wbs_id,
         data.wbs_code || null,
         data.wbs_name || null,
+        data.discipline_name || data.wbs_name || null,
+        data.scope || null,
+        data.description || null,
         wbsType,
-        data.unit || (isMaterial ? 'Nos' : 'hours'),
+        data.unit || (isMaterial ? 'Nos' : 'L.S'),
         plannedQty,
         rate,
         data.start_date || null,
@@ -561,6 +566,7 @@ export class WbsRepository {
         data.actual_start_date || null,
         data.actual_end_date || null,
         data.actual_hours || 0,
+        budget,
         budget,
         plannedLabCost,
         plannedMatCost,
@@ -589,32 +595,6 @@ export class WbsRepository {
       );
     }
 
-    // AUTOMATIC TASK CREATION
-    // Automatically create a default task for the newly added WBS
-    const [wbsMasterForTask]: any = await db.execute(`SELECT wbs_name, wbs_code FROM work_breakdown_structures WHERE id = ?`, [data.wbs_id]);
-    const taskName = wbsMasterForTask[0]?.wbs_name || 'Default Task';
-    const desc = data.note || `Auto-generated task for ${taskName}`;
-    
-    await db.execute(
-      `INSERT INTO tasks (
-        project_id, wbs_id, task_name, description, 
-        estimated_hours, start_date, target_date, status, budget_amount,
-        planned_labour_cost, planned_material_cost, progress_percentage, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 0, NOW())`,
-      [
-        data.project_id,
-        pwId, // link task to project_wbs id
-        taskName,
-        desc,
-        totalHours,
-        data.start_date || null,
-        data.end_date || null,
-        budget,
-        plannedLabCost,
-        plannedMatCost
-      ]
-    );
-
     return pwId;
   }
 
@@ -623,7 +603,9 @@ export class WbsRepository {
     const fields: string[] = [];
     const params: any[] = [];
 
-    if (data.wbs_name !== undefined) { fields.push('wbs_name = ?'); params.push(data.wbs_name || null); }
+    if (data.wbs_name !== undefined) { fields.push('wbs_name = ?', 'discipline_name = ?'); params.push(data.wbs_name || null, data.wbs_name || null); }
+    if ((data as any).scope !== undefined) { fields.push('scope = ?'); params.push((data as any).scope || null); }
+    if ((data as any).description !== undefined) { fields.push('description = ?'); params.push((data as any).description || null); }
     if (data.wbs_code !== undefined) { fields.push('wbs_code = ?'); params.push(data.wbs_code || null); }
     if (data.wbs_type !== undefined) { fields.push('wbs_type = ?'); params.push(data.wbs_type); }
     if (data.unit !== undefined) { fields.push('unit = ?'); params.push(data.unit || null); }

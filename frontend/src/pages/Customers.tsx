@@ -715,6 +715,7 @@ export const Customers: React.FC = () => {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
+        size="2xl"
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
             <div

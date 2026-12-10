@@ -20,6 +20,7 @@ interface WorkspaceQuotationsTabProps {
   currencySymbol?: string;
   onRefreshParent: () => void;
   onSelectTab: (tab: string) => void;
+  onNavigate?: (page: string) => void;
 }
 
 export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
@@ -28,6 +29,7 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
   currencySymbol = 'AED',
   onRefreshParent,
   onSelectTab,
+  onNavigate,
 }) => {
   const { moduleFilter } = useModuleFilter();
   const { user, hasPermission } = useAuth();
@@ -41,6 +43,9 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
   const [summary, setSummary] = useState<any>(null);
   const [selectedQuotationId, setSelectedQuotationId] = useState<number | null>(null);
   const [discData, setDiscData] = useState<any>(null);
+  const [execDashboard, setExecDashboard] = useState<any>(null);
+  const [disciplinePlans, setDisciplinePlans] = useState<any[]>([]);
+  const [quotationSlabs, setQuotationSlabs] = useState<any[]>([]);
   const [expandedDiscIds, setExpandedDiscIds] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [masterDisciplines, setMasterDisciplines] = useState<any[]>([]);
@@ -106,7 +111,12 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
 
   const loadDisciplines = async (qId: number) => {
     try {
-      const res = await apiRequest<any>(`/quotations/${qId}/disciplines/progress`);
+      const [res, plansRes, slabsRes, dashRes] = await Promise.all([
+        apiRequest<any>(`/quotations/${qId}/disciplines/progress`),
+        apiRequest<any[]>(`/project-first/projects/${projectId}/plans`).catch(() => ({ success: false, data: [] })),
+        apiRequest<any>(`/quotations/${qId}/slabs/status`).catch(() => ({ success: false, data: null })),
+        apiRequest<any>(`/quotations/${qId}/execution-dashboard`).catch(() => ({ success: false, data: null })),
+      ]);
       if (res.success && res.data) {
         setDiscData(res.data);
         const expanded: Record<number, boolean> = {};
@@ -115,8 +125,45 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
         });
         setExpandedDiscIds(expanded);
       }
+      setDisciplinePlans(plansRes?.success && Array.isArray(plansRes.data) ? plansRes.data : []);
+      setQuotationSlabs(slabsRes?.success && Array.isArray(slabsRes.data?.slabs) ? slabsRes.data.slabs : []);
+      setExecDashboard(dashRes?.success ? dashRes.data : null);
     } catch {
       setDiscData(null);
+    }
+  };
+
+  const handleVendorSlabAction = async (slabId: number, action: 'achieve' | 'approve') => {
+    const res = await apiRequest(`/project-first/vendor-slabs/${slabId}/${action}`, { method: 'POST' });
+    if (res.success) {
+      showSuccess(action === 'achieve' ? 'Milestone marked achieved' : 'Slab approved for payment');
+      if (selectedQuotationId) loadDisciplines(selectedQuotationId);
+    } else {
+      showError(res.message || 'Failed to update slab');
+    }
+  };
+
+  const handleVendorSlabInvoice = async (pl: any, slab: any) => {
+    const res = await apiRequest('/project-first/vendor-invoices', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        vendor_id: pl.vendor_id,
+        vendor_quotation_id: pl.vendor_quotation_id,
+        vendor_slab_id: slab.id,
+        discipline_plan_id: pl.id,
+        wbs_id: pl.project_wbs_id,
+        invoice_number: `VI-${projectId}-${slab.id}-${Date.now().toString().slice(-4)}`,
+        invoice_date: new Date().toISOString().split('T')[0],
+        subtotal_amount: Number(slab.calculated_amount || 0),
+        tax_percentage: 0,
+      }),
+    });
+    if (res.success) {
+      showSuccess(`Vendor invoice generated for ${slab.slab_name}`);
+      if (selectedQuotationId) loadDisciplines(selectedQuotationId);
+    } else {
+      showError(res.message || 'Failed to generate vendor invoice');
     }
   };
 
@@ -271,6 +318,8 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
   const handleLogHours = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!logTask || selectedEmpIds.length === 0) return showError('Select at least one employee');
+    const hrs = Number(logForm.working_hours);
+    if (!hrs || hrs <= 0 || hrs > 24) return showError('Working hours must be between 0.25 and 24 hours');
     const res = await apiRequest('/timesheets', {
       method: 'POST',
       body: JSON.stringify({
@@ -279,8 +328,7 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
         task_id: logTask.task_id,
         employee_ids: selectedEmpIds,
         log_date: logForm.log_date,
-        working_hours: Number(logForm.working_hours),
-        cost: logForm.cost !== '' ? Number(logForm.cost) : undefined,
+        working_hours: hrs,
         comment: logForm.comment || null,
       }),
     });
@@ -411,6 +459,20 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
         </div>
       </div>
 
+      {/* Quotation-Wise Execution Dashboard (Strictly Filtered by Selected Quotation) */}
+      {selectedQuotationId && execDashboard && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.6rem', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.75rem 0.9rem' }}>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Quotation Amount</div><div style={{ fontWeight: 800, fontSize: '0.92rem' }}>{fmt(execDashboard.quotation_amount)}</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Approved Progress</div><div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#4f46e5' }}>{execDashboard.approved_progress_percentage}%</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Hours (Plan / Act)</div><div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{execDashboard.planned_hours}h / {execDashboard.actual_hours}h</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Cost (Plan / Act)</div><div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{fmt(execDashboard.planned_cost)} / {fmt(execDashboard.actual_cost)}</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Tasks (Done / Total)</div><div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{execDashboard.completed_tasks} / {execDashboard.total_tasks} {execDashboard.pending_approval_tasks > 0 ? `(${execDashboard.pending_approval_tasks} Pending)` : ''}</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Eligible / Invoiced</div><div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#3b82f6' }}>{fmt(execDashboard.eligible_amount)} / {fmt(execDashboard.invoiced_amount)}</div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Paid / Outstanding</div><div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#10b981' }}>{fmt(execDashboard.paid_amount)} / <span style={{ color: '#ef4444' }}>{fmt(execDashboard.outstanding_amount)}</span></div></div>
+          <div><div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Remaining Work</div><div style={{ fontWeight: 700, fontSize: '0.86rem' }}>{execDashboard.remaining_work_percentage}%</div></div>
+        </div>
+      )}
+
       {/* Breadcrumb & 11-Section Central Quotation Workspace Navigation */}
       {selectedQuotationId && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.75rem 0.9rem' }}>
@@ -425,11 +487,10 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
           <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
             {[
               { id: 'overview', label: '1. Quotation & PDF', show: !isEmployee && hasPermission('quotations', 'view') },
-              { id: 'work', label: '2. Disciplines & Work', show: true },
+              { id: 'work', label: '2. Disciplines & Tasks', show: true },
               { id: 'tasks', label: '3. Task Management', show: hasPermission('tasks', 'view') },
-              { id: 'gantt', label: '4. Gantt Chart', show: !isEmployee && hasPermission('projects', 'view') },
+              { id: 'invoices', label: '4. Vendor Demands, Invoices & Receipts', show: canViewVendorBilling },
               { id: 'costing', label: '5. Costing Report (Plan vs Actual)', show: canViewCosting },
-              { id: 'invoices', label: '6. Invoices & Receipts', show: canViewVendorBilling },
             ].filter((sec) => sec.show).map((sec) => {
               const active = subSection === sec.id;
               return (
@@ -460,13 +521,13 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '1rem', alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           {selectedQuotationId && subSection === 'tasks' ? (
-            <TaskManagementTab projectId={projectId} />
+            <TaskManagementTab projectId={projectId} quotationId={selectedQuotationId} onNavigate={onNavigate} />
           ) : selectedQuotationId && subSection === 'gantt' ? (
             <GanttTab projectId={projectId} onNavigate={() => {}} />
           ) : selectedQuotationId && subSection === 'slabs' ? (
-            <WorkspaceSlabsTab projectId={projectId} currencySymbol={currencySymbol} onRefreshParent={onRefreshParent} onSelectTab={onSelectTab} />
+            <WorkspaceSlabsTab projectId={projectId} quotationId={selectedQuotationId} currencySymbol={currencySymbol} onRefreshParent={onRefreshParent} onSelectTab={onSelectTab} />
           ) : selectedQuotationId && subSection === 'demands' ? (
-            <WorkspaceBillingPipelineTab projectId={projectId} currencySymbol={currencySymbol} onRefreshParent={onRefreshParent} onSelectTab={onSelectTab} />
+            <WorkspaceBillingPipelineTab projectId={projectId} quotationId={selectedQuotationId} currencySymbol={currencySymbol} onRefreshParent={onRefreshParent} onSelectTab={onSelectTab} />
           ) : selectedQuotationId && ['overview', 'costing', 'surveys', 'invoices', 'receipts', 'history'].includes(subSection) ? (
             <QuotationCostingAndPdfPanels
               quotationId={selectedQuotationId}
@@ -491,6 +552,11 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
           ) : (
             (discData?.disciplines || []).map((d: any, dIdx: number) => {
               const isExp = !!expandedDiscIds[d.id];
+              const dTasks = d.tasks || [];
+              const completedTasksCount = dTasks.filter((t: any) => t.status === 'completed' || Number(t.progress_percentage || 0) >= 100).length;
+              const taskAvgProgress = dTasks.length > 0
+                ? Math.round(dTasks.reduce((s: number, t: any) => s + Number(t.progress_percentage || (t.status === 'completed' ? 100 : 0)), 0) / dTasks.length)
+                : Number(d.progress_percentage || 0);
               return (
                 <div key={d.id ?? `disc-${dIdx}`} style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', overflow: 'hidden' }}>
                   <div
@@ -501,7 +567,10 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                       {isExp ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                       <Layers size={15} color="#4f46e5" />
                       <span style={{ fontWeight: 700, fontSize: '0.9rem' }}>{d.discipline_name}</span>
-                      <Badge variant={d.progress_percentage >= 100 ? 'success' : 'info'}>{d.progress_percentage}%</Badge>
+                      <Badge variant={taskAvgProgress >= 100 ? 'success' : 'info'}>{taskAvgProgress}% Progress</Badge>
+                      <Badge variant={completedTasksCount === dTasks.length && dTasks.length > 0 ? 'success' : 'warning'}>
+                        {completedTasksCount}/{dTasks.length} Tasks Completed
+                      </Badge>
                       {(d.assigned_employees || []).length > 0 && (
                         <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                           <Users size={12} /> {d.assigned_employees.length} staff
@@ -543,8 +612,13 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                         </>
                       )}
                       {canRaiseDemand && (
-                        <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); onSelectTab('billing-pipeline'); }}>
-                          Raise Demand
+                        <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); setSubSection('slabs'); }}>
+                          Customer Slabs %
+                        </Button>
+                      )}
+                      {canViewVendorBilling && (
+                        <Button variant="secondary" onClick={(e: any) => { e.stopPropagation(); setSubSection('invoices'); }}>
+                          Vendor Invoices &amp; Receipts
                         </Button>
                       )}
                     </div>
@@ -632,11 +706,120 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
                           </tbody>
                         </table>
                       )}
+                      {/* Vendor & Slabs-Wise Payment under this Discipline */}
+                      {(() => {
+                        const matchedPlans = disciplinePlans.filter((pl: any) =>
+                          (d.project_wbs_id && Number(pl.project_wbs_id) === Number(d.project_wbs_id)) ||
+                          (pl.discipline_name && d.discipline_name && pl.discipline_name.toLowerCase() === d.discipline_name.toLowerCase())
+                        );
+                        if (matchedPlans.length === 0) return null;
+                        return (
+                          <div style={{ marginTop: '0.5rem', padding: '0.65rem 0.8rem', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                            <div style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: '0.45rem', color: 'var(--text-primary)' }}>
+                              Vendor &amp; Slabs-Wise Payment ({d.discipline_name})
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                              {matchedPlans.map((pl: any) => (
+                                <div key={pl.id} style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '0.5rem 0.65rem' }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem', fontSize: '0.76rem', marginBottom: '0.35rem' }}>
+                                    <div>
+                                      <strong>{pl.plan_name}</strong>
+                                      {pl.vendor_name && <span style={{ marginLeft: '0.4rem', color: 'var(--text-secondary)' }}>Vendor: <strong>{pl.vendor_name}</strong></span>}
+                                      {pl.quotation_number && <span style={{ marginLeft: '0.4rem', color: '#4f46e5', fontWeight: 600 }}>({pl.quotation_number})</span>}
+                                    </div>
+                                    <div style={{ fontWeight: 700 }}>Planned: {fmt(pl.planned_cost)}</div>
+                                  </div>
+                                  {Array.isArray(pl.slabs) && pl.slabs.length > 0 && (
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                                      <thead>
+                                        <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                                          <th style={{ padding: '0.3rem' }}>Slab</th>
+                                          <th style={{ padding: '0.3rem' }}>Milestone</th>
+                                          <th style={{ padding: '0.3rem', textAlign: 'right' }}>%</th>
+                                          <th style={{ padding: '0.3rem', textAlign: 'right' }}>Amount</th>
+                                          <th style={{ padding: '0.3rem', textAlign: 'right' }}>Paid</th>
+                                          <th style={{ padding: '0.3rem' }}>Status</th>
+                                          <th style={{ padding: '0.3rem', textAlign: 'right' }}>Pay Action</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {pl.slabs.map((s: any) => (
+                                          <tr key={s.id} style={{ borderBottom: '1px dashed var(--border-color)' }}>
+                                            <td style={{ padding: '0.3rem', fontWeight: 600 }}>{s.slab_name}</td>
+                                            <td style={{ padding: '0.3rem' }}>{s.milestone_name || '-'}</td>
+                                            <td style={{ padding: '0.3rem', textAlign: 'right' }}>{s.slab_type === 'percentage' ? `${s.percentage}%` : 'Fixed'}</td>
+                                            <td style={{ padding: '0.3rem', textAlign: 'right', fontWeight: 600 }}>{fmt(s.calculated_amount)}</td>
+                                            <td style={{ padding: '0.3rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{fmt(s.paid_amount)}</td>
+                                            <td style={{ padding: '0.3rem' }}>
+                                              <Badge variant={s.status === 'paid' ? 'success' : s.status === 'invoiced' ? 'info' : 'warning'}>{s.status || 'pending'}</Badge>
+                                            </td>
+                                            <td style={{ padding: '0.3rem', textAlign: 'right' }}>
+                                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.25rem' }}>
+                                                {!s.is_milestone_achieved && (
+                                                  <Button variant="secondary" style={{ padding: '0.18rem 0.4rem', fontSize: '0.7rem' }} onClick={() => handleVendorSlabAction(s.id, 'achieve')}>Achieve</Button>
+                                                )}
+                                                {s.is_milestone_achieved && !s.approved_for_payment && (
+                                                  <Button variant="primary" style={{ padding: '0.18rem 0.4rem', fontSize: '0.7rem' }} onClick={() => handleVendorSlabAction(s.id, 'approve')}>Approve</Button>
+                                                )}
+                                                {s.is_milestone_achieved && s.approved_for_payment && s.status !== 'invoiced' && s.status !== 'paid' && (
+                                                  <Button variant="primary" style={{ padding: '0.18rem 0.4rem', fontSize: '0.7rem' }} onClick={() => handleVendorSlabInvoice(pl, s)}>Pay / Invoice</Button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
               );
             })
+          )}
+
+          {/* Selected Quotation Payment Slabs Summary */}
+          {quotationSlabs.length > 0 && (
+            <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '0.85rem 1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+                  Quotation Payment Slabs ({activeQuote?.quotation_code || `QT-${selectedQuotationId}`})
+                </span>
+                <Button variant="secondary" style={{ padding: '0.25rem 0.55rem', fontSize: '0.74rem' }} onClick={() => setSubSection('slabs')}>
+                  Manage Slabs
+                </Button>
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th style={{ padding: '0.35rem' }}>Slab</th>
+                    <th style={{ padding: '0.35rem', textAlign: 'right' }}>%</th>
+                    <th style={{ padding: '0.35rem', textAlign: 'right' }}>Amount</th>
+                    <th style={{ padding: '0.35rem', textAlign: 'right' }}>Paid</th>
+                    <th style={{ padding: '0.35rem' }}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {quotationSlabs.map((qs: any, idx: number) => (
+                    <tr key={qs.slab_id || qs.id || idx} style={{ borderBottom: '1px dashed var(--border-color)' }}>
+                      <td style={{ padding: '0.35rem', fontWeight: 600 }}>{qs.slab_name || qs.milestone_name}</td>
+                      <td style={{ padding: '0.35rem', textAlign: 'right' }}>{Number(qs.percentage || 0)}%</td>
+                      <td style={{ padding: '0.35rem', textAlign: 'right', fontWeight: 600 }}>{fmt(qs.amount || qs.slab_amount || qs.computed_amount || 0)}</td>
+                      <td style={{ padding: '0.35rem', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{fmt(qs.vendor_paid_amount || qs.paid_amount || 0)}</td>
+                      <td style={{ padding: '0.35rem' }}>
+                        <Badge variant={qs.status === 'paid' ? 'success' : qs.is_invoiced ? 'info' : 'warning'}>{qs.status || (qs.is_invoiced ? 'invoiced' : 'pending')}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {/* CONTRACTORS & LABOUR ALLOCATIONS (Module: Labour / Contractor / All) */}
@@ -966,16 +1149,12 @@ export const WorkspaceQuotationsTab: React.FC<WorkspaceQuotationsTabProps> = ({
             </div>
             <div>
               <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Total Work HRs. *</label>
-              <input type="number" step="0.25" min="0.25" required className="form-input" value={logForm.working_hours} onChange={(e) => setLogForm({ ...logForm, working_hours: e.target.value })} />
-            </div>
-            <div>
-              <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Total Cost Override</label>
-              <input type="number" step="0.01" className="form-input" value={logForm.cost} onChange={(e) => setLogForm({ ...logForm, cost: e.target.value })} placeholder="Auto" />
+              <input type="number" step="0.25" min="0.25" max="24" required className="form-input" value={logForm.working_hours} onChange={(e) => setLogForm({ ...logForm, working_hours: e.target.value })} />
             </div>
           </div>
           {selectedEmpIds.length > 1 && (
             <div style={{ fontSize: '0.74rem', color: 'var(--accent-primary)' }}>
-              Hours &amp; cost apply once for this session (split across {selectedEmpIds.length} selected employees).
+              Hours apply once for this session (split across {selectedEmpIds.length} selected employees).
             </div>
           )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>

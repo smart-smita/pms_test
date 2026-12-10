@@ -129,7 +129,7 @@ export const PlanningListTab: React.FC<PlanningListTabProps> = ({ onSelect }) =>
                       <Badge variant="info">v{plan.version || 1}.0</Badge>
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                      {plan.wbs_count || 0} WBS Disciplines • {plan.tasks_count || 0} Tasks
+                      {plan.wbs_count || 0} Disciplines • {plan.tasks_count || 0} Tasks
                     </div>
                   </td>
 

@@ -36,31 +36,40 @@ export class ProjectService {
 
       const managerId = data.project_manager_id || data.manager_id || null;
       const customerMgmtType = data.customer_management_type === 'multiple_customers' ? 'multiple_customers' : 'single_customer';
+      const projectCode = data.project_code?.trim() || `PRJ-${Date.now().toString().slice(-6)}`;
 
       // Create project using connection
       const [result]: any = await connection.execute(
         `INSERT INTO projects (
-           project_code, project_name, company_id, customer_id, customer_management_type, source_quotation_id, project_type_id,
-           project_manager_id,
-           country_id, community_id, nationality_id, currency_id, budget_amount, project_address,
+           project_code, project_name, company_id, customer_id, customer_management_type, source_quotation_id,
+           project_type_id, project_category, project_manager_id,
+           country_id, state, location_area, community_id, nationality_id, currency_id, exchange_rate,
+           tax_id, tax_inclusive, budget_amount, project_address, billing_address,
            client_name, client_code, contact_email, latitude, longitude, radius_meters,
            project_date, start_date, end_date, status, note
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          data.project_code,
+          projectCode,
           data.project_name,
           data.company_id || null,
-          customerMgmtType === 'multiple_customers' ? (data.customer_id || null) : (data.customer_id || null),
+          data.customer_id || null,
           customerMgmtType,
           data.source_quotation_id || null,
           data.project_type_id || null,
+          data.project_category || null,
           managerId ? Number(managerId) : null,
           data.country_id || null,
+          data.state || null,
+          data.location_area || null,
           data.community_id || null,
           data.nationality_id || null,
           data.currency_id || null,
+          data.exchange_rate || 1,
+          data.tax_id || null,
+          data.tax_inclusive ? 1 : 0,
           data.budget_amount || data.budget || 0,
           data.project_address || null,
+          data.billing_address || null,
           data.client_name || null,
           data.client_code || null,
           data.contact_email || null,
@@ -70,7 +79,7 @@ export class ProjectService {
           data.project_date || null,
           data.start_date || null,
           data.end_date || null,
-          data.status,
+          data.status || 'active',
           data.note || null,
         ]
       );
@@ -258,6 +267,9 @@ export class ProjectService {
             wbs_id: wbsId,
             wbs_code: wbs.wbs_code || undefined,
             wbs_name: wbs.wbs_name || undefined,
+            discipline_name: wbs.discipline_name || wbs.wbs_name || undefined,
+            scope: wbs.scope || undefined,
+            description: wbs.description || undefined,
             wbs_type: finalWbsType,
             unit: wbs.unit || (isMat ? 'Nos' : 'hours'),
             planned_quantity: plannedQty,
@@ -347,15 +359,21 @@ export class ProjectService {
       if (data.source_quotation_id !== undefined) { fields.push('source_quotation_id = ?'); params.push(data.source_quotation_id); }
       if (data.quotation_reference !== undefined) { fields.push('quotation_reference = ?'); params.push(data.quotation_reference); }
       if (data.project_type_id !== undefined) { fields.push('project_type_id = ?'); params.push(data.project_type_id); }
+      if (data.project_category !== undefined) { fields.push('project_category = ?'); params.push(data.project_category); }
       if (data.country_id !== undefined) { fields.push('country_id = ?'); params.push(data.country_id); }
+      if (data.state !== undefined) { fields.push('state = ?'); params.push(data.state); }
+      if (data.location_area !== undefined) { fields.push('location_area = ?'); params.push(data.location_area); }
       if (data.community_id !== undefined) { fields.push('community_id = ?'); params.push(data.community_id); }
       if (data.nationality_id !== undefined) { fields.push('nationality_id = ?'); params.push(data.nationality_id); }
       if (data.currency_id !== undefined) { fields.push('currency_id = ?'); params.push(data.currency_id); }
       if (data.exchange_rate !== undefined) { fields.push('exchange_rate = ?'); params.push(data.exchange_rate); }
+      if (data.tax_id !== undefined) { fields.push('tax_id = ?'); params.push(data.tax_id); }
+      if (data.tax_inclusive !== undefined) { fields.push('tax_inclusive = ?'); params.push(data.tax_inclusive ? 1 : 0); }
       if (data.start_date !== undefined) { fields.push('start_date = ?'); params.push(data.start_date); }
       if (data.end_date !== undefined) { fields.push('end_date = ?'); params.push(data.end_date); }
       if (data.budget_amount !== undefined) { fields.push('budget_amount = ?'); params.push(data.budget_amount); }
       if (data.project_address !== undefined) { fields.push('project_address = ?'); params.push(data.project_address); }
+      if (data.billing_address !== undefined) { fields.push('billing_address = ?'); params.push(data.billing_address); }
       if (data.client_name !== undefined) { fields.push('client_name = ?'); params.push(data.client_name); }
       if (data.client_code !== undefined) { fields.push('client_code = ?'); params.push(data.client_code); }
       if (data.latitude !== undefined) { fields.push('latitude = ?'); params.push(data.latitude); }
@@ -448,6 +466,8 @@ export class ProjectService {
             await this.wbsRepo.updateProjectWbs(connection, validExistingId, {
               wbs_name: wbs.wbs_name || undefined,
               wbs_code: wbs.wbs_code || undefined,
+              scope: wbs.scope || undefined,
+              description: wbs.description || undefined,
               wbs_type: finalWbsType,
               unit: wbs.unit || (isMat ? 'Nos' : 'hours'),
               planned_quantity: plannedQty,
@@ -495,6 +515,9 @@ export class ProjectService {
                 wbs_id: wbsId,
                 wbs_code: wbs.wbs_code || undefined,
                 wbs_name: wbs.wbs_name || undefined,
+                discipline_name: wbs.discipline_name || wbs.wbs_name || undefined,
+                scope: wbs.scope || undefined,
+                description: wbs.description || undefined,
                 wbs_type: finalWbsType,
                 unit: wbs.unit || (isMat ? 'Nos' : 'hours'),
                 planned_quantity: plannedQty,

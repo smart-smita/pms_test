@@ -71,5 +71,78 @@ export async function syncTaskAndDisciplineProgress(
       .query(`UPDATE quotation_disciplines SET progress_percentage = ? WHERE id = ?`, [avgPct, qdId])
       .catch(() => {});
   }
+
+  // Unlock eligible vendor_payment_slabs based on task & discipline progress %
+  try {
+    const [freshTaskRows]: any = await dbPool.query(
+      `SELECT task_id, project_id, wbs_id, vendor_id, vendor_quotation_id, status, progress_percentage
+       FROM tasks WHERE task_id = ?`,
+      [taskId]
+    );
+    const ft = freshTaskRows[0];
+    if (ft && ft.project_id) {
+      const taskPct = ft.status === 'completed' ? 100 : Number(ft.progress_percentage || 0);
+
+      // Compute discipline-level weighted/average progress for this project_wbs_id
+      let discPct = taskPct;
+      if (ft.wbs_id) {
+        const [dRows]: any = await dbPool.query(
+          `SELECT AVG(CASE WHEN status = 'completed' THEN 100 ELSE COALESCE(progress_percentage, 0) END) AS disc_pct
+           FROM tasks WHERE project_id = ? AND wbs_id = ? AND (is_deleted = 0 OR is_deleted IS NULL)`,
+          [ft.project_id, ft.wbs_id]
+        );
+        discPct = Number(dRows[0]?.disc_pct ?? taskPct);
+      }
+
+      const [slabs]: any = await dbPool.query(
+        `SELECT id, vendor_quotation_id, project_wbs_id, vendor_id, task_id, slab_type, percentage,
+                is_milestone_achieved, status, sort_order
+         FROM vendor_payment_slabs
+         WHERE project_id = ? AND is_deleted = 0
+           AND (project_wbs_id = ? OR vendor_quotation_id = ? OR task_id = ?)
+         ORDER BY vendor_quotation_id ASC, sort_order ASC, id ASC`,
+        [ft.project_id, ft.wbs_id || 0, ft.vendor_quotation_id || 0, taskId]
+      );
+
+      const byQuote = new Map<number, any[]>();
+      for (const s of slabs) {
+        const qId = Number(s.vendor_quotation_id || 0);
+        const list = byQuote.get(qId) || [];
+        list.push(s);
+        byQuote.set(qId, list);
+      }
+
+      for (const [, qSlabs] of byQuote.entries()) {
+        let cumulativePct = 0;
+        for (const s of qSlabs) {
+          const pct = Number(s.percentage || 0);
+          if (s.slab_type === 'percentage' && pct > 0) {
+            cumulativePct += pct;
+          }
+          if (s.is_milestone_achieved || s.status !== 'pending') continue;
+
+          // Use vendor/task-specific progress if matched, otherwise discipline progress
+          const effectivePct = (s.task_id && Number(s.task_id) === Number(taskId)) ||
+            (ft.vendor_id && s.vendor_id && Number(ft.vendor_id) === Number(s.vendor_id))
+            ? taskPct
+            : discPct;
+
+          const threshold = s.slab_type === 'percentage' && cumulativePct > 0 ? cumulativePct : pct;
+          if (threshold > 0 && effectivePct >= threshold) {
+            await dbPool.query(
+              `UPDATE vendor_payment_slabs
+               SET is_milestone_achieved = 1,
+                   milestone_achieved_at = COALESCE(milestone_achieved_at, NOW()),
+                   status = 'eligible'
+               WHERE id = ? AND status = 'pending' AND is_milestone_achieved = 0`,
+              [s.id]
+            );
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Vendor payment slab progress sync note:', (err as any)?.message);
+  }
 }
 

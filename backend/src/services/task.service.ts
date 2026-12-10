@@ -1,6 +1,8 @@
 import { TaskRepository } from '../repositories/task.repository';
 import { ProjectRepository } from '../repositories/project.repository';
 import { WbsRepository } from '../repositories/wbs.repository';
+import { TaskActivityService } from './taskActivity.service';
+import { SettingService } from './setting.service';
 import { dbPool } from '../config/db';
 
 export class TaskService {
@@ -15,7 +17,8 @@ export class TaskService {
   async getTaskById(id: number) {
     const task = await this.taskRepo.findById(id);
     if (!task) throw new Error('Task not found');
-    return task;
+    const vendor_allocations = await this.taskRepo.getTaskVendorAllocations(id);
+    return { ...task, vendor_allocations };
   }
 
   async getDependencies(id: number) {
@@ -38,8 +41,8 @@ export class TaskService {
       if (Number(pw.project_id) !== Number(data.project_id)) {
         throw new Error('Selected WBS Discipline does not belong to the selected Project');
       }
-      if (pw.wbs_type === 'material') {
-        throw new Error('Selected WBS Discipline is a Material WBS. Tasks can only be created under Labour WBS Disciplines.');
+      if (pw.wbs_type === 'material' && data.module_type !== 'materials') {
+        throw new Error('Selected WBS Discipline is a Material WBS. Specify module_type="materials" or select a Discipline/Labour WBS.');
       }
     }
 
@@ -83,6 +86,15 @@ export class TaskService {
     }));
     const dependencies = data.dependencies || [];
     const usedMaterials = data.used_materials || data.materials || [];
+
+    // Enforce client module configuration on Task resource costing
+    const modCfg = await SettingService.getWorkCategoriesConfig();
+    if (!modCfg.is_labour_enabled && allocations.length > 0) {
+      throw new Error('Labour costing is disabled under current client module configuration.');
+    }
+    if (!modCfg.is_material_enabled && usedMaterials.length > 0) {
+      throw new Error('Materials costing is disabled under current client module configuration.');
+    }
     delete data.assigned_employee_ids;
     delete data.assigned_labour_ids; // legacy
     delete data.allocations;
@@ -94,8 +106,27 @@ export class TaskService {
 
     const taskId = await this.taskRepo.create(data);
 
+    await TaskActivityService.log({
+      task_id: taskId,
+      project_id: Number(data.project_id),
+      action_type: 'created',
+      user_id: (data as any).created_by || null,
+      new_value: { task_name: data.task_name, module_type: data.module_type || 'discipline', status: data.status },
+      description: `Task "${data.task_name}" created under ${data.module_type || 'discipline'} module`,
+    });
+
     if (assignedEmployeeIds.length > 0 || allocations.length > 0) {
       await this.taskRepo.assignWorkers(taskId, assignedEmployeeIds, allocations, data.project_id, data.wbs_id);
+      if (assignedEmployeeIds.length > 0) {
+        await TaskActivityService.log({
+          task_id: taskId,
+          project_id: Number(data.project_id),
+          action_type: 'employee_assigned',
+          user_id: (data as any).created_by || null,
+          new_value: { employee_ids: assignedEmployeeIds },
+          description: `Assigned ${assignedEmployeeIds.length} employee(s) to task`,
+        });
+      }
     }
 
     if (usedMaterials.length > 0) {
@@ -135,22 +166,46 @@ export class TaskService {
       const procSvc = new ProcurementService();
       for (const m of usedMaterials) {
         if (m.material_id && Number(m.quantity) > 0) {
-          try {
-            await procSvc.recordConsumption({
+          const matId = Number(m.material_id);
+          const qty = Number(m.quantity);
+          const [siteWbsRows]: any = await dbPool.query(
+            `SELECT COALESCE(SUM(quantity - consumed_quantity - returned_quantity), 0) AS site_avail
+             FROM material_issues
+             WHERE project_id = ? AND wbs_id = ? AND material_id = ?`,
+            [data.project_id, data.wbs_id || 0, matId]
+          );
+          const siteWbsAvail = Number(siteWbsRows[0]?.site_avail || 0);
+          if (siteWbsAvail < qty) {
+            const shortage = Number((qty - siteWbsAvail).toFixed(3));
+            await procSvc.createMaterialIssue({
+              store_id: m.store_id ? Number(m.store_id) : 1,
               project_id: data.project_id,
               wbs_id: data.wbs_id || 0,
               task_id: taskId,
-              material_id: Number(m.material_id),
-              quantity: Number(m.quantity),
-              notes: m.notes,
-              used_date: m.used_date,
+              material_id: matId,
+              quantity: shortage,
+              remarks: `Auto-issued for Task #${taskId}`,
               user_id: (data as any).created_by || 1,
             });
-          } catch (e: any) {
-            console.warn('Task material consumption note:', e.message);
           }
+          await procSvc.recordConsumption({
+            project_id: data.project_id,
+            wbs_id: data.wbs_id || 0,
+            task_id: taskId,
+            material_id: matId,
+            quantity: qty,
+            store_id: m.store_id ? Number(m.store_id) : undefined,
+            notes: m.notes,
+            used_date: m.used_date,
+            user_id: (data as any).created_by || 1,
+            skipTaskUsedMaterialInsert: true,
+          });
         }
       }
+    }
+
+    if (Array.isArray(data.vendor_allocations)) {
+      await this.taskRepo.saveTaskVendorAllocations(taskId, data.project_id, data.wbs_id || null, data.vendor_allocations);
     }
 
     if (dependencies.length > 0) {
@@ -167,7 +222,7 @@ export class TaskService {
       }
     }
 
-    return await this.taskRepo.findById(taskId);
+    return await this.getTaskById(taskId);
   }
 
   async updateTask(id: number, data: any) {
@@ -197,8 +252,8 @@ export class TaskService {
     } else {
       const pw = await this.wbsRepo.findProjectWbsById(data.wbs_id);
       if (!pw) throw new Error('Selected WBS Discipline does not exist');
-      if (pw.wbs_type === 'material') {
-        throw new Error('Selected WBS Discipline is a Material WBS. Tasks can only be created under Labour WBS Disciplines.');
+      if (pw.wbs_type === 'material' && data.module_type !== 'materials') {
+        throw new Error('Selected WBS Discipline is a Material WBS. Specify module_type="materials" or select a Discipline/Labour WBS.');
       }
     }
 
@@ -225,6 +280,15 @@ export class TaskService {
 
     const dependencies = data.dependencies;
     const usedMaterials = data.used_materials || data.materials;
+    if ((Array.isArray(allocations) && allocations.length > 0) || (Array.isArray(usedMaterials) && usedMaterials.length > 0)) {
+      const modCfgUpd = await SettingService.getWorkCategoriesConfig();
+      if (!modCfgUpd.is_labour_enabled && Array.isArray(allocations) && allocations.length > 0) {
+        throw new Error('Labour costing is disabled under current client module configuration.');
+      }
+      if (!modCfgUpd.is_material_enabled && Array.isArray(usedMaterials) && usedMaterials.length > 0) {
+        throw new Error('Materials costing is disabled under current client module configuration.');
+      }
+    }
     delete data.assigned_employee_ids;
     delete data.assigned_labour_ids; // legacy
     delete data.allocations;
@@ -294,22 +358,46 @@ export class TaskService {
       const procSvc = new ProcurementService();
       for (const m of usedMaterials) {
         if (!m.id && m.material_id && Number(m.quantity) > 0) {
-          try {
-            await procSvc.recordConsumption({
+          const matId = Number(m.material_id);
+          const qty = Number(m.quantity);
+          const [siteWbsRows]: any = await dbPool.query(
+            `SELECT COALESCE(SUM(quantity - consumed_quantity - returned_quantity), 0) AS site_avail
+             FROM material_issues
+             WHERE project_id = ? AND wbs_id = ? AND material_id = ?`,
+            [task.project_id, effectiveWbsId || 0, matId]
+          );
+          const siteWbsAvail = Number(siteWbsRows[0]?.site_avail || 0);
+          if (siteWbsAvail < qty) {
+            const shortage = Number((qty - siteWbsAvail).toFixed(3));
+            await procSvc.createMaterialIssue({
+              store_id: m.store_id ? Number(m.store_id) : 1,
               project_id: task.project_id,
               wbs_id: effectiveWbsId || 0,
               task_id: id,
-              material_id: Number(m.material_id),
-              quantity: Number(m.quantity),
-              notes: m.notes,
-              used_date: m.used_date,
+              material_id: matId,
+              quantity: shortage,
+              remarks: `Auto-issued for Task #${id}`,
               user_id: (data as any).updated_by || 1,
             });
-          } catch (e: any) {
-            console.warn('Task update material consumption note:', e.message);
           }
+          await procSvc.recordConsumption({
+            project_id: task.project_id,
+            wbs_id: effectiveWbsId || 0,
+            task_id: id,
+            material_id: matId,
+            quantity: qty,
+            store_id: m.store_id ? Number(m.store_id) : undefined,
+            notes: m.notes,
+            used_date: m.used_date,
+            user_id: (data as any).updated_by || 1,
+            skipTaskUsedMaterialInsert: true,
+          });
         }
       }
+    }
+
+    if (Array.isArray(data.vendor_allocations)) {
+      await this.taskRepo.saveTaskVendorAllocations(id, task.project_id, effectiveWbsId || null, data.vendor_allocations);
     }
 
     if (dependencies !== undefined) {
@@ -371,7 +459,7 @@ export class TaskService {
       }
     }
 
-    return await this.taskRepo.findById(taskId);
+    return await this.getTaskById(taskId);
   }
 
   async updateTaskStatus(id: number, status: string, userId?: number) {

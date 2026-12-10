@@ -697,7 +697,9 @@ export class PlanningRepository {
                WHERE id = ?`,
               [
                 t.task_name, t.task_code || null, t.description || null, t.priority || 'medium',
-                t.start_date || null, t.end_date || null, t.duration ?? t.duration_days ?? 1, t.planned_hours || 8,
+                t.start_date ? ScheduleService.formatDateStr(t.start_date) : null,
+                t.end_date ? ScheduleService.formatDateStr(t.end_date) : null,
+                t.duration ?? t.duration_days ?? 1, t.planned_hours || 8,
                 t.planned_labour_cost || 0, t.planned_material_cost || 0, t.planned_other_cost || 0,
                 t.manually_adjusted ? 1 : 0, t.status || 'pending', i,
                 t.id
@@ -713,8 +715,12 @@ export class PlanningRepository {
                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               [
                 t.planning_wbs_id, t.task_name, t.task_code || null, t.description || null, t.priority || 'medium',
-                t.start_date || null, t.end_date || null, t.duration ?? t.duration_days ?? 1,
-                t.baseline_start || t.start_date || null, t.baseline_end || t.end_date || null, t.baseline_duration ?? t.duration ?? t.duration_days ?? 1,
+                t.start_date ? ScheduleService.formatDateStr(t.start_date) : null,
+                t.end_date ? ScheduleService.formatDateStr(t.end_date) : null,
+                t.duration ?? t.duration_days ?? 1,
+                t.baseline_start ? ScheduleService.formatDateStr(t.baseline_start) : (t.start_date ? ScheduleService.formatDateStr(t.start_date) : null),
+                t.baseline_end ? ScheduleService.formatDateStr(t.baseline_end) : (t.end_date ? ScheduleService.formatDateStr(t.end_date) : null),
+                t.baseline_duration ?? t.duration ?? t.duration_days ?? 1,
                 t.planned_hours || 8, t.planned_labour_cost || 0, t.planned_material_cost || 0, t.planned_other_cost || 0,
                 t.status || 'pending', i
               ]
@@ -874,6 +880,109 @@ export class PlanningRepository {
       // 9. Run schedule recalculation to roll up dates and costs
       await ScheduleService.calculatePlanningSchedule(id, connection);
 
+      // 10. If linked to a project, immediately sync Quotation->Planning tasks into Task Management under Discipline & Project
+      const [projLookup]: any = await connection.query(
+        `SELECT COALESCE(p.project_id, q.project_id) AS resolved_project_id
+         FROM planning p
+         LEFT JOIN quotations q ON p.quotation_id = q.quotation_id
+         WHERE p.id = ? LIMIT 1`,
+        [id]
+      );
+      const resolvedProjId = Number(projLookup[0]?.resolved_project_id || 0);
+      if (resolvedProjId > 0) {
+        const [pTasksRows]: any = await connection.query(
+          `SELECT pt.*, pw.quotation_discipline_id, pw.wbs_name, pw.wbs_code
+           FROM planning_tasks pt
+           JOIN planning_wbs pw ON pt.planning_wbs_id = pw.id
+           WHERE pw.planning_id = ?`,
+          [id]
+        );
+        const syncedPlanTaskIds: number[] = [];
+        for (const pt of pTasksRows) {
+          let targetProjWbsId: number | null = null;
+          if (pt.quotation_discipline_id) {
+            const [pwMatch]: any = await connection.query(
+              `SELECT id FROM project_wbs WHERE project_id = ? AND quotation_discipline_id = ? AND deleted_at IS NULL LIMIT 1`,
+              [resolvedProjId, pt.quotation_discipline_id]
+            );
+            if (pwMatch.length > 0) targetProjWbsId = pwMatch[0].id;
+          }
+          if (!targetProjWbsId && pt.wbs_name) {
+            const [pwNameMatch]: any = await connection.query(
+              `SELECT id FROM project_wbs WHERE project_id = ? AND (LOWER(wbs_name) = LOWER(?) OR LOWER(discipline_name) = LOWER(?)) AND deleted_at IS NULL LIMIT 1`,
+              [resolvedProjId, pt.wbs_name, pt.wbs_name]
+            );
+            if (pwNameMatch.length > 0) targetProjWbsId = pwNameMatch[0].id;
+          }
+
+          const taskHours = Number(pt.planned_hours || 8);
+          const taskLabourCost = Number(pt.planned_labour_cost || 0);
+          const taskBudget = Number(pt.budget_amount || (taskLabourCost + Number(pt.planned_material_cost || 0) + Number(pt.planned_other_cost || 0)) || 0);
+
+          const [existingTasks]: any = await connection.query(
+            `SELECT task_id FROM tasks
+             WHERE project_id = ?
+               AND (quotation_id = ? OR quotation_id IS NULL)
+               AND (planning_task_id = ? OR (wbs_id = ? AND LOWER(task_name) = LOWER(?)))
+               AND is_deleted = 0 LIMIT 1`,
+            [resolvedProjId, currentPlan.quotation_id || 0, pt.id, targetProjWbsId, pt.task_name]
+          );
+
+          if (existingTasks.length > 0) {
+            await connection.query(
+              `UPDATE tasks SET
+                 wbs_id = COALESCE(?, wbs_id),
+                 quotation_id = COALESCE(quotation_id, ?),
+                 quotation_discipline_id = COALESCE(quotation_discipline_id, ?),
+                 task_name = ?,
+                 description = ?,
+                 start_date = COALESCE(?, start_date),
+                 target_date = COALESCE(?, target_date),
+                 estimated_hours = ?,
+                 budget_amount = ?,
+                 priority = ?,
+                 planned_labour_cost = ?,
+                 planned_material_cost = ?,
+                 planned_other_cost = ?,
+                 planning_task_id = ?
+               WHERE task_id = ?`,
+              [
+                targetProjWbsId, currentPlan.quotation_id || null, pt.quotation_discipline_id || null,
+                pt.task_name, pt.description || null,
+                pt.start_date || null, pt.end_date || null, taskHours, taskBudget,
+                pt.priority || 'medium', taskLabourCost, Number(pt.planned_material_cost || 0), Number(pt.planned_other_cost || 0),
+                pt.id, existingTasks[0].task_id
+              ]
+            );
+          } else {
+            await connection.query(
+              `INSERT INTO tasks (
+                 project_id, quotation_id, quotation_discipline_id, wbs_id, task_code, task_name, description,
+                 start_date, target_date, estimated_hours, budget_amount, priority,
+                 planned_labour_cost, planned_material_cost, planned_other_cost, planning_task_id, status
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+              [
+                resolvedProjId, currentPlan.quotation_id || null, pt.quotation_discipline_id || null,
+                targetProjWbsId, pt.task_code || null, pt.task_name, pt.description || null,
+                pt.start_date || null, pt.end_date || null, taskHours, taskBudget,
+                pt.priority || 'medium', taskLabourCost, Number(pt.planned_material_cost || 0), Number(pt.planned_other_cost || 0),
+                pt.id
+              ]
+            );
+          }
+          syncedPlanTaskIds.push(pt.id);
+        }
+
+        if (syncedPlanTaskIds.length > 0) {
+          const placeholders = syncedPlanTaskIds.map(() => '?').join(',');
+          await connection.query(
+            `UPDATE tasks SET is_deleted = 1
+             WHERE project_id = ? AND quotation_id = ? AND planning_task_id IS NOT NULL AND planning_task_id NOT IN (${placeholders}) AND is_deleted = 0`,
+            [resolvedProjId, currentPlan.quotation_id || 0, ...syncedPlanTaskIds]
+          );
+        }
+      }
+
       // Record revision if reason provided
       if (data.revision_reason) {
         const nextVersion = Number(currentPlan.version || 1) + 1;
@@ -917,7 +1026,7 @@ export class PlanningRepository {
     const errors: Array<{ field: string; message: string; tab: string; id?: number }> = [];
     const warnings: string[] = [];
 
-    const fmtDate = (d: any) => (d ? String(d).slice(0, 10) : '');
+    const fmtDate = (d: any) => (d ? ScheduleService.formatDateStr(d) : '');
     const minQuoteDate = fmtDate(planning.quotation_date || planning.created_at);
 
     // Header validations
@@ -1682,13 +1791,14 @@ export class PlanningRepository {
         const taskLabourCost = Number(pt.planned_labour_cost || (matchedWbsBudget > 0 ? matchedWbsBudget : 0));
         const taskBudget = Number(pt.budget_amount || (taskLabourCost + Number(pt.planned_material_cost || 0) + Number(pt.planned_other_cost || 0)) || matchedWbsBudget || 0);
 
-        // Check if task already exists
+        // Check if task already exists for this quotation
         const [existingTasks]: any = await connection.query(
           `SELECT task_id FROM tasks 
            WHERE project_id = ? 
+             AND (quotation_id = ? OR quotation_id IS NULL)
              AND (planning_task_id = ? OR (wbs_id = ? AND LOWER(task_name) = LOWER(?)))
              AND is_deleted = 0 LIMIT 1`,
-          [projectId, pt.id, targetProjWbsId, pt.task_name]
+          [projectId, planning.quotation_id || 0, pt.id, targetProjWbsId, pt.task_name]
         );
 
         const [pwQdRows]: any = await connection.query(`SELECT quotation_discipline_id FROM project_wbs WHERE id = ? LIMIT 1`, [targetProjWbsId]);
@@ -1745,14 +1855,14 @@ export class PlanningRepository {
         taskMapping.set(pt.id, finalTaskId);
       }
 
-      // Soft-delete project tasks that were removed from Planning
+      // Soft-delete project tasks for this quotation that were removed from Planning
       const activePlanTaskIds = Array.from(taskMapping.keys());
       if (activePlanTaskIds.length > 0) {
         const placeholders = activePlanTaskIds.map(() => '?').join(',');
         await connection.query(
           `UPDATE tasks SET is_deleted = 1
-           WHERE project_id = ? AND planning_task_id IS NOT NULL AND planning_task_id NOT IN (${placeholders}) AND is_deleted = 0`,
-          [projectId, ...activePlanTaskIds]
+           WHERE project_id = ? AND quotation_id = ? AND planning_task_id IS NOT NULL AND planning_task_id NOT IN (${placeholders}) AND is_deleted = 0`,
+          [projectId, planning.quotation_id || 0, ...activePlanTaskIds]
         );
       }
 

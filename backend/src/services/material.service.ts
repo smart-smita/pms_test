@@ -11,7 +11,17 @@ export class MaterialService {
     return this.repo.getMaterialById(id);
   }
   async createMaterial(data: any) {
-    return this.repo.createMaterial(data);
+    const name = String(data.material_name || '').trim();
+    if (!name) throw new Error('Material name is required');
+    const { dbPool } = await import('../config/db');
+    const [dup]: any = await dbPool.query(
+      `SELECT material_id FROM materials WHERE LOWER(TRIM(material_name)) = LOWER(?) AND (is_deleted = 0 OR is_deleted IS NULL) LIMIT 1`,
+      [name]
+    );
+    if (dup.length > 0) {
+      throw new Error(`Material '${name}' already exists`);
+    }
+    return this.repo.createMaterial({ ...data, material_name: name });
   }
   async updateMaterial(id: number, data: any) {
     return this.repo.updateMaterial(id, data);

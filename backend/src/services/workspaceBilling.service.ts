@@ -1883,7 +1883,39 @@ export class WorkspaceBillingService {
        ORDER BY pc.id ASC`,
       [projectId]
     );
-    return rows;
+    if (rows.length > 0) return rows;
+
+    // Single Customer project fallback: show project.customer_id with slab-wise payment mode
+    const [singleRows]: any = await dbPool.query(
+      `SELECT p.project_id, p.customer_id, p.customer_management_type,
+              c.customer_name, c.customer_code, c.country_id, co.country_name, c.party_role, c.linked_vendor_id,
+              c.email, c.contact_number,
+              COALESCE(
+                NULLIF(p.budget_amount, 0),
+                (SELECT SUM(q.total_amount) FROM quotations q WHERE q.project_id = p.project_id AND q.status = 'approved' AND q.is_deleted = 0),
+                0
+              ) AS agreement_value,
+              COALESCE((SELECT SUM(inv.total_amount) FROM invoices inv WHERE inv.project_id = p.project_id AND inv.customer_id = p.customer_id AND inv.status != 'cancelled' AND (inv.is_credit_note = 0 OR inv.is_credit_note IS NULL)), 0) AS invoiced_amount,
+              COALESCE((SELECT SUM(ip.amount) FROM invoice_payments ip JOIN invoices inv ON ip.invoice_id = inv.invoice_id WHERE inv.project_id = p.project_id AND inv.customer_id = p.customer_id AND inv.status != 'cancelled'), 0) AS received_amount
+       FROM projects p
+       JOIN customers c ON p.customer_id = c.customer_id
+       LEFT JOIN countries co ON c.country_id = co.country_id
+       WHERE p.project_id = ? AND p.is_deleted = 0 AND p.customer_id IS NOT NULL
+         AND (p.customer_management_type = 'single_customer' OR p.customer_management_type IS NULL)
+       LIMIT 1`,
+      [projectId]
+    );
+    if (singleRows.length > 0) {
+      return [{
+        id: `single-${singleRows[0].customer_id}`,
+        ...singleRows[0],
+        unit_number: 'Single Project Customer',
+        is_single_project_customer: true,
+        billing_mode: 'slab_wise_only',
+        status: 'active',
+      }];
+    }
+    return [];
   }
 
   static async addProjectCustomerWithCatchup(
@@ -2114,5 +2146,120 @@ export class WorkspaceBillingService {
     );
     const [created]: any = await dbPool.query(`SELECT * FROM customers WHERE customer_id = ?`, [ins.insertId]);
     return created[0];
+  }
+
+  /**
+   * Quotation-Wise Execution Dashboard:
+   * Strictly filtered by quotationId. Computes weighted approved progress,
+   * planned vs actual hours/cost, task counts, and slab payment metrics.
+   */
+  static async getQuotationExecutionDashboard(quotationId: number) {
+    const [qRows]: any = await dbPool.query(
+      `SELECT q.*, c.customer_name, c.customer_code, cur.currency_code, cur.symbol AS currency_symbol
+       FROM quotations q
+       LEFT JOIN customers c ON q.customer_id = c.customer_id
+       LEFT JOIN currencies cur ON q.currency_id = cur.currency_id
+       WHERE q.quotation_id = ? AND q.is_deleted = 0 LIMIT 1`,
+      [quotationId]
+    );
+    if (!qRows.length) throw Object.assign(new Error('Quotation not found'), { statusCode: 404 });
+    const q = qRows[0];
+
+    const [tasks]: any = await dbPool.query(
+      `SELECT task_id, status, estimated_hours, budget_amount,
+              progress_percentage, approved_progress_percentage, progress_approval_status
+       FROM tasks
+       WHERE quotation_id = ? AND is_deleted = 0`,
+      [quotationId]
+    );
+
+    let totalWeight = 0;
+    let weightedApprovedSum = 0;
+    let plannedHours = 0;
+    let actualHours = 0;
+    let plannedCost = 0;
+    let actualCost = 0;
+    let completedTasks = 0;
+    let inProgressTasks = 0;
+    let pendingApprovalTasks = 0;
+
+    for (const t of tasks) {
+      const w = Number(t.budget_amount || 0) > 0
+        ? Number(t.budget_amount)
+        : (Number(t.estimated_hours || 0) > 0 ? Number(t.estimated_hours) : 1);
+      const appPct = t.progress_approval_status === 'approved'
+        ? Number(t.approved_progress_percentage ?? t.progress_percentage ?? 0)
+        : Number(t.approved_progress_percentage || 0);
+      totalWeight += w;
+      weightedApprovedSum += w * (appPct / 100);
+      plannedHours += Number(t.estimated_hours || 0);
+      actualHours += Number(t.actual_hours || 0);
+      plannedCost += Number(t.budget_amount || 0);
+      actualCost += Number(t.actual_cost || 0);
+      if (t.status === 'completed' || appPct >= 100) completedTasks++;
+      else if (t.status === 'in-progress' || Number(t.progress_percentage || 0) > 0) inProgressTasks++;
+      if (t.progress_approval_status === 'submitted') pendingApprovalTasks++;
+    }
+
+    const approvedProgress = totalWeight > 0 ? roundDecimal((weightedApprovedSum / totalWeight) * 100, 2) : 0;
+
+    const slabsData = await this.getQuotationSlabsStatus(quotationId);
+    const slabs = (slabsData.slabs || []).map((s: any, idx: number) => {
+      const reqPct = Number(s.required_progress_percentage ?? s.cumulative_percent ?? 0);
+      const amt = Number(s.amount || s.slab_amount || s.computed_amount || 0);
+      const invoicedAmt = Number(s.invoiced_amount || 0);
+      const paidAmt = Number(s.paid_amount || 0);
+      let computedStatus = 'Pending';
+      if (paidAmt >= amt && amt > 0) computedStatus = 'Paid';
+      else if (paidAmt > 0) computedStatus = 'Partially Paid';
+      else if (invoicedAmt >= amt && amt > 0) computedStatus = 'Invoiced';
+      else if (invoicedAmt > 0) computedStatus = 'Partially Invoiced';
+      else if (approvedProgress >= reqPct && reqPct > 0) computedStatus = 'Eligible';
+      return {
+        ...s,
+        required_progress_percentage: reqPct,
+        slab_status: computedStatus,
+        sort_order: s.sort_order ?? idx + 1,
+      };
+    });
+
+    const quotationAmount = Number(q.total_amount || 0);
+    const eligibleAmount = roundDecimal(
+      slabs.filter((s: any) => s.slab_status === 'Eligible').reduce((sum: number, s: any) => sum + Number(s.amount || s.slab_amount || s.computed_amount || 0), 0),
+      2
+    );
+    const invoicedAmount = roundDecimal(
+      slabs.reduce((sum: number, s: any) => sum + Number(s.invoiced_amount || 0), 0),
+      2
+    );
+    const paidAmount = roundDecimal(
+      slabs.reduce((sum: number, s: any) => sum + Number(s.paid_amount || 0), 0),
+      2
+    );
+    const outstandingAmount = roundDecimal(Math.max(invoicedAmount - paidAmount, 0), 2);
+    const nextMilestone = slabs.find((s: any) => s.slab_status === 'Pending' || s.slab_status === 'Eligible') || null;
+    const paidPct = quotationAmount > 0 ? roundDecimal((paidAmount / quotationAmount) * 100, 2) : 0;
+
+    return {
+      quotation: q,
+      quotation_amount: quotationAmount,
+      approved_progress_percentage: approvedProgress,
+      planned_hours: roundDecimal(plannedHours, 2),
+      actual_hours: roundDecimal(actualHours, 2),
+      planned_cost: roundDecimal(plannedCost, 2),
+      actual_cost: roundDecimal(actualCost, 2),
+      total_tasks: tasks.length,
+      completed_tasks: completedTasks,
+      in_progress_tasks: inProgressTasks,
+      pending_approval_tasks: pendingApprovalTasks,
+      slabs,
+      eligible_amount: eligibleAmount,
+      invoiced_amount: invoicedAmount,
+      paid_amount: paidAmount,
+      outstanding_amount: outstandingAmount,
+      remaining_work_percentage: roundDecimal(Math.max(100 - approvedProgress, 0), 2),
+      remaining_payment_percentage: roundDecimal(Math.max(100 - paidPct, 0), 2),
+      next_milestone: nextMilestone,
+    };
   }
 }

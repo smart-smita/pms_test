@@ -40,6 +40,7 @@ router.get('/:id/vendor-slabs', requireAnyPermission(['vendor_invoice.view', 'qu
 router.post('/:id/slabs/:slabId/vendor-invoice', requireAnyPermission(['vendor_invoice.create', 'quotations_update']), QuotationVendorBillingController.generateSlabInvoice);
 
 router.get('/:id/workspace-financials', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationWorkspaceFinancials);
+router.get('/:id/execution-dashboard', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationExecutionDashboard);
 router.get('/:id/disciplines/progress', requirePermission('quotations', 'view'), WorkspaceBillingController.getQuotationDisciplinesProgress);
 router.post('/:id/disciplines', requirePermission('quotations', 'update'), WorkspaceBillingController.addQuotationDiscipline);
 router.put('/:id/disciplines/:qdId', requirePermission('quotations', 'update'), WorkspaceBillingController.updateQuotationDiscipline);

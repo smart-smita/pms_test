@@ -48,7 +48,8 @@ export class TimesheetController {
   getTaskHistory = async (req: Request, res: Response) => {
     try {
       const taskId = parseInt(req.params.taskId, 10);
-      const history = await this.timesheetService.getTaskLogHistory(taskId);
+      const user = (req as any).user;
+      const history = await this.timesheetService.getTaskLogHistory(taskId, user);
       return sendSuccess(res, 'Task log history retrieved successfully', history);
     } catch (error: any) {
       return sendError(res, error.message || 'Failed to retrieve task log history', [], 400);

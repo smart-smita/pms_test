@@ -246,6 +246,9 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
       t.id === editingTaskId
         ? {
           ...editForm,
+          start_date: sDate,
+          end_date: eDate,
+          duration: calculateWorkingDays6(sDate, eDate),
           wbs_name: parent?.wbs_name || t.wbs_name,
           budget_amount: cost,
           planned_labour_cost: cost,
@@ -380,7 +383,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
               onChange={(e) => setSelectedWbsFilter(e.target.value)}
               style={{ fontSize: '0.82rem', minWidth: '180px' }}
             >
-              <option value="all">All WBS Disciplines ({tasksList.length})</option>
+              <option value="all">All Disciplines ({tasksList.length})</option>
               {wbsList.map((w: any) => (
                 <option key={w.id} value={String(w.id)}>
                   {w.wbs_name}
@@ -467,7 +470,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
           <thead>
             <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', color: 'var(--text-secondary)' }}>
               <th style={{ padding: '0.85rem 1rem' }}>Task Name & Code</th>
-              <th style={{ padding: '0.85rem 1rem' }}>Parent WBS</th>
+              <th style={{ padding: '0.85rem 1rem' }}>Parent Discipline</th>
               <th style={{ padding: '0.85rem 1rem' }}>Priority</th>
               <th style={{ padding: '0.85rem 1rem' }}>Baseline Schedule</th>
               <th style={{ padding: '0.85rem 1rem' }}>Current Planned Dates</th>
@@ -596,15 +599,29 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
                         <input
                           type="date"
                           className="form-input"
+                          min={getDiscBounds(editForm.planning_wbs_id).discStart || undefined}
+                          max={getDiscBounds(editForm.planning_wbs_id).discEnd || undefined}
                           value={editForm.start_date ? String(editForm.start_date).split('T')[0] : ''}
-                          onChange={(e) => setEditForm({ ...editForm, start_date: e.target.value })}
+                          onChange={(e) => {
+                            const s = e.target.value;
+                            const eStr = editForm.end_date ? String(editForm.end_date).split('T')[0] : '';
+                            const dur = calculateWorkingDays6(s, eStr);
+                            setEditForm({ ...editForm, start_date: s, duration: dur, planned_hours: dur * 8, manually_adjusted: 1 });
+                          }}
                           style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                         />
                         <input
                           type="date"
                           className="form-input"
+                          min={(editForm.start_date ? String(editForm.start_date).split('T')[0] : '') || getDiscBounds(editForm.planning_wbs_id).discStart || undefined}
+                          max={getDiscBounds(editForm.planning_wbs_id).discEnd || undefined}
                           value={editForm.end_date ? String(editForm.end_date).split('T')[0] : ''}
-                          onChange={(e) => setEditForm({ ...editForm, end_date: e.target.value })}
+                          onChange={(e) => {
+                            const end = e.target.value;
+                            const sStr = editForm.start_date ? String(editForm.start_date).split('T')[0] : '';
+                            const dur = calculateWorkingDays6(sStr, end);
+                            setEditForm({ ...editForm, end_date: end, duration: dur, planned_hours: dur * 8, manually_adjusted: 1 });
+                          }}
                           style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
                         />
                       </div>
@@ -776,7 +793,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
       <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Add Planning Task">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label className="form-label">Parent WBS Discipline *</label>
+            <label className="form-label">Parent Discipline *</label>
             <select
               className="form-select"
               value={newTaskWbsId}
@@ -963,7 +980,7 @@ export const PlanningTasksTab: React.FC<PlanningTasksTabProps> = ({
       <Modal isOpen={isEditModalOpen} onClose={handleCancelEdit} title={`Edit Planning Task: ${editForm.task_name || 'Task'}`}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label className="form-label">Parent WBS Discipline *</label>
+            <label className="form-label">Parent Discipline *</label>
             <select
               className="form-select"
               value={editForm.planning_wbs_id}

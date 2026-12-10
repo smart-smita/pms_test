@@ -959,6 +959,7 @@ export class ProcurementService {
     used_date?: string;
     user_id: number;
     req_ip?: string;
+    skipTaskUsedMaterialInsert?: boolean;
   }) {
     const qty = Number(data.quantity);
     if (!qty || qty <= 0) {
@@ -1060,8 +1061,8 @@ export class ProcurementService {
         conn
       );
 
-      // 5. Sync task_used_materials as read model
-      if (data.task_id) {
+      // 5. Sync task_used_materials as read model (unless caller already manages it)
+      if (data.task_id && !data.skipTaskUsedMaterialInsert) {
         await conn.query(
           `INSERT INTO task_used_materials (
              task_id, project_id, wbs_id, material_id, material_name,

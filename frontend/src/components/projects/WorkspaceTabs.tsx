@@ -22,17 +22,15 @@ interface WorkspaceTabsProps {
   customerManagementType?: 'single_customer' | 'multiple_customers';
 }
 
-export const OVERVIEW_SUB_TABS = ['overview', 'quotations', 'manage-work', 'tasks', 'gantt', 'materials', 'timesheets', 'attendance', 'labour-work'];
+export const OVERVIEW_SUB_TABS = ['overview', 'disciplines', 'quotations', 'manage-work', 'vendor-quotations', 'vendor-billing', 'profit-loss', 'tasks', 'gantt', 'materials', 'timesheets', 'attendance', 'labour-work', 'planning', 'progress', 'activity-logs'];
 export const BILLING_SUB_TABS = ['billing-pipeline', 'demands', 'site-surveys', 'invoices', 'receipts', 'allotments'];
 export const WORK_SUB_TABS: string[] = [];
 
-// Required 3-tab structure inside a selected project:
-// 1. Project Overview | 2. Project Payment Terms (Slabs) | 3. Demand & Customer Invoicing
 export const ALL_WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: 'list', label: 'Project List', icon: Home },
   { id: 'overview', label: '1. Project Overview', icon: Home },
-  { id: 'slabs', label: '2. Project Payment Terms (Slabs)', icon: Layers },
-  { id: 'billing-pipeline', label: '3. Demand & Customer Invoicing', icon: FileSpreadsheet },
+  { id: 'slabs', label: '2. Customer Payment Terms', icon: Layers },
+  { id: 'billing-pipeline', label: '3. Customer Demands, Survey, Invoices & Receipts', icon: FileSpreadsheet },
 ];
 
 export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
@@ -161,6 +159,21 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
               return false;
             }
           }
+          if (tab.id === 'disciplines') {
+            return hasPermission('discipline_management', 'view') || hasPermission('projects', 'view');
+          }
+          if (tab.id === 'vendor-quotations') {
+            return !isEmployee && hasPermission('vendor_quotations', 'view');
+          }
+          if (tab.id === 'planning') {
+            return !isEmployee && hasPermission('vendor_planning', 'view');
+          }
+          if (tab.id === 'vendor-billing') {
+            return !isEmployee && (hasPermission('vendor_invoices', 'view') || hasPermission('vendor_payments', 'view'));
+          }
+          if (tab.id === 'activity-logs') {
+            return hasPermission('task_activity_logs', 'view') || hasPermission('tasks', 'view');
+          }
           if (tab.id === 'slabs') {
             return !isEmployee && (hasPermission('customer_slab.view') || hasPermission('payment_terms', 'view'));
           }
@@ -189,7 +202,7 @@ export const WorkspaceTabs: React.FC<WorkspaceTabsProps> = ({
 
           const rawLabel =
             tab.id === 'manage-work' && moduleFilter === 'labour'
-              ? '2. Work Breakdown (WBS)'
+              ? '2. Project Disciplines'
               : tab.label;
           const displayLabel = translateText(rawLabel);
 

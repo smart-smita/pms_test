@@ -8,6 +8,7 @@ import { Modal } from '../../common/Modal';
 
 interface WorkspaceSlabsTabProps {
   projectId: number;
+  quotationId?: number;
   currencySymbol?: string;
   onRefreshParent: () => void;
   onSelectTab: (tab: string) => void;
@@ -15,6 +16,7 @@ interface WorkspaceSlabsTabProps {
 
 export const WorkspaceSlabsTab: React.FC<WorkspaceSlabsTabProps> = ({
   projectId,
+  quotationId,
   currencySymbol = 'AED',
   onRefreshParent,
   onSelectTab,
@@ -62,8 +64,11 @@ export const WorkspaceSlabsTab: React.FC<WorkspaceSlabsTabProps> = ({
     setLoading(true);
     try {
       const qs = selectedCustomerId ? `?customer_id=${selectedCustomerId}` : '';
+      const slabsEndpoint = quotationId
+        ? `/quotations/${quotationId}/slabs/status${qs}`
+        : `/projects/${projectId}/customer-slabs${qs}`;
       const [slabRes, custRes, allCustRes, allVendRes] = await Promise.all([
-        apiRequest<any>(`/projects/${projectId}/customer-slabs${qs}`),
+        apiRequest<any>(slabsEndpoint),
         apiRequest<any[]>(`/projects/${projectId}/customer-slabs/customers`).catch(() => ({ success: false, data: [] })),
         apiRequest<any[]>('/customers').catch(() => ({ success: false, data: [] })),
         apiRequest<any[]>('/vendors').catch(() => ({ success: false, data: [] })),

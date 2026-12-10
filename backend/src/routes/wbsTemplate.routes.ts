@@ -139,7 +139,14 @@ router.post('/', requirePermission('wbs', 'create'), async (req: AuthenticatedRe
           wbs_id: d.wbs_id ? Number(d.wbs_id) : null,
           wbs_name: d.wbs_name?.trim() || '',
           wbs_code: d.wbs_code?.trim() || null,
+          scope: d.scope?.trim() || null,
           description: d.description || null,
+          unit: d.unit || 'L.S',
+          quantity: d.quantity !== undefined ? Number(d.quantity) : 1,
+          rate: d.rate !== undefined ? Number(d.rate) : 0,
+          amount: d.amount !== undefined ? Number(d.amount) : undefined,
+          notes: d.notes || undefined,
+          status: d.status === 'inactive' ? 'inactive' : 'active',
           sort_order: d.sort_order !== undefined ? Number(d.sort_order) : i,
         });
         if (d.id) {
@@ -203,7 +210,14 @@ router.put('/:id', requirePermission('wbs', 'update'), async (req: Authenticated
           wbs_id: d.wbs_id ? Number(d.wbs_id) : null,
           wbs_name: d.wbs_name?.trim() || '',
           wbs_code: d.wbs_code?.trim() || null,
+          scope: d.scope?.trim() || null,
           description: d.description || null,
+          unit: d.unit || 'L.S',
+          quantity: d.quantity !== undefined ? Number(d.quantity) : 1,
+          rate: d.rate !== undefined ? Number(d.rate) : 0,
+          amount: d.amount !== undefined ? Number(d.amount) : undefined,
+          notes: d.notes || undefined,
+          status: d.status === 'inactive' ? 'inactive' : 'active',
           sort_order: d.sort_order !== undefined ? Number(d.sort_order) : i,
         });
         if (d.id) {

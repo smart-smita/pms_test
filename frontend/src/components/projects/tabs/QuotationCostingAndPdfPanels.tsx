@@ -61,9 +61,11 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
   const [payInvoiceTarget, setPayInvoiceTarget] = useState<{ invoice: any; slab: any } | null>(null);
   const [payForm, setPayForm] = useState({
     amount: '',
+    tax_percentage: '5',
     payment_date: new Date().toISOString().slice(0, 10),
     payment_mode: 'Bank Transfer',
     reference_number: '',
+    template_id: '',
     remarks: '',
   });
   const [paying, setPaying] = useState(false);
@@ -640,9 +642,11 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
                                       setPayInvoiceTarget({ invoice: inv, slab: sl });
                                       setPayForm({
                                         amount: String(Number(inv.balance_amount || 0).toFixed(2)),
+                                        tax_percentage: String(inv.tax_percentage ?? 5),
                                         payment_date: new Date().toISOString().slice(0, 10),
                                         payment_mode: 'Bank Transfer',
                                         reference_number: '',
+                                        template_id: invoiceTemplates[0] ? String(invoiceTemplates[0].template_id) : '',
                                         remarks: '',
                                       });
                                     }}
@@ -856,6 +860,19 @@ export const QuotationCostingAndPdfPanels: React.FC<Props> = ({
             <div>
               <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Transaction / Reference #</label>
               <input className="form-input" value={payForm.reference_number} onChange={(e) => setPayForm({ ...payForm, reference_number: e.target.value })} />
+            </div>
+            <div>
+              <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Tax % (Compulsory) *</label>
+              <input className="form-input" type="number" step="0.01" min="0" required value={payForm.tax_percentage} onChange={(e) => setPayForm({ ...payForm, tax_percentage: e.target.value })} />
+            </div>
+            <div>
+              <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Country-Wise Receipt Template *</label>
+              <select className="form-select" required value={payForm.template_id} onChange={(e) => setPayForm({ ...payForm, template_id: e.target.value })}>
+                <option value="">-- Select Receipt Template (Compulsory) --</option>
+                {invoiceTemplates.map((t: any) => (
+                  <option key={t.template_id} value={t.template_id}>{t.template_name} ({t.design_style})</option>
+                ))}
+              </select>
             </div>
             <div>
               <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Notes / Remarks</label>

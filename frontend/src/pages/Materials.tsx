@@ -46,6 +46,10 @@ export const Materials: React.FC<MaterialsProps> = ({ projectId, isMasterOnly, o
   const [searchQuery, setSearchQuery] = useState('');
   const [materials, setMaterials] = useState<MaterialMaster[]>([]);
   const [masterUnits, setMasterUnits] = useState<{ unit_code: string; unit_name: string }[]>([]);
+  const [isAddUnitOpen, setIsAddUnitOpen] = useState(false);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [newUnitCode, setNewUnitCode] = useState('');
+  const [isSavingUnit, setIsSavingUnit] = useState(false);
   const [materialVendors, setMaterialVendors] = useState<{ vendor_id: number; vendor_name: string }[]>([]);
   const [isLoadingMaster, setIsLoadingMaster] = useState(false);
   const [isMasterModalOpen, setIsMasterModalOpen] = useState(false);
@@ -1077,8 +1081,19 @@ export const Materials: React.FC<MaterialsProps> = ({ projectId, isMasterOnly, o
               <FormSelect
                 label="Unit of Measure *"
                 value={masterFormData.unit}
-                onChange={(e) => setMasterFormData({ ...masterFormData, unit: e.target.value })}
-                options={masterUnits.map((u) => ({ value: u.unit_code, label: `${u.unit_name} (${u.unit_code})` }))}
+                onChange={(e) => {
+                  if (e.target.value === '__add_new__') {
+                    setNewUnitName('');
+                    setNewUnitCode('');
+                    setIsAddUnitOpen(true);
+                  } else {
+                    setMasterFormData({ ...masterFormData, unit: e.target.value });
+                  }
+                }}
+                options={[
+                  ...masterUnits.map((u) => ({ value: u.unit_code, label: `${u.unit_name} (${u.unit_code})` })),
+                  { value: '__add_new__', label: '+ Add New Unit' },
+                ]}
               />
             ) : (
               <FormInput
@@ -1161,6 +1176,37 @@ export const Materials: React.FC<MaterialsProps> = ({ projectId, isMasterOnly, o
             <Button type="submit" variant="primary" disabled={isSubmittingMaster}>
               {isSubmittingMaster ? 'Saving...' : editingMaster ? 'Update' : 'Create'}
             </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={isAddUnitOpen} onClose={() => setIsAddUnitOpen(false)} title="Add New Unit" size="sm">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newUnitName.trim() || !newUnitCode.trim()) return;
+            setIsSavingUnit(true);
+            try {
+              const res = await apiRequest<any>('/masters/units', {
+                method: 'POST',
+                body: JSON.stringify({ unit_name: newUnitName.trim(), unit_code: newUnitCode.trim().toUpperCase() }),
+              });
+              if (res.success) {
+                const unitsRes = await apiRequest<{ unit_code: string; unit_name: string }[]>('/masters/units');
+                if (unitsRes.success && Array.isArray(unitsRes.data)) setMasterUnits(unitsRes.data);
+                setMasterFormData({ ...masterFormData, unit: newUnitCode.trim().toUpperCase() });
+                setIsAddUnitOpen(false);
+              }
+            } finally {
+              setIsSavingUnit(false);
+            }
+          }}
+        >
+          <FormInput label="Unit Name *" value={newUnitName} onChange={(e) => setNewUnitName(e.target.value)} placeholder="e.g. Kilogram" required />
+          <FormInput label="Unit Code *" value={newUnitCode} onChange={(e) => setNewUnitCode(e.target.value)} placeholder="e.g. KG" required />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
+            <Button type="button" variant="secondary" onClick={() => setIsAddUnitOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={isSavingUnit}>{isSavingUnit ? 'Saving...' : 'Save Unit'}</Button>
           </div>
         </form>
       </Modal>
