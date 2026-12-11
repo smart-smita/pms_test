@@ -163,8 +163,8 @@ export async function runSqlMigrations(): Promise<void> {
               try {
                 await connection.query(stmt);
               } catch (stmtErr: any) {
-                // 1060 = ER_DUP_FIELDNAME, 1061 = ER_DUP_KEYNAME
-                if (stmtErr?.errno === 1060 || stmtErr?.errno === 1061) {
+                // 1050 = ER_TABLE_EXISTS_ERROR, 1060 = ER_DUP_FIELDNAME, 1061 = ER_DUP_KEYNAME
+                if (stmtErr?.errno === 1050 || stmtErr?.errno === 1060 || stmtErr?.errno === 1061) {
                   continue;
                 }
                 throw stmtErr;
