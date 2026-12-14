@@ -176,7 +176,7 @@ export async function runSqlMigrations(): Promise<void> {
             }
           }
           await connection.query(
-            `INSERT INTO schema_migrations (${versionCol}) VALUES (?)`,
+            `INSERT IGNORE INTO schema_migrations (${versionCol}) VALUES (?)`,
             [file]
           );
           await connection.commit();
