@@ -46,7 +46,7 @@ export interface CustomerRow {
 }
 
 export class CustomerRepository {
-  async findAll(filters: { search?: string; status?: string } = {}): Promise<CustomerRow[]> {
+  async findAll(filters: { search?: string; status?: string; companyId?: number } = {}): Promise<CustomerRow[]> {
     let sql = `
       SELECT
         c.*,
@@ -85,14 +85,18 @@ export class CustomerRepository {
       sql += ` AND c.status = ?`;
       params.push(filters.status);
     }
+    if (filters.companyId) {
+      sql += ` AND c.company_id = ?`;
+      params.push(filters.companyId);
+    }
 
     sql += ` ORDER BY c.customer_name ASC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
     return rows as CustomerRow[];
   }
 
-  async findById(id: number): Promise<CustomerRow | null> {
-    const [rows] = await dbPool.query<RowDataPacket[]>(`
+  async findById(id: number, companyId?: number): Promise<CustomerRow | null> {
+    let sql = `
       SELECT
         c.*,
         co.country_name,
@@ -111,8 +115,13 @@ export class CustomerRepository {
       LEFT JOIN nationalities n ON c.nationality_id = n.nationality_id
       LEFT JOIN employees    e  ON c.created_by     = e.employee_id
       LEFT JOIN customer_portal_accounts cpa ON c.customer_id = cpa.customer_id AND cpa.is_deleted = 0
-      WHERE c.customer_id = ?
-    `, [id]);
+      WHERE c.customer_id = ?`;
+    const params: any[] = [id];
+    if (companyId) {
+      sql += ` AND c.company_id = ?`;
+      params.push(companyId);
+    }
+    const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);
     return (rows[0] as CustomerRow) || null;
   }
 

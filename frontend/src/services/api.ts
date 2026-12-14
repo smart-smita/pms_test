@@ -14,6 +14,10 @@ export async function apiRequest<T = any>(
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
+  const superAdminOrgId = localStorage.getItem('pms_superadmin_org_id');
+  if (superAdminOrgId) {
+    headers['X-Company-Id'] = superAdminOrgId;
+  }
 
   try {
     const res = await fetch(`${API_BASE_URL}${endpoint}`, {

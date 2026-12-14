@@ -25,18 +25,20 @@ export class EmployeeController {
         }
       }
 
+      const userCompanyId = await resolveUserCompanyId(user);
       const employees = await this.employeeService.getEmployees(
         status as string,
         roleId,
         search as string,
         managerId,
-        employeeId
+        employeeId,
+        isSuperAdmin(user) ? undefined : (userCompanyId || undefined)
       );
-      const userCompanyId = await resolveUserCompanyId(user);
       const scoped = isSuperAdmin(user) || !userCompanyId
         ? employees
-        : employees.filter((e: any) => !e.company_id || Number(e.company_id) === userCompanyId);
-      return sendSuccess(res, 'Employees retrieved successfully', scoped);
+        : employees.filter((e: any) => Number(e.company_id) === userCompanyId);
+      const sanitized = scoped.map(({ password_hash, ...rest }: any) => rest);
+      return sendSuccess(res, 'Employees retrieved successfully', sanitized);
     } catch (error: any) {
       res.status(500).json({ success: false, message: 'Server error', error: (error as Error).message });
     }
@@ -141,6 +143,23 @@ export class EmployeeController {
   delete = async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id, 10);
+      const user = (req as any).user;
+      if (!isSuperAdmin(user)) {
+        const userCompanyId = await resolveUserCompanyId(user);
+        const [targetRows]: any = await dbPool.query(
+          `SELECT e.company_id, r.role_name FROM employees e JOIN roles r ON e.role_id = r.role_id WHERE e.employee_id = ? LIMIT 1`,
+          [id]
+        );
+        if (!targetRows?.[0]) {
+          return res.status(404).json({ success: false, message: 'Employee not found' });
+        }
+        if (['super admin', 'superadmin'].includes(String(targetRows[0].role_name || '').toLowerCase())) {
+          return sendError(res, 'Forbidden: Cannot delete a Super Admin account.', [], 403);
+        }
+        if (userCompanyId && Number(targetRows[0].company_id) !== userCompanyId) {
+          return sendError(res, 'Forbidden: Cannot delete an employee from another organization.', [], 403);
+        }
+      }
       const deletedBy = (req as any).user.id;
       const success = await this.employeeService.deleteEmployee(id, deletedBy);
       if (success) {

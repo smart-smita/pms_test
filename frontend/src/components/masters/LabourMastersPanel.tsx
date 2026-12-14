@@ -3,6 +3,7 @@ import { apiRequest } from '../../services/api';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { Modal } from '../common/Modal';
+import { DataTable } from '../common/DataTable';
 import { showSuccess, showError } from '../../utils/toast';
 import { Plus, Edit2, Trash2, Layers, Wrench, Coins } from 'lucide-react';
 
@@ -225,132 +226,95 @@ export const LabourMastersPanel: React.FC = () => {
       {loading ? (
         <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Loading labour masters...</div>
       ) : subTab === 'categories' ? (
-        <div className="glass-card" style={{ padding: 0, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', textAlign: 'left' }}>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Code</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Category Name</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Description</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Status</th>
-                <th style={{ padding: '0.65rem 0.9rem', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {categories.map((c) => (
-                <tr key={c.category_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '0.6rem 0.9rem' }}>{c.category_code || '-'}</td>
-                  <td style={{ padding: '0.6rem 0.9rem', fontWeight: 700 }}>{c.category_name}</td>
-                  <td style={{ padding: '0.6rem 0.9rem', color: 'var(--text-secondary)' }}>{c.description || '-'}</td>
-                  <td style={{ padding: '0.6rem 0.9rem' }}><Badge variant={c.is_active ? 'success' : 'neutral'}>{c.is_active ? 'Active' : 'Inactive'}</Badge></td>
-                  <td style={{ padding: '0.6rem 0.9rem', textAlign: 'right' }}>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                      <Button variant="secondary" onClick={() => { setCatForm({ category_code: c.category_code || '', category_name: c.category_name, description: c.description || '', is_active: Boolean(c.is_active) }); setCatModal({ open: true, item: c }); }}>
-                        <Edit2 size={13} />
-                      </Button>
-                      <Button variant="secondary" onClick={() => deleteCategory(c.category_id)} style={{ color: 'var(--danger)' }}>
-                        <Trash2 size={13} />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="glass-card">
+          <DataTable
+            data={categories}
+            keyField="category_id"
+            searchPlaceholder="Search labour categories..."
+            columns={[
+              { header: 'Code', accessor: (c) => c.category_code || '-', sortKey: 'category_code' },
+              { header: 'Category Name', accessor: (c) => <span style={{ fontWeight: 700 }}>{c.category_name}</span>, sortKey: 'category_name' },
+              { header: 'Description', accessor: (c) => c.description || '-' },
+              { header: 'Status', accessor: (c) => <Badge variant={c.is_active ? 'success' : 'neutral'}>{c.is_active ? 'Active' : 'Inactive'}</Badge> },
+            ]}
+            actions={(c) => (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
+                <Button variant="secondary" onClick={() => { setCatForm({ category_code: c.category_code || '', category_name: c.category_name, description: c.description || '', is_active: Boolean(c.is_active) }); setCatModal({ open: true, item: c }); }}>
+                  <Edit2 size={13} />
+                </Button>
+                <Button variant="secondary" onClick={() => deleteCategory(c.category_id)} style={{ color: 'var(--danger)' }}>
+                  <Trash2 size={13} />
+                </Button>
+              </div>
+            )}
+          />
         </div>
       ) : subTab === 'skills' ? (
-        <div className="glass-card" style={{ padding: 0, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', textAlign: 'left' }}>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Code</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Skill Name</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Category</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Status</th>
-                <th style={{ padding: '0.65rem 0.9rem', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {skills.map((s) => (
-                <tr key={s.skill_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '0.6rem 0.9rem' }}>{s.skill_code || '-'}</td>
-                  <td style={{ padding: '0.6rem 0.9rem', fontWeight: 700 }}>{s.skill_name}</td>
-                  <td style={{ padding: '0.6rem 0.9rem' }}>{s.category_name || '-'}</td>
-                  <td style={{ padding: '0.6rem 0.9rem' }}><Badge variant={s.is_active ? 'success' : 'neutral'}>{s.is_active ? 'Active' : 'Inactive'}</Badge></td>
-                  <td style={{ padding: '0.6rem 0.9rem', textAlign: 'right' }}>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                      <Button variant="secondary" onClick={() => { setSkillForm({ skill_code: s.skill_code || '', skill_name: s.skill_name, category_id: s.category_id ? String(s.category_id) : '', description: s.description || '', is_active: Boolean(s.is_active) }); setSkillModal({ open: true, item: s }); }}>
-                        <Edit2 size={13} />
-                      </Button>
-                      <Button variant="secondary" onClick={() => deleteSkill(s.skill_id)} style={{ color: 'var(--danger)' }}>
-                        <Trash2 size={13} />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="glass-card">
+          <DataTable
+            data={skills}
+            keyField="skill_id"
+            searchPlaceholder="Search labour skills..."
+            columns={[
+              { header: 'Code', accessor: (s) => s.skill_code || '-', sortKey: 'skill_code' },
+              { header: 'Skill Name', accessor: (s) => <span style={{ fontWeight: 700 }}>{s.skill_name}</span>, sortKey: 'skill_name' },
+              { header: 'Category', accessor: (s) => s.category_name || '-', sortKey: 'category_name' },
+              { header: 'Status', accessor: (s) => <Badge variant={s.is_active ? 'success' : 'neutral'}>{s.is_active ? 'Active' : 'Inactive'}</Badge> },
+            ]}
+            actions={(s) => (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
+                <Button variant="secondary" onClick={() => { setSkillForm({ skill_code: s.skill_code || '', skill_name: s.skill_name, category_id: s.category_id ? String(s.category_id) : '', description: s.description || '', is_active: Boolean(s.is_active) }); setSkillModal({ open: true, item: s }); }}>
+                  <Edit2 size={13} />
+                </Button>
+                <Button variant="secondary" onClick={() => deleteSkill(s.skill_id)} style={{ color: 'var(--danger)' }}>
+                  <Trash2 size={13} />
+                </Button>
+              </div>
+            )}
+          />
         </div>
       ) : (
-        <div className="glass-card" style={{ padding: 0, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', textAlign: 'left' }}>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Country / Currency</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Category / Skill</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Unit</th>
-                <th style={{ padding: '0.65rem 0.9rem', textAlign: 'right' }}>Standard Rate</th>
-                <th style={{ padding: '0.65rem 0.9rem', textAlign: 'right' }}>Overtime Rate</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Effective</th>
-                <th style={{ padding: '0.65rem 0.9rem' }}>Status</th>
-                <th style={{ padding: '0.65rem 0.9rem', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rates.length === 0 ? (
-                <tr><td colSpan={8} style={{ padding: '1.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>No labour rates configured yet.</td></tr>
-              ) : (
-                rates.map((r) => (
-                  <tr key={r.rate_id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '0.6rem 0.9rem' }}>{r.country_name || 'All'} ({r.currency_code || 'AED'})</td>
-                    <td style={{ padding: '0.6rem 0.9rem', fontWeight: 600 }}>{r.category_name || '-'} / {r.skill_name || '-'}</td>
-                    <td style={{ padding: '0.6rem 0.9rem' }}>{r.master_unit_name || r.unit_name || 'Hours'}</td>
-                    <td style={{ padding: '0.6rem 0.9rem', textAlign: 'right', fontWeight: 700 }}>{r.currency_symbol || ''} {Number(r.standard_rate || 0).toFixed(2)}</td>
-                    <td style={{ padding: '0.6rem 0.9rem', textAlign: 'right' }}>{r.currency_symbol || ''} {Number(r.overtime_rate || 0).toFixed(2)}</td>
-                    <td style={{ padding: '0.6rem 0.9rem' }}>{r.effective_date ? String(r.effective_date).slice(0, 10) : '-'}</td>
-                    <td style={{ padding: '0.6rem 0.9rem' }}><Badge variant={r.is_active ? 'success' : 'neutral'}>{r.is_active ? 'Active' : 'Inactive'}</Badge></td>
-                    <td style={{ padding: '0.6rem 0.9rem', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                        <Button variant="secondary" onClick={() => {
-                          setRateForm({
-                            country_id: r.country_id ? String(r.country_id) : '',
-                            currency_id: r.currency_id ? String(r.currency_id) : '',
-                            category_id: r.category_id ? String(r.category_id) : '',
-                            skill_id: r.skill_id ? String(r.skill_id) : '',
-                            unit_id: r.unit_id ? String(r.unit_id) : '',
-                            unit_name: r.unit_name || 'Hours',
-                            standard_rate: String(r.standard_rate || 0),
-                            overtime_rate: String(r.overtime_rate || 0),
-                            effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : '',
-                            tax_applicable: Boolean(r.tax_applicable),
-                            tax_id: r.tax_id ? String(r.tax_id) : '',
-                            is_active: Boolean(r.is_active),
-                          });
-                          setRateModal({ open: true, item: r });
-                        }}>
-                          <Edit2 size={13} />
-                        </Button>
-                        <Button variant="secondary" onClick={() => deleteRate(r.rate_id)} style={{ color: 'var(--danger)' }}>
-                          <Trash2 size={13} />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+        <div className="glass-card">
+          <DataTable
+            data={rates}
+            keyField="rate_id"
+            searchPlaceholder="Search labour rates..."
+            columns={[
+              { header: 'Country / Currency', accessor: (r) => `${r.country_name || 'All'} (${r.currency_code || 'AED'})`, sortKey: 'country_name' },
+              { header: 'Category / Skill', accessor: (r) => <span style={{ fontWeight: 600 }}>{r.category_name || '-'} / {r.skill_name || '-'}</span>, sortKey: 'category_name' },
+              { header: 'Unit', accessor: (r) => r.master_unit_name || r.unit_name || 'Hours' },
+              { header: 'Standard Rate', accessor: (r) => <span style={{ fontWeight: 700 }}>{r.currency_symbol || ''} {Number(r.standard_rate || 0).toFixed(2)}</span>, sortKey: 'standard_rate' },
+              { header: 'Overtime Rate', accessor: (r) => `${r.currency_symbol || ''} ${Number(r.overtime_rate || 0).toFixed(2)}`, sortKey: 'overtime_rate' },
+              { header: 'Effective', accessor: (r) => r.effective_date ? String(r.effective_date).slice(0, 10) : '-' },
+              { header: 'Status', accessor: (r) => <Badge variant={r.is_active ? 'success' : 'neutral'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> },
+            ]}
+            actions={(r) => (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
+                <Button variant="secondary" onClick={() => {
+                  setRateForm({
+                    country_id: r.country_id ? String(r.country_id) : '',
+                    currency_id: r.currency_id ? String(r.currency_id) : '',
+                    category_id: r.category_id ? String(r.category_id) : '',
+                    skill_id: r.skill_id ? String(r.skill_id) : '',
+                    unit_id: r.unit_id ? String(r.unit_id) : '',
+                    unit_name: r.unit_name || 'Hours',
+                    standard_rate: String(r.standard_rate || 0),
+                    overtime_rate: String(r.overtime_rate || 0),
+                    effective_date: r.effective_date ? String(r.effective_date).slice(0, 10) : '',
+                    tax_applicable: Boolean(r.tax_applicable),
+                    tax_id: r.tax_id ? String(r.tax_id) : '',
+                    is_active: Boolean(r.is_active),
+                  });
+                  setRateModal({ open: true, item: r });
+                }}>
+                  <Edit2 size={13} />
+                </Button>
+                <Button variant="secondary" onClick={() => deleteRate(r.rate_id)} style={{ color: 'var(--danger)' }}>
+                  <Trash2 size={13} />
+                </Button>
+              </div>
+            )}
+          />
         </div>
       )}
 

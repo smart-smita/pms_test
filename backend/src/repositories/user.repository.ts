@@ -56,7 +56,7 @@ export class UserRepository {
     return (rows[0] as EmployeeRow) || null;
   }
 
-  async findAll(status?: string, role_id?: number, search?: string, managerId?: number, employeeId?: number): Promise<EmployeeRow[]> {
+  async findAll(status?: string, role_id?: number, search?: string, managerId?: number, employeeId?: number, companyId?: number): Promise<EmployeeRow[]> {
     let sql = `
       SELECT e.*, r.role_name,
               mgr.employee_code AS reporting_to_code,
@@ -106,6 +106,10 @@ export class UserRepository {
       const term = `%${search}%`;
       params.push(term, term, term);
     }
+    if (companyId) {
+      sql += ` AND e.company_id = ?`;
+      params.push(companyId);
+    }
 
     sql += ` ORDER BY e.employee_id DESC`;
 
@@ -134,14 +138,15 @@ export class UserRepository {
     nationality_id?: number | null;
     country_id?: number | null;
     emreads_id?: string | null;
+    company_id?: number | null;
   }): Promise<number> {
     const [result] = await dbPool.execute<ResultSetHeader>(
       `INSERT INTO employees (
          employee_code, name, email, password_hash, role_id, hourly_rate, status,
          reporting_to_id, assigned_project_id, assigned_wbs_id,
          department, contact_number, phone_country_code, address, city, state, postal_code,
-         nationality_id, country_id, emreads_id
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         nationality_id, country_id, emreads_id, company_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.employee_code,
         data.name,
@@ -163,6 +168,7 @@ export class UserRepository {
         data.nationality_id || null,
         data.country_id || null,
         data.emreads_id || null,
+        data.company_id || null,
       ]
     );
     return result.insertId;

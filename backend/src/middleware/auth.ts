@@ -2,8 +2,9 @@ import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest, RoleName } from '../types';
 import { verifyAccessToken } from '../config/jwt';
 import { sendError } from '../utils/apiResponse';
+import { resolveUserCompanyId } from './projectAccess.middleware';
 
-export function authenticateJwt(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+export async function authenticateJwt(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   let token = '';
 
   const authHeader = req.headers.authorization;
@@ -19,6 +20,12 @@ export function authenticateJwt(req: AuthenticatedRequest, res: Response, next: 
 
   try {
     const payload = verifyAccessToken(token);
+    if (!payload.company_id) {
+      const resolvedCompanyId = await resolveUserCompanyId(payload, req.headers['x-company-id']);
+      if (resolvedCompanyId) {
+        payload.company_id = resolvedCompanyId;
+      }
+    }
     req.user = payload;
     return next();
   } catch (error) {

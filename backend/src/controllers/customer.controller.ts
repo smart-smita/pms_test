@@ -9,9 +9,11 @@ export class CustomerController {
   getAll = async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { search, status } = req.query;
+      const companyId = req.user?.role_name !== 'Super Admin' ? (req.user?.company_id ?? undefined) : undefined;
       const data = await this.svc.getCustomers({
         search: search as string,
         status: status as string,
+        companyId,
       });
       return sendSuccess(res, 'Customers retrieved successfully', data);
     } catch (e: any) {

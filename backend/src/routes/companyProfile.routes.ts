@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticateJwt } from '../middleware/auth';
+import { authenticateJwt, authorizeRoles } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission.middleware';
 import { CompanyProfileController } from '../controllers/companyProfile.controller';
 
@@ -21,6 +21,11 @@ router.put('/locations/:id', requirePermission('company_profile', 'manage_branch
 router.get('/bank-accounts', requirePermission('company_profile', 'view_banking'), CompanyProfileController.getBankAccounts);
 router.post('/bank-accounts', requirePermission('company_profile', 'manage_banking'), CompanyProfileController.createBankAccount);
 router.put('/bank-accounts/:id', requirePermission('company_profile', 'manage_banking'), CompanyProfileController.updateBankAccount);
+
+// Superadmin Platform-Level Organization Management
+router.get('/organizations', authorizeRoles(['Super Admin']), CompanyProfileController.listOrganizations);
+router.post('/organizations', authorizeRoles(['Super Admin']), CompanyProfileController.createOrganization);
+router.patch('/organizations/:id/status', authorizeRoles(['Super Admin']), CompanyProfileController.toggleOrganizationStatus);
 
 export default router;
 

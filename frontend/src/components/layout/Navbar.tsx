@@ -51,7 +51,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
     { title: 'Planning Workspace', page: 'planning/workspace' },
     { title: 'Project Workspace', page: 'project/workspace' },
     { title: 'Project: Monthly Invoice', page: 'project/monthly-invoice' },
-    { title: 'Monthly Invoice', page: 'project/monthly-invoice' },
     { title: 'Master Management', page: 'masters' },
     { title: 'Master: Project Types', page: 'masters?tab=project-types' },
     { title: 'Master: Discipline Templates', page: 'masters?tab=wbs-templates' },
@@ -80,6 +79,17 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
 
   const roleName = String(user?.role_name || '');
   const isSuperAdmin = roleName === 'Super Admin' || user?.role_id === 4 || user?.employee_code === 'SUPERADMIN001';
+  const [superAdminOrgs, setSuperAdminOrgs] = useState<Array<{ profile_id: number; company_name: string }>>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState<string>(() => localStorage.getItem('pms_superadmin_org_id') || '');
+
+  useEffect(() => {
+    if (!isSuperAdmin) return;
+    apiRequest<Array<{ profile_id: number; company_name: string }>>('/company-profile/organizations')
+      .then((res) => {
+        if (res.success && Array.isArray(res.data)) setSuperAdminOrgs(res.data);
+      })
+      .catch(() => {});
+  }, [isSuperAdmin]);
   const isAdmin = roleName === 'Admin' || user?.role_id === 1;
   const isManager = roleName === 'Manager' || roleName === 'Project Manager' || user?.role_id === 2 || user?.role_id === 2540;
   const isEmployee = roleName === 'Employee' || user?.role_id === 3 || user?.role_id === 2541 || user?.role_id === 2542;
@@ -296,10 +306,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
         </button>
         
         <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <h2 className="navbar-page-title" style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--text-primary)', margin: 0, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {pageTitle}
-          </h2>
-          <span className="navbar-welcome" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+          <span className="navbar-welcome" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
             Welcome back, {user?.name || 'User'} 👋
           </span>
         </div>
@@ -325,6 +332,37 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'var(--input-bg)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
             <Layers size={14} color="#6366f1" />
             <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Module:</span>
+          {isSuperAdmin && superAdminOrgs.length > 0 && (
+            <select
+              aria-label="Switch Organization"
+              value={selectedOrgId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedOrgId(val);
+                if (val) localStorage.setItem('pms_superadmin_org_id', val);
+                else localStorage.removeItem('pms_superadmin_org_id');
+                window.location.reload();
+              }}
+              style={{
+                padding: '0.3rem 0.55rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                maxWidth: '180px',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="">All Organizations</option>
+              {superAdminOrgs.map((org) => (
+                <option key={org.profile_id} value={String(org.profile_id)}>
+                  {org.company_name}
+                </option>
+              ))}
+            </select>
+          )}
             <select
               value={moduleFilter}
               onChange={(e) => setModuleFilter(e.target.value as ModuleFilterType)}

@@ -88,7 +88,7 @@ export interface QuotationDisciplineDTO {
 }
 
 export class QuotationRepository {
-  static async getAll(filters: { customer_id?: number; project_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string } = {}) {
+  static async getAll(filters: { customer_id?: number; project_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; allowed_project_ids?: number[]; module_type?: string; company_id?: number } = {}) {
     let sql = `
       SELECT 
         q.*,
@@ -154,6 +154,11 @@ export class QuotationRepository {
         OR (q.quotation_type = 'combined' AND ? IN ('labour', 'materials'))
       )`;
       params.push(filters.module_type, filters.module_type, filters.module_type);
+    }
+
+    if (filters.company_id) {
+      sql += ` AND q.company_id = ?`;
+      params.push(filters.company_id);
     }
 
     sql += ` ORDER BY q.created_at DESC`;

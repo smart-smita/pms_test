@@ -6,7 +6,7 @@ import bcrypt from 'bcrypt';
 export class CustomerService {
   private repo = new CustomerRepository();
 
-  async getCustomers(filters: { search?: string; status?: string } = {}): Promise<CustomerRow[]> {
+  async getCustomers(filters: { search?: string; status?: string; companyId?: number } = {}): Promise<CustomerRow[]> {
     return this.repo.findAll(filters);
   }
 

@@ -45,7 +45,7 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
   const [countries, setCountries] = useState<any[]>([]);
   const [currencies, setCurrencies] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'basic' | 'sections' | 'header' | 'customer' | 'columns' | 'payment' | 'footer' | 'preview'>('basic');
-  const [previewMode, setPreviewMode] = useState<'visual_drag' | 'clean_preview'>('visual_drag');
+  const [previewMode, setPreviewMode] = useState<'visual_drag' | 'clean_preview'>('clean_preview');
   const [showSplitPreview, setShowSplitPreview] = useState(true);
   const [companyResolved, setCompanyResolved] = useState<any>(null);
   const [saving, setSaving] = useState(false);
@@ -652,7 +652,10 @@ export const InvoiceTemplateBuilderModal: React.FC<InvoiceTemplateBuilderModalPr
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <button
-            onClick={() => setActiveTab(activeTab === 'preview' ? 'columns' : 'preview')}
+            onClick={() => {
+              if (activeTab !== 'preview') setPreviewMode('clean_preview');
+              setActiveTab(activeTab === 'preview' ? 'columns' : 'preview');
+            }}
               style={{
                 display: 'flex',
                 alignItems: 'center',

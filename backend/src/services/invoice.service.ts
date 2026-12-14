@@ -118,7 +118,7 @@ export class InvoiceService {
   }
 
   // ── Invoices ─────────────────────────────────────────────────────────────
-  async getInvoices(projectId?: number, filters?: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string }): Promise<InvoiceRow[]> {
+  async getInvoices(projectId?: number, filters?: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; company_id?: number }): Promise<InvoiceRow[]> {
     if (projectId) {
       try {
         await this.syncCompletedTasksInvoicesForProject(projectId);

@@ -245,7 +245,7 @@ export class InvoiceRepository {
   }
 
   // ── Invoices ─────────────────────────────────────────────────────────────
-  async getInvoices(projectId?: number, filters: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string } = {}): Promise<InvoiceRow[]> {
+  async getInvoices(projectId?: number, filters: { module_type?: string; customer_id?: number; project_customer_id?: number; allocation_id?: number; status?: string; company_id?: number } = {}): Promise<InvoiceRow[]> {
     let sql = `SELECT i.*, 
                       cust.customer_name, 
                       cust.email AS customer_email,
@@ -318,6 +318,10 @@ export class InvoiceRepository {
     if (filters.status) {
       sql += ` AND i.status = ?`;
       params.push(filters.status);
+    }
+    if (filters.company_id) {
+      sql += ` AND i.company_id = ?`;
+      params.push(filters.company_id);
     }
     sql += ` ORDER BY i.invoice_date DESC, i.invoice_id DESC`;
     const [rows] = await dbPool.query<RowDataPacket[]>(sql, params);

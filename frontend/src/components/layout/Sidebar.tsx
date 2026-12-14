@@ -142,6 +142,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Accordion state
   const [isProcurementExpanded, setIsProcurementExpanded] = useState(() => isProcurementSubActive(currentPage));
   const [isMasterExpanded, setIsMasterExpanded] = useState(() => isMasterSubActive(currentPage));
+  const [expandedMasterCats, setExpandedMasterCats] = useState<Record<string, boolean>>({
+    templates: true,
+    workforce: false,
+    project_work: false,
+    procurement: false,
+    financial: false,
+  });
   const [isHrExpanded, setIsHrExpanded] = useState(() => isHrSubActive(currentPage));
   const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsSubActive(currentPage));
 
@@ -956,6 +963,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               !isEmployee && hasPermission('customers', 'view')
             )}
 
+            {/* Vendors (Separate from Customers) */}
+            {renderNavButton(
+              'vendors',
+              'Vendors',
+              Briefcase,
+              currentPage === 'vendors' || currentPage.startsWith('vendors/'),
+              !isEmployee && (hasPermission('vendors', 'view') || hasPermission('customers', 'view'))
+            )}
+
             {/* 2. Quotation */}
             {renderNavButton(
               'quotations',
@@ -1112,52 +1128,93 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
 
                 {!isCollapsed && isMasterExpanded && (
-                  <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                    {masterSubmenu.map((subItem) => {
-                      const isSubActive = isMasterSubActive(currentPage) && (
-                        subItem.tabSlug
-                          ? currentMasterTabSlug === subItem.tabSlug
-                          : (!currentMasterTabSlug || currentMasterTabSlug === 'project-types')
+                  <div style={{ padding: '0.2rem 0 0.35rem 0.5rem', margin: '0.15rem 0 0.35rem 0.75rem', borderLeft: '1.5px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                    {[
+                      { key: 'templates', label: 'Templates', slugs: ['quotation-formats', 'invoice-management', 'wbs-templates', 'labour-discipline-templates', 'terms'] },
+                      { key: 'workforce', label: 'Workforce & Employees', slugs: ['employees', 'labour', 'labour-masters'] },
+                      { key: 'project_work', label: 'Project & Work Masters', slugs: ['project-types', 'allocation-categories', 'units', 'communities', 'calendars'] },
+                      { key: 'procurement', label: 'Procurement & Inventory', slugs: ['materials', 'equipment', 'stores'] },
+                      { key: 'financial', label: 'Financial & Config', slugs: ['currency', 'taxes'] },
+                    ].map((cat) => {
+                      const catItems = masterSubmenu.filter((s) => cat.slugs.includes(s.tabSlug || ''));
+                      if (catItems.length === 0) return null;
+                      const hasActiveChild = catItems.some((subItem) =>
+                        isMasterSubActive(currentPage) && (
+                          subItem.tabSlug
+                            ? currentMasterTabSlug === subItem.tabSlug
+                            : (!currentMasterTabSlug || currentMasterTabSlug === 'project-types')
+                        )
                       );
-                      const SubIcon = subItem.icon;
+                      const isCatOpen = Boolean(expandedMasterCats[cat.key] || hasActiveChild);
                       return (
-                        <button
-                          key={subItem.id}
-                          onClick={() => handleNav(subItem.id)}
-                          style={{
-                            width: '100%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.65rem',
-                            padding: '0.45rem 0.65rem',
-                            borderRadius: '8px',
-                            border: 'none',
-                            background: isSubActive ? '#4f46e5' : 'transparent',
-                            color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
-                            fontWeight: isSubActive ? 600 : 500,
-                            fontSize: '0.84rem',
-                            cursor: 'pointer',
-                            textAlign: 'left',
-                            minWidth: 0,
-                            boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
-                            transition: 'all 0.15s ease',
-                          }}
-                          title={translateText(subItem.label)}
-                        >
-                          <SubIcon size={15} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-                          <span
+                        <div key={cat.key} style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMasterCats((prev) => ({ ...prev, [cat.key]: !isCatOpen }))}
                             style={{
-                              flex: 1,
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '0.35rem 0.55rem',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: hasActiveChild ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
+                              color: hasActiveChild ? '#818cf8' : 'var(--text-secondary)',
+                              fontWeight: 700,
+                              fontSize: '0.73rem',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.03em',
+                              cursor: 'pointer',
                               textAlign: 'left',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              lineHeight: 1.3,
                             }}
                           >
-                            {translateText(subItem.label)}
-                          </span>
-                        </button>
+                            <span>{cat.label}</span>
+                            {isCatOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                          </button>
+                          {isCatOpen && (
+                            <div style={{ paddingLeft: '0.35rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                              {catItems.map((subItem) => {
+                                const isSubActive = isMasterSubActive(currentPage) && (
+                                  subItem.tabSlug
+                                    ? currentMasterTabSlug === subItem.tabSlug
+                                    : (!currentMasterTabSlug || currentMasterTabSlug === 'project-types')
+                                );
+                                const SubIcon = subItem.icon;
+                                return (
+                                  <button
+                                    key={subItem.id}
+                                    onClick={() => handleNav(subItem.id)}
+                                    style={{
+                                      width: '100%',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '0.6rem',
+                                      padding: '0.4rem 0.6rem',
+                                      borderRadius: '8px',
+                                      border: 'none',
+                                      background: isSubActive ? '#4f46e5' : 'transparent',
+                                      color: isSubActive ? '#ffffff' : 'var(--text-secondary)',
+                                      fontWeight: isSubActive ? 600 : 500,
+                                      fontSize: '0.82rem',
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      minWidth: 0,
+                                      boxShadow: isSubActive ? '0 2px 8px rgba(79, 70, 229, 0.35)' : 'none',
+                                      transition: 'all 0.15s ease',
+                                    }}
+                                    title={translateText(subItem.label)}
+                                  >
+                                    <SubIcon size={14} color={isSubActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                                    <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.3 }}>
+                                      {translateText(subItem.label)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -1348,6 +1405,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {(isSuperOrAdmin || hasPermission('role.manage'))
             ? renderNavButton('settings', isSuperAdmin ? 'Settings' : 'Settings & Roles', isSuperAdmin ? Settings : User, isSettingsActive(currentPage))
             : renderNavButton('profile', 'Profile & Security', User, isSettingsActive(currentPage))}
+          {isSuperAdmin && renderNavButton('organizations', 'Organizations', Building2, currentPage === 'organizations')}
           {renderNavButton('support', 'Support', HelpCircle, currentPage === 'support')}
         </nav>
       </div>

@@ -20,7 +20,7 @@ export class TaskRepository {
     }
   }
 
-  async findAll(projectId?: number, employeeId?: number, status?: string, managerId?: number): Promise<TaskRow[]> {
+  async findAll(projectId?: number, employeeId?: number, status?: string, managerId?: number, companyId?: number): Promise<TaskRow[]> {
     let sql = `
       SELECT 
         t.*,
@@ -95,6 +95,10 @@ export class TaskRepository {
     if (status) {
       sql += ` AND t.status = ?`;
       params.push(status);
+    }
+    if (companyId) {
+      sql += ` AND COALESCE(t.company_id, p.company_id) = ?`;
+      params.push(companyId);
     }
 
     sql += ` GROUP BY t.task_id ORDER BY t.task_id DESC`;
@@ -179,8 +183,8 @@ export class TaskRepository {
     return tasks;
   }
 
-  async findById(id: number): Promise<TaskRow | null> {
-    const tasks = await this.findAll(undefined, undefined, undefined);
+  async findById(id: number, companyId?: number): Promise<TaskRow | null> {
+    const tasks = await this.findAll(undefined, undefined, undefined, undefined, companyId);
     return tasks.find((t) => t.task_id === id) || null;
   }
 

@@ -38,6 +38,7 @@ import { ProjectWork } from './pages/ProjectWork';
 import { Timesheets } from './pages/Timesheets';
 import { TimesheetFormPage } from './pages/TimesheetFormPage';
 import { Settings } from './pages/Settings';
+import { Organizations } from './pages/Organizations';
 import { Masters } from './pages/Masters';
 import { Support } from './pages/Support';
 import { GanttChartPage } from './pages/GanttChartPage';
@@ -643,6 +644,8 @@ const AppContent: React.FC = () => {
       case 'change-password':
         return <Settings initialTab={currentPage === 'change-password' ? 'security' : 'profile'} />;
 
+      case 'organizations':
+        return isSuperAdmin ? <Organizations /> : <Settings initialTab="profile" />;
       case 'settings':
         if (!isSuperOrAdmin) return fallback;
         return <Settings initialTab={isSuperAdmin ? undefined : 'profile'} />;

@@ -133,12 +133,14 @@ export class InvoiceController {
         return sendError(res, 'Forbidden: You do not have access to invoices for this project', [], 403);
       }
 
+      const companyId = (req as any).user?.role_name !== 'Super Admin' ? (req as any).user?.company_id : undefined;
       const data = await this.svc.getInvoices(projectId, {
         module_type: moduleType,
         customer_id: customerId,
         project_customer_id: projectCustomerId,
         allocation_id: allocationId,
         status,
+        company_id: companyId,
       });
       const filtered = allowedProjectIds !== undefined
         ? data.filter(inv => inv.project_id && allowedProjectIds!.includes(inv.project_id))

@@ -38,6 +38,9 @@ export class QuotationController {
       if (allowedProjectIds !== undefined) {
         filters.allowed_project_ids = allowedProjectIds;
       }
+      if (!superAdmin && userCompanyId) {
+        filters.company_id = userCompanyId;
+      }
 
       const quotations = await QuotationService.getAll(filters);
       const scopedQuotations = !superAdmin && userCompanyId

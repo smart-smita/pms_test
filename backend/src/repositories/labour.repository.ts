@@ -39,7 +39,7 @@ export interface LabourRow {
 }
 
 export class LabourRepository {
-  async findAll(search?: string, labourType?: string, projectId?: number, countryId?: number): Promise<LabourRow[]> {
+  async findAll(search?: string, labourType?: string, projectId?: number, countryId?: number, companyId?: number): Promise<LabourRow[]> {
     let sql = `
       SELECT l.labour_id, l.name, l.contact_number, l.phone_country_code, l.aadhar_id,
              l.national_id_type, l.national_id_value, l.labour_type, l.contractor_id,
@@ -86,6 +86,11 @@ export class LabourRepository {
     if (countryId) {
       sql += ` AND l.country_id = ?`;
       params.push(countryId);
+    }
+
+    if (companyId) {
+      sql += ` AND l.company_id = ?`;
+      params.push(companyId);
     }
 
     sql += ` ORDER BY l.labour_id DESC`;

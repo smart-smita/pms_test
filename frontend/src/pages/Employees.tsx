@@ -979,7 +979,28 @@ export const Employees: React.FC<EmployeesProps> = ({ isEmbedded, initialAction,
           <FormInput label="Email Address" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormErrors(prev => ({ ...prev, email: '' })); }} required error={formErrors.email} />
 
           <div className="grid-2-col">
-            <FormInput label="Department" type="text" value={department} onChange={(e) => setDepartment(e.target.value)} />
+            <FormSelect
+              label="Department"
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+              options={[
+                { value: '', label: '-- Select Department --' },
+                ...Array.from(new Set([
+                  'Engineering',
+                  'Civil',
+                  'Electrical',
+                  'Mechanical',
+                  'Procurement',
+                  'HR',
+                  'Accounts & Finance',
+                  'Operations',
+                  'Site Supervision',
+                  'Quality & Safety',
+                  'Administration',
+                  ...(department ? [department] : []),
+                ])).map((d) => ({ value: d, label: d })),
+              ]}
+            />
             <FormInput label="Contact Number" type="text" value={contactNumber} onChange={(e) => setContactNumber(e.target.value)} />
           </div>
 

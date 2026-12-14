@@ -48,8 +48,12 @@ export function isCustomerPortalUser(user?: UserPayload): boolean {
  * Super Admin returns null (all companies unless explicitly filtered).
  * Non-SuperAdmin returns their assigned company_id (falling back to DB lookup).
  */
-export async function resolveUserCompanyId(user?: UserPayload): Promise<number | null> {
-  if (!user || isSuperAdmin(user)) return null;
+export async function resolveUserCompanyId(user?: UserPayload, headerCompanyId?: any): Promise<number | null> {
+  if (!user) return null;
+  if (isSuperAdmin(user)) {
+    const h = Number(headerCompanyId);
+    return h > 0 ? h : null;
+  }
   if (user.company_id) return Number(user.company_id);
 
   if (user.employee_id) {

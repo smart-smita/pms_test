@@ -131,4 +131,75 @@ export class CompanyProfileController {
       next(err);
     }
   }
+
+  static async listOrganizations(_req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { dbPool } = await import('../config/db');
+      const [rows]: any = await dbPool.query(
+        `SELECT cp.profile_id, cp.company_name, cp.short_name, cp.primary_email, cp.phone,
+                cp.country, cp.country_code, cp.status, cp.is_default, cp.created_at,
+                (SELECT COUNT(*) FROM employees e WHERE e.company_id = cp.profile_id AND e.is_deleted = 0) AS employee_count,
+                (SELECT COUNT(*) FROM projects p WHERE p.company_id = cp.profile_id AND (p.is_deleted = 0 OR p.is_deleted IS NULL)) AS project_count
+         FROM company_profiles cp
+         ORDER BY cp.is_default DESC, cp.profile_id ASC`
+      );
+      res.json({ success: true, data: rows });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createOrganization(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { dbPool } = await import('../config/db');
+      const bcrypt = (await import('bcrypt')).default;
+      const { company_name, short_name, primary_email, phone, country, admin_name, admin_email, admin_password } = req.body;
+      if (!company_name || !admin_email || !admin_password) {
+        return res.status(400).json({ success: false, message: 'company_name, admin_email, and admin_password are required' });
+      }
+      const conn = await dbPool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [cpRes]: any = await conn.query(
+          `INSERT INTO company_profiles (company_name, short_name, primary_email, phone, country, status, is_default, created_by)
+           VALUES (?, ?, ?, ?, ?, 'active', 0, ?)`,
+          [company_name, short_name || null, primary_email || admin_email, phone || null, country || 'India', req.user?.employee_id || null]
+        );
+        const orgId = cpRes.insertId;
+        const [roleRows]: any = await conn.query(`SELECT role_id FROM roles WHERE role_name = 'Admin' LIMIT 1`);
+        const adminRoleId = roleRows?.[0]?.role_id || 1;
+        const hash = await bcrypt.hash(String(admin_password), 10);
+        const empCode = `ORG${orgId}-ADM1`;
+        await conn.query(
+          `INSERT INTO employees (employee_code, name, email, password_hash, role_id, company_id, status, hr_status, has_login_access)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', 'active', 1)`,
+          [empCode, admin_name || `${company_name} Admin`, admin_email, hash, adminRoleId, orgId]
+        );
+        await conn.commit();
+        res.status(201).json({ success: true, message: 'Organization & Client Admin created', data: { profile_id: orgId, company_name } });
+      } catch (e) {
+        await conn.rollback();
+        throw e;
+      } finally {
+        conn.release();
+      }
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async toggleOrganizationStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { dbPool } = await import('../config/db');
+      const id = Number(req.params.id);
+      const { status } = req.body;
+      if (!['active', 'inactive'].includes(status)) {
+        return res.status(400).json({ success: false, message: 'status must be active or inactive' });
+      }
+      await dbPool.query(`UPDATE company_profiles SET status = ?, updated_by = ? WHERE profile_id = ?`, [status, req.user?.employee_id || null, id]);
+      res.json({ success: true, message: `Organization ${status === 'active' ? 'activated' : 'suspended'}` });
+    } catch (err) {
+      next(err);
+    }
+  }
 }

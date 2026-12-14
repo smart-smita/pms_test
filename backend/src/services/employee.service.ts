@@ -9,8 +9,8 @@ export class EmployeeService {
   private docService = new DocumentService();
   private masterRepo = new MasterRepository();
 
-  async getEmployees(status?: string, roleId?: number, search?: string, managerId?: number, employeeId?: number) {
-    return await this.userRepo.findAll(status, roleId, search, managerId, employeeId);
+  async getEmployees(status?: string, roleId?: number, search?: string, managerId?: number, employeeId?: number, companyId?: number) {
+    return await this.userRepo.findAll(status, roleId, search, managerId, employeeId, companyId);
   }
 
   async getEmployeeById(id: number) {

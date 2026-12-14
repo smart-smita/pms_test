@@ -47,33 +47,48 @@ export type MasterTab =
   | 'invoice_templates'
   | 'quotation_format_templates';
 
+export type MasterCategoryKey = 'templates' | 'workforce' | 'project_work' | 'procurement' | 'financial';
+
+export const MASTER_CATEGORIES: { key: MasterCategoryKey; label: string }[] = [
+  { key: 'templates', label: 'Templates' },
+  { key: 'workforce', label: 'Workforce & Employees' },
+  { key: 'project_work', label: 'Project & Work Masters' },
+  { key: 'procurement', label: 'Procurement & Inventory Masters' },
+  { key: 'financial', label: 'Financial & Configuration Masters' },
+];
+
 export interface MasterTabDef {
   key: MasterTab;
   label: string;
   icon: LucideIcon;
   slug: string;
+  category: MasterCategoryKey;
   modules?: ('discipline' | 'labour' | 'materials' | 'shared')[];
 }
 
 export const masterTabDefinitions: MasterTabDef[] = [
-  { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'allocation_categories', label: 'Allocation Categories', icon: Layers, slug: 'allocation-categories', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', modules: ['discipline', 'labour', 'materials'] },
-  { key: 'invoice_templates', label: 'Invoice Management', icon: Receipt, slug: 'invoice-management', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', modules: ['discipline'] },
-  { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', modules: ['discipline', 'shared'] },
-  { key: 'materials', label: 'Materials', icon: Package, slug: 'materials', modules: ['materials'] },
-  { key: 'equipment', label: 'Equipment & Plant', icon: Wrench, slug: 'equipment', modules: ['materials'] },
-  { key: 'stores', label: 'Stores & Warehouses', icon: Warehouse, slug: 'stores', modules: ['materials'] },
-  { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees', modules: ['discipline', 'labour', 'shared'] },
-  { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour', modules: ['labour'] },
-  { key: 'labour_masters', label: 'Labour Categories, Skills & Rates', icon: Sliders, slug: 'labour-masters', modules: ['labour'] },
-  { key: 'labour_discipline_templates', label: 'Labour Discipline Templates', icon: Layers, slug: 'labour-discipline-templates', modules: ['labour'] },
-  { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units', modules: ['discipline', 'materials', 'shared'] },
-  { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities', modules: ['shared'] },
-  { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'taxes', label: 'Taxes', icon: Percent, slug: 'taxes', modules: ['discipline', 'labour', 'materials', 'shared'] },
-  { key: 'calendars', label: 'Calendars & Holidays', icon: CalendarCheck, slug: 'calendars', modules: ['labour', 'shared'] },
+  // A. Templates
+  { key: 'quotation_format_templates', label: 'Discipline Quotation Templates', icon: LayoutTemplate, slug: 'quotation-formats', category: 'templates', modules: ['discipline', 'labour', 'materials'] },
+  { key: 'invoice_templates', label: 'Invoice Management', icon: Receipt, slug: 'invoice-management', category: 'templates', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'wbs_templates', label: 'Discipline Templates', icon: Layers, slug: 'wbs-templates', category: 'templates', modules: ['discipline', 'labour', 'materials'] },
+  { key: 'terms_templates', label: 'Terms & Conditions', icon: FileText, slug: 'terms', category: 'templates', modules: ['discipline', 'shared'] },
+  // B. Workforce & Employees
+  { key: 'employees', label: 'Employee Master', icon: Users, slug: 'employees', category: 'workforce', modules: ['discipline', 'labour', 'shared'] },
+  { key: 'labour_types', label: 'Labour / Contractor', icon: Briefcase, slug: 'labour', category: 'workforce', modules: ['labour'] },
+  { key: 'labour_masters', label: 'Labour Categories, Skills & Rates', icon: Sliders, slug: 'labour-masters', category: 'workforce', modules: ['labour'] },
+  // C. Project & Work Masters
+  { key: 'project_types', label: 'Project Types', icon: FolderKanban, slug: 'project-types', category: 'project_work', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'allocation_categories', label: 'Allocation Categories', icon: Layers, slug: 'allocation-categories', category: 'project_work', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'units', label: 'Units & Disciplines', icon: Ruler, slug: 'units', category: 'project_work', modules: ['discipline', 'materials', 'shared'] },
+  { key: 'communities', label: 'Communities', icon: Building2, slug: 'communities', category: 'project_work', modules: ['shared'] },
+  { key: 'calendars', label: 'Calendars & Holidays', icon: CalendarCheck, slug: 'calendars', category: 'project_work', modules: ['labour', 'shared'] },
+  // D. Procurement & Inventory Masters
+  { key: 'materials', label: 'Materials', icon: Package, slug: 'materials', category: 'procurement', modules: ['materials'] },
+  { key: 'equipment', label: 'Equipment & Plant', icon: Wrench, slug: 'equipment', category: 'procurement', modules: ['materials'] },
+  { key: 'stores', label: 'Stores & Warehouses', icon: Warehouse, slug: 'stores', category: 'procurement', modules: ['materials'] },
+  // E. Financial & Configuration Masters
+  { key: 'currencies', label: 'Currency', icon: Coins, slug: 'currency', category: 'financial', modules: ['discipline', 'labour', 'materials', 'shared'] },
+  { key: 'taxes', label: 'Taxes', icon: Percent, slug: 'taxes', category: 'financial', modules: ['discipline', 'labour', 'materials', 'shared'] },
 ];
 
 export function parseMasterTab(tabStr?: string): MasterTab {
@@ -777,7 +792,7 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
           ),
           sortKey: 'equipment_code'
         },
-        { header: 'Equipment Name', accessor: 'equipment_name', sortKey: 'equipment_name' },
+        { header: 'Equipment Name', accessor: (r) => r.equipment_name || r.name || '-', sortKey: 'equipment_name' },
         {
           header: 'Ownership',
           accessor: (r) => (
@@ -888,11 +903,6 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
             Centralized master repository for project types, Discipline hierarchies, terms & conditions, workforce masters, materials, and enterprise reference configurations.
           </p>
         </div>
-        {(activeTab === 'project_types' || activeTab === 'allocation_categories' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
-          <Button variant="primary" onClick={() => handleOpenModal()}>
-            <Plus size={16} /> Add New
-          </Button>
-        )}
       </div>
 
       {/* Master Tabs Navigation Bar - Clean Responsive Wrap Without Scrolling */}
@@ -901,53 +911,80 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
         aria-label="Master Modules Navigation"
         className="master-tab-bar"
         style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.45rem',
-          alignItems: 'center',
-          marginBottom: '1rem',
-          paddingBottom: '0.5rem',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '0.75rem',
+          marginBottom: '1.25rem',
+          paddingBottom: '0.75rem',
           borderBottom: '1px solid var(--border-color)',
         }}
       >
-        {visibleTabs.map((tab) => {
-          const isActive = activeTab === tab.key;
-          const Icon = tab.icon;
-          const displayLabel =
-            tab.key === 'quotation_format_templates' && isLabourWorkspace
-              ? 'Labour Quotation Templates'
-              : tab.key === 'quotation_format_templates' && isMaterialsWorkspace
-                ? 'Materials Quotation Templates'
-                : tab.label;
+        {MASTER_CATEGORIES.map((cat) => {
+          const catTabs = visibleTabs.filter((t) => t.category === cat.key);
+          if (catTabs.length === 0) return null;
           return (
-            <button
-              key={tab.key}
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => handleTabChange(tab.key)}
+            <div
+              key={cat.key}
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '10px',
+                padding: '0.75rem',
+                display: 'flex',
+                flexDirection: 'column',
                 gap: '0.45rem',
-                padding: '0.45rem 0.8rem',
-                background: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--bg-secondary, #f8fafc)',
-                border: '1px solid',
-                borderColor: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--border-color, #e2e8f0)',
-                borderRadius: '8px',
-                color: isActive ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                fontWeight: isActive ? 600 : 500,
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                transition: 'all 0.15s ease-in-out',
-                outline: 'none',
+                minWidth: 0,
               }}
-              title={displayLabel}
-              className={`master-tab-btn ${isActive ? 'active' : ''}`}
             >
-              <Icon size={14} color={isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
-              <span>{displayLabel}</span>
-            </button>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>
+                {cat.label}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                {catTabs.map((tab) => {
+                  const isActive = activeTab === tab.key;
+                  const Icon = tab.icon;
+                  const displayLabel =
+                    tab.key === 'quotation_format_templates' && isLabourWorkspace
+                      ? 'Labour Quotation Templates'
+                      : tab.key === 'quotation_format_templates' && isMaterialsWorkspace
+                        ? 'Materials Quotation Templates'
+                        : tab.label;
+                  return (
+                    <button
+                      key={tab.key}
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => handleTabChange(tab.key)}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        padding: '0.42rem 0.65rem',
+                        background: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--bg-secondary, #f8fafc)',
+                        border: '1px solid',
+                        borderColor: isActive ? 'var(--accent-primary, #4f46e5)' : 'var(--border-color, #e2e8f0)',
+                        borderRadius: '7px',
+                        color: isActive ? '#ffffff' : 'var(--text-secondary, #64748b)',
+                        fontWeight: isActive ? 600 : 500,
+                        fontSize: '0.78rem',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        whiteSpace: 'normal',
+                        wordBreak: 'break-word',
+                        transition: 'all 0.15s ease-in-out',
+                        outline: 'none',
+                      }}
+                      title={displayLabel}
+                      className={`master-tab-btn ${isActive ? 'active' : ''}`}
+                    >
+                      <Icon size={14} color={isActive ? '#ffffff' : 'currentColor'} style={{ flexShrink: 0 }} />
+                      <span>{displayLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
@@ -988,6 +1025,14 @@ export const Masters: React.FC<MastersProps> = ({ initialTab, initialAction, onN
       {/* Native Master Modules DataTable */}
       {(activeTab === 'project_types' || activeTab === 'allocation_categories' || activeTab === 'terms_templates' || activeTab === 'units' || activeTab === 'communities' || activeTab === 'currencies' || activeTab === 'taxes' || activeTab === 'calendars' || activeTab === 'equipment' || activeTab === 'stores') && (
         <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+              {masterTabDefinitions.find((t) => t.key === activeTab)?.label || 'Master List'}
+            </h2>
+            <Button variant="primary" onClick={() => handleOpenModal()}>
+              <Plus size={16} /> Add New
+            </Button>
+          </div>
           {isLoading ? (
             <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
               <Loader2 size={32} className="spin" color="#6366f1" />
