@@ -167,8 +167,8 @@ export async function runSqlMigrations(): Promise<void> {
                 if (stmtErr?.errno === 1050 || stmtErr?.errno === 1060 || stmtErr?.errno === 1061) {
                   continue;
                 }
-                if (stmtErr?.errno === 1215) {
-                  console.warn(`⚠️ Skipping incompatible foreign key in ${file}: ${stmtErr.sqlMessage || stmtErr.message}`);
+                if (stmtErr?.errno === 1215 || stmtErr?.errno === 1452) {
+                  console.warn(`⚠️ Skipping incompatible FK/seed row in ${file}: ${stmtErr.sqlMessage || stmtErr.message}`);
                   continue;
                 }
                 throw stmtErr;
