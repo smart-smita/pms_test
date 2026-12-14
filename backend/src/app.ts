@@ -20,6 +20,7 @@ const defaultOrigins = [
   'http://127.0.0.1:5000',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
+  'https://pms-test-tau.vercel.app'
 ];
 const allowedOrigins = env.CORS_ORIGIN
   ? [...new Set([...defaultOrigins, ...env.CORS_ORIGIN.split(',').map((o) => o.trim())])]
