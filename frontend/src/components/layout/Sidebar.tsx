@@ -954,22 +954,106 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* 1. Dashboard */}
             {renderNavButton('dashboard', getDashboardTitle(), LayoutDashboard, currentPage === 'dashboard')}
 
-            {/* Customers (Positioned directly under Dashboard) */}
-            {renderNavButton(
-              'customers',
-              'Customers',
-              Building2,
-              currentPage === 'customers' || currentPage.startsWith('customers/'),
-              !isEmployee && hasPermission('customers', 'view')
-            )}
-
-            {/* Vendors (Separate from Customers) */}
-            {renderNavButton(
-              'vendors',
-              'Vendors',
-              Briefcase,
-              currentPage === 'vendors' || currentPage.startsWith('vendors/'),
-              !isEmployee && (hasPermission('vendors', 'view') || hasPermission('customers', 'view'))
+            {/* Clients, Vendors & Suppliers (Collapsible Dropdown) */}
+            {!isEmployee && (hasPermission('customers', 'view') || hasPermission('vendors', 'view')) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('pms-partners-submenu');
+                    const chev = document.getElementById('pms-partners-chevron');
+                    if (el) {
+                      const nextOpen = el.style.display === 'none';
+                      el.style.display = nextOpen ? 'flex' : 'none';
+                      if (chev) chev.style.transform = nextOpen ? 'rotate(0deg)' : 'rotate(-90deg)';
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.6rem 0.75rem',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background:
+                      currentPage === 'customers' || currentPage === 'vendors' || currentPage === 'vendors?tab=suppliers'
+                        ? 'rgba(99, 102, 241, 0.12)'
+                        : 'transparent',
+                    color: 'var(--text-primary)',
+                    fontSize: '0.86rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    transition: 'background 0.15s ease',
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <Building2 size={17} />
+                    <span>Clients &amp; Partners</span>
+                  </span>
+                  <span id="pms-partners-chevron" style={{ display: 'inline-flex', transition: 'transform 0.18s ease' }}>
+                    <ChevronDown size={15} />
+                  </span>
+                </button>
+                <div
+                  id="pms-partners-submenu"
+                  style={{ paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}
+                >
+                  {[
+                    {
+                      id: 'customers',
+                      label: 'Customers',
+                      Icon: Building2,
+                      active: currentPage === 'customers' || currentPage.startsWith('customers/'),
+                      visible: hasPermission('customers', 'view'),
+                    },
+                    {
+                      id: 'vendors',
+                      label: 'Vendors',
+                      Icon: Briefcase,
+                      active: currentPage === 'vendors',
+                      visible: hasPermission('vendors', 'view') || hasPermission('customers', 'view'),
+                    },
+                    {
+                      id: 'vendors?tab=suppliers',
+                      label: 'Suppliers',
+                      Icon: Building2,
+                      active: currentPage === 'vendors?tab=suppliers',
+                      visible:
+                        (isMaterialsWorkspace || moduleFilter === 'all') &&
+                        (hasPermission('vendors', 'view') || hasPermission('procurement', 'view')),
+                    },
+                  ]
+                    .filter((item) => item.visible)
+                    .map(({ id, label, Icon, active }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onNavigate(id)}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.55rem',
+                          padding: '0.45rem 0.75rem',
+                          borderRadius: '8px',
+                          border: 'none',
+                          background: active ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                          fontSize: '0.81rem',
+                          fontWeight: active ? 600 : 500,
+                          boxShadow: active ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        <Icon size={14} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+                      </button>
+                    ))}
+                </div>
+              </div>
             )}
 
             {/* 2. Quotation */}
@@ -1285,18 +1369,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             onClick={() => handleNav(item.id)}
                             style={{
                               width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.55rem',
                               textAlign: 'left',
-                              padding: '0.42rem 0.7rem',
+                              padding: '0.45rem 0.75rem',
                               borderRadius: '8px',
                               border: 'none',
-                              background: active ? '#4f46e5' : 'transparent',
+                              background: active ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : 'transparent',
                               color: active ? '#ffffff' : 'var(--text-secondary)',
                               fontWeight: active ? 600 : 500,
-                              fontSize: '0.8rem',
+                              fontSize: '0.81rem',
+                              boxShadow: active ? '0 4px 12px rgba(99, 102, 241, 0.25)' : 'none',
                               cursor: 'pointer',
+                              transition: 'all 0.15s ease',
                             }}
                           >
-                            {item.label}
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
                           </button>
                         );
                       })}
@@ -1405,7 +1494,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {(isSuperOrAdmin || hasPermission('role.manage'))
             ? renderNavButton('settings', isSuperAdmin ? 'Settings' : 'Settings & Roles', isSuperAdmin ? Settings : User, isSettingsActive(currentPage))
             : renderNavButton('profile', 'Profile & Security', User, isSettingsActive(currentPage))}
-          {isSuperAdmin && renderNavButton('organizations', 'Organizations', Building2, currentPage === 'organizations')}
+          {/* Single-Organization Mode: Organizations menu hidden */}
           {renderNavButton('support', 'Support', HelpCircle, currentPage === 'support')}
         </nav>
       </div>

@@ -185,6 +185,10 @@ export class ProjectService {
 
       const createdWbsNames = new Set<string>();
 
+      if (allocations.length === 0) {
+        throw new Error('At least one Discipline is required before saving a project.');
+      }
+
       for (const wbs of allocations) {
         const isMat = wbs.wbs_type === 'material';
         const isLab = wbs.wbs_type === 'labour';
@@ -401,6 +405,9 @@ export class ProjectService {
       }
 
       if (data.wbs_allocations && Array.isArray(data.wbs_allocations)) {
+        if (data.wbs_allocations.length === 0) {
+          throw new Error('At least one Discipline is required for a project.');
+        }
         // Fetch existing
         const [existingRows]: any = await connection.execute(
           `SELECT id, wbs_id FROM project_wbs WHERE project_id = ? AND deleted_at IS NULL`, [id]

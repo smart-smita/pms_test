@@ -15,9 +15,10 @@ import { getCountryConfig, CountryConfig } from '../utils/countryConfig';
 import { CentralizedCompanyProfileTab } from '../components/settings/CentralizedCompanyProfileTab';
 import { TerminologyManagementTab } from '../components/settings/TerminologyManagementTab';
 import { RolePermissionManagementTab } from '../components/settings/RolePermissionManagementTab';
+import { SocialLoginSettingsTab } from '../components/settings/SocialLoginSettingsTab';
 
 interface SettingsProps {
-  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles';
+  initialTab?: 'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles' | 'social-login';
 }
 
 export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
@@ -29,7 +30,7 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
   const canManageRoles = isSuperAdmin || hasPermission('role.manage') || hasPermission('permission.manage');
 
   // Super Admin defaults to project-config/company; other roles (Admin, Manager, Employee) only have access to personal settings (Profile & Security) and authorized Role Management
-  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles'>(
+  const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'project-config' | 'company' | 'terminology' | 'notifications' | 'email' | 'roles' | 'social-login'>(
     initialTab || (isSuperAdmin ? 'project-config' : 'profile')
   );
 
@@ -514,6 +515,30 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
               <Mail size={16} /> Email Settings
             </button>
           </>
+        )}
+
+        {(isSuperAdmin || canManageRoles) && (
+          <button
+            onClick={() => setActiveTab('social-login')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              padding: '0.65rem 1rem',
+              borderRadius: '8px',
+              border: 'none',
+              background: activeTab === 'social-login' ? '#4f46e5' : 'transparent',
+              color: activeTab === 'social-login' ? '#ffffff' : 'var(--text-secondary)',
+              fontWeight: activeTab === 'social-login' ? 600 : 500,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Globe size={16} />
+            Social Login
+          </button>
         )}
 
         {/* Role & Permission Management (Super Admin + Authorized Company Admin) */}
@@ -1554,6 +1579,11 @@ export const Settings: React.FC<SettingsProps> = ({ initialTab }) => {
       {activeTab === 'roles' && canManageRoles && (
         <div className="card" style={{ padding: '1.25rem' }}>
           <RolePermissionManagementTab />
+        </div>
+      )}
+      {activeTab === 'social-login' && (isSuperAdmin || canManageRoles) && (
+        <div className="card" style={{ padding: '1.25rem' }}>
+          <SocialLoginSettingsTab />
         </div>
       )}
     </div>

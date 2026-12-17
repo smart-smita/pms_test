@@ -20,6 +20,7 @@ import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { useModuleFilter } from '../context/ModuleFilterContext';
 import { useWorkCategory } from '../context/WorkCategoryContext';
+import { useAuth } from '../context/AuthContext';
 import { getModuleTerminology } from '../utils/moduleTerminology';
 
 interface ProjectFormProps {
@@ -97,6 +98,24 @@ interface ProjectWbsAllocation {
 }
 
 export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isWorkspace }) => {
+  const { user } = useAuth();
+  const isSuperAdmin =
+    String(user?.role_name || '').toLowerCase() === 'super admin' ||
+    String(user?.role_name || '').toLowerCase() === 'superadmin';
+  const [organizations, setOrganizations] = useState<Array<{ profile_id: number; company_name: string }>>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
+
+  useEffect(() => {
+    if (isSuperAdmin && !projectId) {
+      apiRequest('/organizations')
+        .then((res) => {
+          if (res.success && Array.isArray(res.data)) {
+            setOrganizations(res.data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [isSuperAdmin, projectId]);
   const getFormattedDate = (d?: string) => {
     if (!d) return new Date().toISOString().split('T')[0];
     return d.split('T')[0].split(' ')[0];
@@ -1237,6 +1256,11 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
     }
 
     // WBS Validations
+    if (wbsAllocations.length === 0) {
+      showError('At least one Discipline is required before saving a project');
+      setActiveTab('wbs');
+      return;
+    }
     for (let i = 0; i < wbsAllocations.length; i++) {
       const w = wbsAllocations[i];
       if (!w.wbs_name || !w.wbs_name.trim()) {
@@ -1285,6 +1309,7 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
 
     const payload = {
       project_code: projectCode,
+      ...(isSuperAdmin && selectedCompanyId ? { company_id: Number(selectedCompanyId) } : {}),
       project_name: projectName.trim(),
       customer_management_type: customerManagementType,
       customer_id: customerManagementType === 'multiple_customers' ? null : Number(customerId),
@@ -1637,6 +1662,20 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
               />
 
               {/* Project Name */}
+              {isSuperAdmin && !projectId && (
+                <FormSelect
+                  label="Organization (Client Company)"
+                  value={selectedCompanyId}
+                  onChange={(e) => setSelectedCompanyId(e.target.value)}
+                  options={[
+                    { value: '', label: '-- Select Organization --' },
+                    ...organizations.map((org) => ({
+                      value: String(org.profile_id),
+                      label: org.company_name,
+                    })),
+                  ]}
+                />
+              )}
               <FormInput
                 label="Project Name"
                 type="text"
@@ -2414,6 +2453,40 @@ export const ProjectForm: React.FC<ProjectFormProps> = ({ projectId, onBack, isW
           </div>
         </div>
       )}
+
+      {/* Bottom Tab Navigation */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+        <div>
+          {activeTab !== 'details' && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setActiveTab(activeTab === 'documents' ? 'wbs' : 'details')}
+            >
+              ← Previous
+            </Button>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: '0.75rem' }}>
+          {activeTab !== 'documents' && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setActiveTab(activeTab === 'details' ? 'wbs' : 'documents')}
+            >
+              Next →
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="primary"
+            onClick={handleSubmitProject}
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Saving...' : 'Save Project'}
+          </Button>
+        </div>
+      </div>
 
       {/* ── QUICK ADD DISCIPLINE MASTER MODAL ────────────────────────────────── */}
       <Modal

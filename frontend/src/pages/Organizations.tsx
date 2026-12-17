@@ -11,6 +11,8 @@ interface OrganizationRow {
   profile_id: number;
   company_name: string;
   short_name?: string;
+  org_code?: string;
+  org_slug?: string;
   primary_email?: string;
   phone?: string;
   country?: string;
@@ -100,6 +102,44 @@ export const Organizations: React.FC = () => {
     },
     { header: 'Country', accessor: (r) => r.country || '-', sortKey: 'country' },
     {
+      header: 'Login URL',
+      accessor: (r) => {
+        const slug = r.org_slug || r.org_code || `org${String(r.profile_id).padStart(3, '0')}`;
+        const path = `/login/${slug}`;
+        const fullUrl = `${window.location.origin}${path}`;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <a
+              href={path}
+              target="_blank"
+              rel="noreferrer"
+              style={{ fontSize: '0.78rem', color: 'var(--primary-color)', textDecoration: 'underline' }}
+            >
+              {path}
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(fullUrl);
+                showSuccess(`Copied login URL: ${fullUrl}`);
+              }}
+              style={{
+                padding: '0.15rem 0.45rem',
+                fontSize: '0.7rem',
+                borderRadius: '6px',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                cursor: 'pointer',
+              }}
+            >
+              Copy
+            </button>
+          </div>
+        );
+      },
+    },
+    {
       header: 'Employees',
       accessor: (r) => (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
@@ -163,6 +203,37 @@ export const Organizations: React.FC = () => {
         <Button type="button" variant="primary" onClick={() => setIsCreateOpen(true)}>
           <Plus size={16} style={{ marginRight: 6 }} /> New Organization
         </Button>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+          gap: '0.85rem',
+          marginBottom: '1.25rem',
+        }}
+      >
+        {[
+          { label: 'Total Organizations', value: orgs.length, color: '#4f46e5' },
+          { label: 'Active', value: orgs.filter((o) => o.status === 'active').length, color: '#10b981' },
+          { label: 'Suspended / Inactive', value: orgs.filter((o) => o.status !== 'active').length, color: '#ef4444' },
+          { label: 'Total Users', value: orgs.reduce((acc, o) => acc + Number(o.employee_count || 0), 0), color: '#0284c7' },
+          { label: 'Total Projects', value: orgs.reduce((acc, o) => acc + Number(o.project_count || 0), 0), color: '#d97706' },
+        ].map((stat) => (
+          <div
+            key={stat.label}
+            className="card"
+            style={{
+              padding: '0.9rem 1rem',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-secondary)',
+            }}
+          >
+            <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{stat.label}</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 800, color: stat.color, marginTop: '0.2rem' }}>{stat.value}</div>
+          </div>
+        ))}
       </div>
 
       <DataTable data={orgs} columns={columns} keyField="profile_id" isLoading={isLoading} />

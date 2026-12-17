@@ -281,7 +281,19 @@ export const Customers: React.FC = () => {
   };
 
   const handleFieldChange = (field: string, value: string) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
+    setFormData((prev) => {
+      const next: any = { ...prev, [field]: value };
+      if (field === 'country_code' || field === 'country') {
+        next.community_id = '';
+        const matchedNat = nationalities.find(
+          (n: any) =>
+            (n.country_code && String(n.country_code).toLowerCase() === value.toLowerCase()) ||
+            (n.country && String(n.country).toLowerCase() === value.toLowerCase())
+        );
+        next.nationality_id = matchedNat ? String(matchedNat.nationality_id) : '';
+      }
+      return next;
+    });
     if (errors[field]) {
       setErrors((prev) => {
         const next = { ...prev };
@@ -1038,10 +1050,12 @@ export const Customers: React.FC = () => {
                     onChange={(e) => handleFieldChange('community_id', e.target.value)}
                     options={[
                       { value: '', label: '-- Select Community (Optional) --' },
-                      ...communities.map((cm) => ({
-                        value: String(cm.community_id),
-                        label: cm.community_name,
-                      })),
+                      ...communities
+                        .filter((cm: any) => !(formData as any).country_code || !(cm.country_code || cm.country) || String(cm.country_code || cm.country).toLowerCase() === String((formData as any).country_code).toLowerCase())
+                        .map((cm) => ({
+                          value: String(cm.community_id),
+                          label: cm.community_name,
+                        })),
                     ]}
                   />
                 </div>
@@ -1053,10 +1067,12 @@ export const Customers: React.FC = () => {
                     onChange={(e) => handleFieldChange('nationality_id', e.target.value)}
                     options={[
                       { value: '', label: '-- Select Nationality (Optional) --' },
-                      ...nationalities.map((n) => ({
-                        value: String(n.nationality_id),
-                        label: n.nationality_name,
-                      })),
+                      ...nationalities
+                        .filter((n: any) => !(formData as any).country_code || !(n.country_code || n.country) || String(n.country_code || n.country).toLowerCase() === String((formData as any).country_code).toLowerCase())
+                        .map((n) => ({
+                          value: String(n.nationality_id),
+                          label: n.nationality_name,
+                        })),
                     ]}
                   />
                 </div>

@@ -332,7 +332,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'var(--input-bg)', padding: '0.35rem 0.65rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
             <Layers size={14} color="#6366f1" />
             <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Module:</span>
-          {isSuperAdmin && superAdminOrgs.length > 0 && (
+          {false && isSuperAdmin && superAdminOrgs.length > 0 && (
             <select
               aria-label="Switch Organization"
               value={selectedOrgId}
@@ -559,7 +559,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
                 maxHeight: '400px',
                 overflowY: 'auto',
                 boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
-                zIndex: 50,
+                zIndex: 9999,
                 display: 'flex',
                 flexDirection: 'column'
               }}>
@@ -674,7 +674,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, theme = 'dark',
                 padding: '0.5rem',
                 minWidth: '180px',
                 boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
-                zIndex: 50
+                zIndex: 9999
               }}>
                 <button 
                   onClick={() => { setShowProfileMenu(false); if (onNavigate) onNavigate('profile'); }}

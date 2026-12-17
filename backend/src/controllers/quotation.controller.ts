@@ -78,9 +78,14 @@ export class QuotationController {
 
   static async create(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = (req as any).user?.employee_id;
+      const user = (req as any).user;
+      const userId = user?.employee_id;
+      const userCompanyId = await resolveUserCompanyId(user);
       const ipAddress = req.ip;
       const { disciplines, ...quotationData } = req.body;
+      if (!quotationData.company_id) {
+        quotationData.company_id = userCompanyId || 1;
+      }
 
       const quotation = await QuotationService.create(quotationData, disciplines || [], userId, ipAddress);
       res.status(201).json({ success: true, message: 'Quotation created successfully', data: quotation });

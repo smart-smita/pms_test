@@ -8,7 +8,28 @@ import { UserPayload } from '../types';
 export class AuthService {
   private userRepo = new UserRepository();
 
-  async login(code: string, password: string) {
+  async login(code: string, password: string, orgSlug?: string) {
+    let targetOrg: any = null;
+    if (orgSlug && orgSlug.trim() !== '') {
+      const cleanSlug = orgSlug.trim();
+      const fallbackIdMatch = cleanSlug.match(/^org(\d+)$/i);
+      const fallbackId = fallbackIdMatch ? Number(fallbackIdMatch[1]) : -1;
+      const [orgRows]: any = await dbPool.execute(
+        `SELECT profile_id, company_name, status, org_code, org_slug
+         FROM company_profiles
+         WHERE LOWER(org_slug) = LOWER(?) OR LOWER(org_code) = LOWER(?) OR profile_id = ?
+         LIMIT 1`,
+        [cleanSlug, cleanSlug, fallbackId]
+      );
+      if (orgRows.length === 0) {
+        throw new Error('Organization not found.');
+      }
+      targetOrg = orgRows[0];
+      if (targetOrg.status !== 'active') {
+        throw new Error('This organization is currently inactive. Please contact administrator.');
+      }
+    }
+
     const cleanInput = String(code || '').trim();
     const user = await this.userRepo.findByEmployeeCode(cleanInput);
 
@@ -76,6 +97,17 @@ export class AuthService {
 
     if (user.status !== 'active') {
       throw new Error('Account is inactive. Please contact administrator.');
+    }
+
+    if (targetOrg) {
+      const roleLower = String(user.role_name || '').toLowerCase();
+      const isSuper = roleLower === 'super admin' || roleLower === 'superadmin';
+      if (isSuper) {
+        throw new Error('Super Admin must sign in from the main login page.');
+      }
+      if (Number((user as any).company_id) !== Number(targetOrg.profile_id)) {
+        throw new Error('You do not belong to this organization.');
+      }
     }
 
     if (String(user.role_name || '').toLowerCase() === 'customer portal') {

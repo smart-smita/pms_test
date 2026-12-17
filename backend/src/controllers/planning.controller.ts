@@ -4,10 +4,13 @@ import { PlanningService } from '../services/planning.service';
 export class PlanningController {
   static async getAll(req: Request, res: Response, next: NextFunction) {
     try {
+      const user = (req as any).user;
+      const isSuper = String(user?.role_name || '').toLowerCase() === 'super admin' || String(user?.role_name || '').toLowerCase() === 'superadmin';
       const filters = {
         status: req.query.status ? String(req.query.status) : undefined,
         customer_id: req.query.customer_id ? Number(req.query.customer_id) : undefined,
         quotation_id: req.query.quotation_id ? Number(req.query.quotation_id) : undefined,
+        company_id: !isSuper ? (user?.company_id ?? undefined) : undefined,
       };
       const plans = await PlanningService.getAll(filters);
       res.json({ success: true, data: plans });

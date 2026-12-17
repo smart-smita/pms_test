@@ -5,7 +5,7 @@ import { apiRequest } from '../services/api';
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (code: string, pass: string) => Promise<boolean>;
+  login: (code: string, pass: string, orgSlug?: string) => Promise<boolean>;
   logout: () => void;
   hasPermission: (module: string, action?: string) => boolean;
   isLoading: boolean;
@@ -47,12 +47,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  const login = async (code: string, pass: string): Promise<boolean> => {
+  const login = async (code: string, pass: string, orgSlug?: string): Promise<boolean> => {
     setIsLoading(true);
     setError(null);
     const res = await apiRequest('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ employee_code: code, password: pass }),
+      body: JSON.stringify({ employee_code: code, password: pass, ...(orgSlug ? { org_slug: orgSlug } : {}) }),
     });
 
     setIsLoading(false);

@@ -504,6 +504,7 @@ const AppContent: React.FC = () => {
       case 'customers':
         return <RequirePermission module="customers" action="view" fallback={fallback}><Customers /></RequirePermission>;
       case 'vendors':
+      case 'vendors?tab=suppliers':
         return <RequirePermission module="vendors" action="view" fallback={fallback}><Vendors /></RequirePermission>;
       case 'quotations':
         if (!isAdminOrAccounts && !isManager) return fallback;

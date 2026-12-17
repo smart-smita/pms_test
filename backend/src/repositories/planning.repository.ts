@@ -8,7 +8,7 @@ export class PlanningRepository {
   /**
    * Get all planning records with joined quotation and customer information
    */
-  static async getAll(filters: { status?: string; customer_id?: number; quotation_id?: number } = {}) {
+  static async getAll(filters: { status?: string; customer_id?: number; quotation_id?: number; company_id?: number } = {}) {
     let sql = `
       SELECT 
         p.*,
@@ -53,6 +53,10 @@ export class PlanningRepository {
     if (filters.quotation_id) {
       sql += ` AND p.quotation_id = ?`;
       params.push(filters.quotation_id);
+    }
+    if (filters.company_id) {
+      sql += ` AND COALESCE(pr.company_id, c.company_id) = ?`;
+      params.push(filters.company_id);
     }
 
     sql += ` ORDER BY p.id DESC`;

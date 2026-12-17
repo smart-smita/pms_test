@@ -6,7 +6,7 @@ import { generateQuotationPDF } from '../utils/pdfGenerator';
 import { dbPool } from '../config/db';
 
 export class PlanningService {
-  static async getAll(filters: { status?: string; customer_id?: number; quotation_id?: number } = {}) {
+  static async getAll(filters: { status?: string; customer_id?: number; quotation_id?: number; company_id?: number } = {}) {
     return PlanningRepository.getAll(filters);
   }
 

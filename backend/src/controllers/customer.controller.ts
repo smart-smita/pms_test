@@ -35,7 +35,8 @@ export class CustomerController {
     try {
       const userId = req.user?.employee_id;
       const ip = req.ip || req.socket?.remoteAddress;
-      const customer = await this.svc.createCustomer(req.body, userId, ip);
+      const companyId = req.user?.role_name !== 'Super Admin' ? (req.user?.company_id ?? null) : (req.body?.company_id ?? null);
+      const customer = await this.svc.createCustomer({ ...req.body, ...(companyId ? { company_id: companyId } : {}) }, userId, ip);
       return sendSuccess(res, 'Customer created successfully', customer, 201);
     } catch (e: any) {
       return sendError(res, e.message || 'Failed to create customer', [], 400);
